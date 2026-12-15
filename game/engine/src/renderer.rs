@@ -805,7 +805,7 @@ pub struct Renderer {
 /// (`window.AxeWebGpu.probe()` in tools/sites/game/static/webgpu-check.js)
 /// refuses to boot the WASM engine at all on an adapter whose
 /// `maxTextureArrayLayers` is below its `REQUIRED_TEXTURE_ARRAY_LAYERS` floor
-/// (512, see that file's comment + `texture_gen::texture_count_stays_under_webgpu_check_floor`),
+/// (640, see that file's comment + `texture_gen::texture_count_stays_under_webgpu_check_floor`),
 /// showing the friendly "can't run yet" panel instead. If this branch fires in
 /// the wild, either that gate was bypassed (native build, headless caller, a
 /// future page that forgot to wire the probe) or the floor has drifted below

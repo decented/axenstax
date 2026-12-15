@@ -1300,8 +1300,8 @@ impl World {
     /// into `micro_registry`. Called at client world init (after
     /// `load_bundled_plans`). A registered block renders its baked sub-voxel
     /// shell instead of its default billboard/cube; the renderer uploads the
-    /// per-type shell geometry via `Renderer::sync_micro_models`. Per-block
-    /// bindings: the three wild dye flowers (CORNFLOWER/FIELD_POPPY/BUTTERCUP).
+    /// per-type shell geometry via `Renderer::sync_micro_models`. Today: the hand
+    /// lantern's two shells (`micro_model_assets`).
     pub fn load_bundled_micro_models(&mut self, registry: &crate::block::BlockRegistry) {
         crate::micro_model_assets::register_builtin_micro_models(&mut self.micro_registry, registry);
     }

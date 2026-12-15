@@ -1,6 +1,6 @@
 use super::*;
 use crate::block::{self, DIRT, STONE};
-use crate::mesh::{CUTOUT_FLAG, ChunkMesh, DARK_FLAG, GREY_FLAG, LEAF_FILL_FLAG, Vertex, build_chunk_meshes};
+use crate::mesh::{CUTOUT_FLAG, ChunkMesh, LEAF_FILL_FLAG, Vertex, build_chunk_meshes};
 use glam::Vec3;
 
 const MASK: u32 = 3 << SHIFT;
@@ -30,7 +30,7 @@ fn corner_counts_saturate_only_between_two_walls() {
 #[test]
 fn the_shader_uses_only_the_two_spare_bits_and_no_larger_vertex() {
     let reserved =
-        0xffff | LEAF_FILL_FLAG | CUTOUT_FLAG | GREY_FLAG | DARK_FLAG | crate::world_light::AVATAR_BLOCK_BITS;
+        0xffff | LEAF_FILL_FLAG | CUTOUT_FLAG | crate::world_light::AVATAR_BLOCK_BITS;
     assert_eq!(MASK & reserved, 0);
     assert_eq!(Vertex::layout().array_stride, 44);
     assert_eq!(std::mem::size_of::<Neighbourhood>(), 18 * 18 * 18);
@@ -144,7 +144,7 @@ fn streaming_an_edited_diagonal_column_preserves_both_halves_of_a_top_edge() {
 }
 
 #[test]
-fn the_wall_corner_saturates_and_preserves_the_deepslate_tint() {
+fn the_wall_corner_saturates_on_cobbled_deepslate() {
     let mut w = World::new();
     w.set_block(8, 5, 8, block::COBBLED_DEEPSLATE);
     w.set_block(7, 6, 8, DIRT);
@@ -154,7 +154,7 @@ fn the_wall_corner_saturates_and_preserves_the_deepslate_tint() {
         .opaque
         .vertices
         .iter()
-        .filter(|v| v.normal == Face::Top.normal() && v.tex_layer & !MASK == (block::TEX_COBBLESTONE | DARK_FLAG))
+        .filter(|v| v.normal == Face::Top.normal() && v.tex_layer & !MASK == block::TEX_COBBLED_DEEPSLATE)
         .map(count)
         .collect();
     assert_eq!(top, [3, 1, 0, 1]);

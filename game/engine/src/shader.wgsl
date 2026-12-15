@@ -697,7 +697,7 @@ fn vs_micro(in: MicroVertexInput) -> VertexOutput {
 
 @fragment
 fn fs_plant(in: VertexOutput) -> @location(0) vec4<f32> {
-    // The layer is tex_layer's low 16 bits; bit 18 (GREY_FLAG) greys a plant.
+    // The layer is tex_layer's low 16 bits.
     let texel = textureSample(block_textures, block_sampler, in.uv, i32(in.tex_layer & LEAF_LAYER_MASK));
     // Alpha cutout — the cross billboard's transparent texels are dropped so
     // the plant reads as a stem, not a quad. (The chunk fs_main forces
@@ -712,12 +712,6 @@ fn fs_plant(in: VertexOutput) -> @location(0) vec4<f32> {
     // channel and `sky_light` the sky channel; the normal is straight up
     // (vs_plant), so the block term is unshaded.
     var lit = torch_tone(tex_color.rgb, in.normal, carried_block(in.world_pos, in.light), in.sky_light) * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light);
-    // The Blighted Crop (GREY_FLAG): ash grey, the lit colour's luminance
-    // darkened a little, so it reads grey beside healthy crops by day and by
-    // torchlight alike (greyed before the light, a torch would tint it warm).
-    if ((in.tex_layer & GREY_FLAG) != 0u) {
-        lit = vec3<f32>(dot(lit, LUMA) * BLIGHT_GREY);
-    }
     lit = bloom_grade(lit, in.world_pos.xz);
 
     let final_color = world_fog(lit, in.world_pos, in.sky_light);
@@ -741,16 +735,6 @@ const LEAF_LAYER_MASK: u32 = 0xFFFFu;
 // so a flat item shows its silhouette, not the square it is painted on. The
 // terrain's fs_main never reads the bit (it must not discard).
 const CUTOUT_FLAG: u32 = 0x20000u;
-// The Blighted Crop (`mesh::GREY_FLAG`, bit 18 of a plant instance's
-// tex_layer): fs_plant draws it ash grey, the lit colour's luminance times
-// BLIGHT_GREY. The atlas has no free layer for a grey crop.
-const GREY_FLAG: u32 = 0x40000u;
-// Cobbled Deepslate (`mesh::DARK_FLAG`, bit 19 of tex_layer on its faces and
-// its item cube): shade_block multiplies the borrowed cobblestone texel by
-// DEEPSLATE_SHADE, darker and a little cooler. The atlas has no free layer.
-const DARK_FLAG: u32 = 0x80000u;
-const DEEPSLATE_SHADE: vec3<f32> = vec3<f32>(0.42, 0.42, 0.47);
-const BLIGHT_GREY: f32 = 0.85;
 // Rec. 709 luminance weights (as bloom_grade_level uses).
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
@@ -904,23 +888,37 @@ fn drift_tint(c: vec3<f32>, layer: u32, xz: vec2<f32>) -> vec3<f32> {
     }
     let bit = select(0u, 1u << (layer & 31u), layer < 32u);
     let plant = f32(((DRIFT_PLANT_LOW & bit) != 0u) | (layer == 64u) | (layer == 65u) | (layer == 103u) | (layer == 192u) | ((layer - 421u) < 5u));
-    let rock = f32((DRIFT_ROCK_LOW & bit) != 0u);
+    let rock = f32(((DRIFT_ROCK_LOW & bit) != 0u) | (layer == 66u) | (layer == 72u) | (layer == 78u) | (layer == 104u) | (layer == 518u));
     let d = drift(xz + vec2<f32>(rock * DRIFT_ROCK_OFFSET, 0.0));
     return (c + plant * d * c.g * DRIFT_GREEN) * (1.0 + rock * d * DRIFT_ROCK);
 }
 
-// Grass top (2), dirt (1) and stone (0) each have drawn variants in layers 23 to 29
-// (`look_art::VARIANTS`), one picked per block, so a field shows no repeat grid while
-// greedy quads stay whole. In the classic look the variant layers copy the base tile.
-fn variant_layer(layer: i32, h: u32) -> i32 {
-    if (layer > 2) { return layer; }
-    if (layer == 2) {
-        let k = h % 4u;
-        return select(select(select(25, 24, k == 1u), 23, k == 0u), 2, k == 3u);
+// Field variants (`look_art::VARIANTS`): grass top, dirt, stone, sand, gravel, snow,
+// sandstone, pure deepslate and cobblestone each have drawn variants in consecutive
+// layers; one (or the base) is picked per block from the cell hash, so a field shows
+// no repeat grid while greedy quads stay whole. In the classic look every variant
+// layer copies its base tile. `variant_run` is a base layer's (first variant, count),
+// or (0, 0) for a layer with none.
+fn variant_run(layer: i32) -> vec2<i32> {
+    switch layer {
+        case 2: { return vec2<i32>(23, 3); }
+        case 1: { return vec2<i32>(26, 2); }
+        case 0: { return vec2<i32>(28, 2); }
+        case 5: { return vec2<i32>(546, 2); }
+        case 12: { return vec2<i32>(548, 2); }
+        case 14: { return vec2<i32>(550, 1); }
+        case 13: { return vec2<i32>(551, 1); }
+        case 106: { return vec2<i32>(552, 2); }
+        case 10: { return vec2<i32>(554, 1); }
+        default: { return vec2<i32>(0, 0); }
     }
-    let k = h % 3u;
-    if (layer == 1) { return select(select(27, 26, k == 0u), 1, k == 2u); }
-    return select(select(29, 28, k == 0u), 0, k == 2u);
+}
+
+fn variant_layer(layer: i32, h: u32) -> i32 {
+    let run = variant_run(layer);
+    if (run.y == 0) { return layer; }
+    let k = i32(h % u32(run.y + 1));
+    return select(run.x + k, layer, k == run.y);
 }
 
 // Ores (`look_art::ORE_OVERLAYS`): the first of the ore's four overlay layers, or -1.
@@ -989,9 +987,6 @@ fn shade_block(in: VertexOutput, tex_sample: vec4<f32>) -> vec4<f32> {
     var tex_color = tex_sample;
     if ((in.tex_layer & LEAF_FILL_FLAG) != 0u && tex_sample.a < 0.5) {
         tex_color = vec4<f32>(fast_leaf_fill(in.uv, layer), 1.0);
-    }
-    if ((in.tex_layer & DARK_FLAG) != 0u) {
-        tex_color = vec4<f32>(tex_color.rgb * DEEPSLATE_SHADE, tex_color.a);
     }
     tex_color = vec4<f32>(canopy_colour(in, tex_color.rgb), tex_color.a);
 

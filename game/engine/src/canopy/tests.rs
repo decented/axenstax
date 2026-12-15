@@ -251,9 +251,7 @@ fn canopy_bits_avoid_contact_light_sprites_and_real_layers_and_wgsl_validates_fo
     assert_eq!(
         MASK & (0xffff
             | LEAF_FILL_FLAG
-            | mesh::DARK_FLAG
             | mesh::CUTOUT_FLAG
-            | mesh::GREY_FLAG
             | crate::world_light::AVATAR_BLOCK_BITS
             | (3 << 24)),
         0

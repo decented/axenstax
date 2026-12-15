@@ -27,8 +27,8 @@
     // Same floor as tools/sites/game/static/webgpu-check.js
     // (REQUIRED_TEXTURE_ARRAY_LAYERS) — see that file's comment and the Rust
     // drift-guard test (texture_gen::texture_count_stays_under_webgpu_check_floor)
-    // for why 512. Keep in sync if the block atlas grows.
-    const REQUIRED_TEXTURE_ARRAY_LAYERS = 512;
+    // for why 640. Keep in sync if the block atlas grows.
+    const REQUIRED_TEXTURE_ARRAY_LAYERS = 640;
 
     function fixForBrowser(browser, hasGpuApi, reason) {
         if (reason === 'texture-layers') {

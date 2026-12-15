@@ -12,8 +12,7 @@
 //!   mesher reads it ([`model_key`]) and draws the hanging model.
 //! - **Look.** A small sub-voxel model (a micro-model, `micro_model.rs`), painted
 //!   from EXISTING texture layers only: the dark wallpaper-black frame, a grey cap
-//!   and a warm yellow core. The web build's texture array is exactly full (512
-//!   layers), so there is no new layer. The standing and the hanging model are two
+//!   and a warm yellow core (no layer of its own). The standing and the hanging model are two
 //!   registered shells: the standing one under the block's own id, the hanging one
 //!   under [`HANGING_MODEL_KEY`] (a key that is not a block id). In the hand
 //!   ([`held_mesh`]) the standing model is drawn small, not a sprite.
@@ -254,7 +253,7 @@ mod tests {
                 assert!(reg.is_known(v.block_id));
             }
         }
-        assert_eq!(crate::texture_gen::texture_count(), 512, "the lantern adds no layer");
+        assert_eq!(crate::texture_gen::texture_count(), 640, "the lantern adds no layer");
     }
 
     #[test]

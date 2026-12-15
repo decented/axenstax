@@ -6,8 +6,8 @@
 //! layer. Its tier layer (`entity_model::tool_texture`) is one generic tile for
 //! every type (a diagonal handle and a wedge on a flat ground). There is nothing
 //! per-type to extrude (the inventory icon flattens these same boxes,
-//! [`icon_quads`]), and the web build's texture array is exactly full (512
-//! layers), so there is no room for new art. The shapes are built from existing
+//! [`icon_quads`]), and when they were made the web build's texture array was
+//! full (512 layers), so there was no room for new art. The shapes are built from existing
 //! layers only: the tier's own tile for the head, the stick for the handle, and
 //! a few ingredient tiles (string, flint, leather, wool).
 //!
@@ -717,7 +717,7 @@ pub(crate) mod tests {
         for texel in [(8u32, 6u32), (8, 8)] {
             assert_eq!(crate::item_model::layer_mask(crate::block::TEX_OAK_PLANKS)[texel.1 as usize] >> texel.0 & 1, 1, "{texel:?}");
         }
-        assert_eq!(crate::texture_gen::texture_count(), 512, "the layer count is exactly the web budget: no layer was added");
+        assert_eq!(crate::texture_gen::texture_count(), 640, "the layer count is exactly the web budget: no layer was added");
     }
 
     #[test]

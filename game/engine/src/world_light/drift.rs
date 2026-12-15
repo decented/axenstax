@@ -80,6 +80,26 @@ pub const ROCK_LAYERS: &[u32] = &[
     28, 29, // stone variants
 ];
 
+/// Layers at 32 and above that drift as ground and rock, tested one by one: the
+/// stones and the worn path, which drew the stone and dirt tiles until they had
+/// their own (2026-12-15), so they drift as they did.
+pub const ROCK_LAYERS_HIGH: &[u32] = &[
+    block::TEX_LIMESTONE,
+    block::TEX_MARBLE,
+    block::TEX_GRANITE,
+    block::TEX_SLATE,
+    block::TEX_WORN_PATH_TOP,
+];
+
+/// The shader's rock test, word for word (`drift_tint`).
+pub fn shader_rock_line() -> String {
+    let mut s = "let rock = f32(((DRIFT_ROCK_LOW & bit) != 0u)".to_string();
+    for l in ROCK_LAYERS_HIGH {
+        s += &format!(" | (layer == {l}u)");
+    }
+    s + ");"
+}
+
 const fn low_mask(layers: &[u32]) -> u32 {
     let mut mask = 0;
     let mut i = 0;
@@ -107,7 +127,7 @@ pub fn class(layer: u32) -> (f32, f32) {
         || layer == 103
         || layer == 192
         || layer.wrapping_sub(421) < 5;
-    let rock = DRIFT_ROCK_LOW & bit != 0;
+    let rock = DRIFT_ROCK_LOW & bit != 0 || ROCK_LAYERS_HIGH.contains(&layer);
     (f32::from(u8::from(plant)), f32::from(u8::from(rock)))
 }
 
@@ -289,7 +309,7 @@ mod tests {
         for layer in 0..1024 {
             let want = (
                 f32::from(u8::from(PLANT_LAYERS.contains(&layer))),
-                f32::from(u8::from(ROCK_LAYERS.contains(&layer))),
+                f32::from(u8::from(ROCK_LAYERS.contains(&layer) || ROCK_LAYERS_HIGH.contains(&layer))),
             );
             assert_eq!(class(layer), want, "layer {layer}");
         }
@@ -332,7 +352,7 @@ mod tests {
             "return (drift_octave(xz, DRIFT_CELL, 0u) + 0.5 * drift_octave(xz, DRIFT_CELL_FINE, DRIFT_FINE_SALT)) / 1.5;".to_string(),
             // The classes, as `class` does them.
             "let plant = f32(((DRIFT_PLANT_LOW & bit) != 0u) | (layer == 64u) | (layer == 65u) | (layer == 103u) | (layer == 192u) | ((layer - 421u) < 5u));".to_string(),
-            "let rock = f32((DRIFT_ROCK_LOW & bit) != 0u);".to_string(),
+            shader_rock_line(),
             "let d = drift(xz + vec2<f32>(rock * DRIFT_ROCK_OFFSET, 0.0));".to_string(),
             "return (c + plant * d * c.g * DRIFT_GREEN) * (1.0 + rock * d * DRIFT_ROCK);".to_string(),
             // Off (Potato and Low): a uniform branch skips the field, not a multiply by 0.

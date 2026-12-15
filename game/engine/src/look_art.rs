@@ -1,15 +1,21 @@
 //! The built-in look (The Look, Spec 03 §3.3): hand-drawn 16 x 16 tiles that replace
 //! procedural layers by texture key when the block atlas is built, on every platform.
 //!
-//! The tiles live in `assets/look/blocks/<key>.png` and are compiled in, so the web build
-//! carries them with no fetch. They are applied first, under any texture pack the player
-//! picks, through the same [`crate::texture_registry::apply_pack_layers`] a pack uses.
+//! The tiles live in `assets/look/<key>.png` (any texture key: blocks, items, mobs, decor,
+//! paint) and are compiled in, so the web build carries them with no fetch. They are
+//! applied first, under any texture pack the player picks, through the same
+//! [`crate::texture_registry::apply_pack_layers`] a pack uses. A key with no file keeps its
+//! procedural tile.
 //!
-//! Seven tiles are variants of the three biggest surfaces (grass top, dirt, stone) and fill
-//! layers 23 to 29, which were retired fillers. The shader picks one per block by a hash
-//! of its position (`variant_layer` in `shader.wgsl`), so lawns and cliffs show no grid
-//! and greedy meshing still merges whole fields. With the classic look the seven layers are
-//! copies of their base tile (`texture_gen`), so nothing varies.
+//! Some tiles are variants of the big surfaces (grass top, dirt, stone, sand, gravel, snow,
+//! sandstone, pure deepslate, cobblestone; [`VARIANTS`]). The shader picks one per block by
+//! a hash of its position (`variant_layer` in `shader.wgsl`), so fields and cliffs show no
+//! grid and greedy meshing still merges whole fields. With the classic look the variant
+//! layers are copies of their base tile (`texture_gen`), so nothing varies.
+//!
+//! The full inventory (2026-12-15, [`CLASSIC`]) gave every block that borrowed another
+//! block's tile one of its own, in the same way: procedurally a copy of what it drew
+//! before, and in the built-in look its drawn tile once the file is there.
 //!
 //! "Classic look" (a graphics setting, `AXENSTAX_CLASSIC_LOOK=1` for tools) keeps today's
 //! procedural tiles. BRIDGE: drop the classic look and its setting one release after the
@@ -17,170 +23,184 @@
 
 use std::cell::Cell;
 
-/// Every built-in tile: (texture key, PNG bytes).
-pub const TILES: &[(&str, &[u8])] = &[
-    ("blocks/acacia_leaves", include_bytes!("../assets/look/blocks/acacia_leaves.png")),
-    ("blocks/acacia_log_side", include_bytes!("../assets/look/blocks/acacia_log_side.png")),
-    ("blocks/acacia_log_top", include_bytes!("../assets/look/blocks/acacia_log_top.png")),
-    ("blocks/acacia_planks", include_bytes!("../assets/look/blocks/acacia_planks.png")),
-    ("blocks/bedrock", include_bytes!("../assets/look/blocks/bedrock.png")),
-    ("blocks/birch_leaves", include_bytes!("../assets/look/blocks/birch_leaves.png")),
-    ("blocks/birch_log_side", include_bytes!("../assets/look/blocks/birch_log_side.png")),
-    ("blocks/birch_log_top", include_bytes!("../assets/look/blocks/birch_log_top.png")),
-    ("blocks/birch_planks", include_bytes!("../assets/look/blocks/birch_planks.png")),
-    ("blocks/brimstone", include_bytes!("../assets/look/blocks/brimstone.png")),
-    ("blocks/brimstone_overlay_1", include_bytes!("../assets/look/blocks/brimstone_overlay_1.png")),
-    ("blocks/brimstone_overlay_2", include_bytes!("../assets/look/blocks/brimstone_overlay_2.png")),
-    ("blocks/brimstone_overlay_3", include_bytes!("../assets/look/blocks/brimstone_overlay_3.png")),
-    ("blocks/brimstone_overlay_4", include_bytes!("../assets/look/blocks/brimstone_overlay_4.png")),
-    ("blocks/buttercup", include_bytes!("../assets/look/blocks/buttercup.png")),
-    ("blocks/buttercup_stage_0", include_bytes!("../assets/look/blocks/buttercup_stage_0.png")),
-    ("blocks/buttercup_stage_1", include_bytes!("../assets/look/blocks/buttercup_stage_1.png")),
-    ("blocks/buttercup_stage_2", include_bytes!("../assets/look/blocks/buttercup_stage_2.png")),
-    ("blocks/campfire_lit_side", include_bytes!("../assets/look/blocks/campfire_lit_side.png")),
-    ("blocks/campfire_lit_top", include_bytes!("../assets/look/blocks/campfire_lit_top.png")),
-    ("blocks/campfire_unlit_side", include_bytes!("../assets/look/blocks/campfire_unlit_side.png")),
-    ("blocks/campfire_unlit_top", include_bytes!("../assets/look/blocks/campfire_unlit_top.png")),
-    ("blocks/carrot_stage_0", include_bytes!("../assets/look/blocks/carrot_stage_0.png")),
-    ("blocks/carrot_stage_1", include_bytes!("../assets/look/blocks/carrot_stage_1.png")),
-    ("blocks/carrot_stage_2", include_bytes!("../assets/look/blocks/carrot_stage_2.png")),
-    ("blocks/carrot_stage_3", include_bytes!("../assets/look/blocks/carrot_stage_3.png")),
-    ("blocks/chest_side", include_bytes!("../assets/look/blocks/chest_side.png")),
-    ("blocks/chest_top", include_bytes!("../assets/look/blocks/chest_top.png")),
-    ("blocks/coal_block", include_bytes!("../assets/look/blocks/coal_block.png")),
-    ("blocks/coal_ore", include_bytes!("../assets/look/blocks/coal_ore.png")),
-    ("blocks/coal_ore_overlay_1", include_bytes!("../assets/look/blocks/coal_ore_overlay_1.png")),
-    ("blocks/coal_ore_overlay_2", include_bytes!("../assets/look/blocks/coal_ore_overlay_2.png")),
-    ("blocks/coal_ore_overlay_3", include_bytes!("../assets/look/blocks/coal_ore_overlay_3.png")),
-    ("blocks/coal_ore_overlay_4", include_bytes!("../assets/look/blocks/coal_ore_overlay_4.png")),
-    ("blocks/cobblestone", include_bytes!("../assets/look/blocks/cobblestone.png")),
-    ("blocks/copper_ore", include_bytes!("../assets/look/blocks/copper_ore.png")),
-    ("blocks/copper_ore_overlay_1", include_bytes!("../assets/look/blocks/copper_ore_overlay_1.png")),
-    ("blocks/copper_ore_overlay_2", include_bytes!("../assets/look/blocks/copper_ore_overlay_2.png")),
-    ("blocks/copper_ore_overlay_3", include_bytes!("../assets/look/blocks/copper_ore_overlay_3.png")),
-    ("blocks/copper_ore_overlay_4", include_bytes!("../assets/look/blocks/copper_ore_overlay_4.png")),
-    ("blocks/corn_stage_0", include_bytes!("../assets/look/blocks/corn_stage_0.png")),
-    ("blocks/corn_stage_1", include_bytes!("../assets/look/blocks/corn_stage_1.png")),
-    ("blocks/corn_stage_2", include_bytes!("../assets/look/blocks/corn_stage_2.png")),
-    ("blocks/corn_stage_3", include_bytes!("../assets/look/blocks/corn_stage_3.png")),
-    ("blocks/cornflower", include_bytes!("../assets/look/blocks/cornflower.png")),
-    ("blocks/cornflower_stage_0", include_bytes!("../assets/look/blocks/cornflower_stage_0.png")),
-    ("blocks/cornflower_stage_1", include_bytes!("../assets/look/blocks/cornflower_stage_1.png")),
-    ("blocks/cornflower_stage_2", include_bytes!("../assets/look/blocks/cornflower_stage_2.png")),
-    ("blocks/cotton_plant", include_bytes!("../assets/look/blocks/cotton_plant.png")),
-    ("blocks/cotton_stage_0", include_bytes!("../assets/look/blocks/cotton_stage_0.png")),
-    ("blocks/cotton_stage_1", include_bytes!("../assets/look/blocks/cotton_stage_1.png")),
-    ("blocks/cotton_stage_2", include_bytes!("../assets/look/blocks/cotton_stage_2.png")),
-    ("blocks/cotton_stage_3", include_bytes!("../assets/look/blocks/cotton_stage_3.png")),
-    ("blocks/crafting_table_top", include_bytes!("../assets/look/blocks/crafting_table_top.png")),
-    ("blocks/dark_oak_leaves", include_bytes!("../assets/look/blocks/dark_oak_leaves.png")),
-    ("blocks/dark_oak_log_side", include_bytes!("../assets/look/blocks/dark_oak_log_side.png")),
-    ("blocks/dark_oak_log_top", include_bytes!("../assets/look/blocks/dark_oak_log_top.png")),
-    ("blocks/dark_oak_planks", include_bytes!("../assets/look/blocks/dark_oak_planks.png")),
-    ("blocks/deepslate_coal_ore", include_bytes!("../assets/look/blocks/deepslate_coal_ore.png")),
-    ("blocks/deepslate_diamond_ore", include_bytes!("../assets/look/blocks/deepslate_diamond_ore.png")),
-    ("blocks/deepslate_iron_ore", include_bytes!("../assets/look/blocks/deepslate_iron_ore.png")),
-    ("blocks/diamond_block", include_bytes!("../assets/look/blocks/diamond_block.png")),
-    ("blocks/diamond_ore", include_bytes!("../assets/look/blocks/diamond_ore.png")),
-    ("blocks/diamond_ore_overlay_1", include_bytes!("../assets/look/blocks/diamond_ore_overlay_1.png")),
-    ("blocks/diamond_ore_overlay_2", include_bytes!("../assets/look/blocks/diamond_ore_overlay_2.png")),
-    ("blocks/diamond_ore_overlay_3", include_bytes!("../assets/look/blocks/diamond_ore_overlay_3.png")),
-    ("blocks/diamond_ore_overlay_4", include_bytes!("../assets/look/blocks/diamond_ore_overlay_4.png")),
-    ("blocks/dirt", include_bytes!("../assets/look/blocks/dirt.png")),
-    ("blocks/dirt_b", include_bytes!("../assets/look/blocks/dirt_b.png")),
-    ("blocks/dirt_c", include_bytes!("../assets/look/blocks/dirt_c.png")),
-    ("blocks/field_poppy", include_bytes!("../assets/look/blocks/field_poppy.png")),
-    ("blocks/field_poppy_stage_0", include_bytes!("../assets/look/blocks/field_poppy_stage_0.png")),
-    ("blocks/field_poppy_stage_1", include_bytes!("../assets/look/blocks/field_poppy_stage_1.png")),
-    ("blocks/field_poppy_stage_2", include_bytes!("../assets/look/blocks/field_poppy_stage_2.png")),
-    ("blocks/furnace_side_lit", include_bytes!("../assets/look/blocks/furnace_side_lit.png")),
-    ("blocks/furnace_side_unlit", include_bytes!("../assets/look/blocks/furnace_side_unlit.png")),
-    ("blocks/furnace_top", include_bytes!("../assets/look/blocks/furnace_top.png")),
-    ("blocks/glass", include_bytes!("../assets/look/blocks/glass.png")),
-    ("blocks/grass_side", include_bytes!("../assets/look/blocks/grass_side.png")),
-    ("blocks/grass_top", include_bytes!("../assets/look/blocks/grass_top.png")),
-    ("blocks/grass_top_b", include_bytes!("../assets/look/blocks/grass_top_b.png")),
-    ("blocks/grass_top_c", include_bytes!("../assets/look/blocks/grass_top_c.png")),
-    ("blocks/grass_top_d", include_bytes!("../assets/look/blocks/grass_top_d.png")),
-    ("blocks/gravel", include_bytes!("../assets/look/blocks/gravel.png")),
-    ("blocks/hemp_plant", include_bytes!("../assets/look/blocks/hemp_plant.png")),
-    ("blocks/hemp_stage_0", include_bytes!("../assets/look/blocks/hemp_stage_0.png")),
-    ("blocks/hemp_stage_1", include_bytes!("../assets/look/blocks/hemp_stage_1.png")),
-    ("blocks/hemp_stage_2", include_bytes!("../assets/look/blocks/hemp_stage_2.png")),
-    ("blocks/hemp_stage_3", include_bytes!("../assets/look/blocks/hemp_stage_3.png")),
-    ("blocks/iron_block", include_bytes!("../assets/look/blocks/iron_block.png")),
-    ("blocks/iron_ore", include_bytes!("../assets/look/blocks/iron_ore.png")),
-    ("blocks/iron_ore_overlay_1", include_bytes!("../assets/look/blocks/iron_ore_overlay_1.png")),
-    ("blocks/iron_ore_overlay_2", include_bytes!("../assets/look/blocks/iron_ore_overlay_2.png")),
-    ("blocks/iron_ore_overlay_3", include_bytes!("../assets/look/blocks/iron_ore_overlay_3.png")),
-    ("blocks/iron_ore_overlay_4", include_bytes!("../assets/look/blocks/iron_ore_overlay_4.png")),
-    ("blocks/jungle_leaves", include_bytes!("../assets/look/blocks/jungle_leaves.png")),
-    ("blocks/jungle_log_side", include_bytes!("../assets/look/blocks/jungle_log_side.png")),
-    ("blocks/jungle_log_top", include_bytes!("../assets/look/blocks/jungle_log_top.png")),
-    ("blocks/jungle_planks", include_bytes!("../assets/look/blocks/jungle_planks.png")),
-    ("blocks/ladder", include_bytes!("../assets/look/blocks/ladder.png")),
-    ("blocks/magnesium_ore", include_bytes!("../assets/look/blocks/magnesium_ore.png")),
-    ("blocks/magnesium_ore_overlay_1", include_bytes!("../assets/look/blocks/magnesium_ore_overlay_1.png")),
-    ("blocks/magnesium_ore_overlay_2", include_bytes!("../assets/look/blocks/magnesium_ore_overlay_2.png")),
-    ("blocks/magnesium_ore_overlay_3", include_bytes!("../assets/look/blocks/magnesium_ore_overlay_3.png")),
-    ("blocks/magnesium_ore_overlay_4", include_bytes!("../assets/look/blocks/magnesium_ore_overlay_4.png")),
-    ("blocks/nitre_ore", include_bytes!("../assets/look/blocks/nitre_ore.png")),
-    ("blocks/nitre_ore_overlay_1", include_bytes!("../assets/look/blocks/nitre_ore_overlay_1.png")),
-    ("blocks/nitre_ore_overlay_2", include_bytes!("../assets/look/blocks/nitre_ore_overlay_2.png")),
-    ("blocks/nitre_ore_overlay_3", include_bytes!("../assets/look/blocks/nitre_ore_overlay_3.png")),
-    ("blocks/nitre_ore_overlay_4", include_bytes!("../assets/look/blocks/nitre_ore_overlay_4.png")),
-    ("blocks/oak_leaves", include_bytes!("../assets/look/blocks/oak_leaves.png")),
-    ("blocks/oak_log_side", include_bytes!("../assets/look/blocks/oak_log_side.png")),
-    ("blocks/oak_log_top", include_bytes!("../assets/look/blocks/oak_log_top.png")),
-    ("blocks/oak_planks", include_bytes!("../assets/look/blocks/oak_planks.png")),
-    ("blocks/papyrus_stage_0", include_bytes!("../assets/look/blocks/papyrus_stage_0.png")),
-    ("blocks/papyrus_stage_1", include_bytes!("../assets/look/blocks/papyrus_stage_1.png")),
-    ("blocks/papyrus_stage_2", include_bytes!("../assets/look/blocks/papyrus_stage_2.png")),
-    ("blocks/papyrus_stage_3", include_bytes!("../assets/look/blocks/papyrus_stage_3.png")),
-    ("blocks/potato_stage_0", include_bytes!("../assets/look/blocks/potato_stage_0.png")),
-    ("blocks/potato_stage_1", include_bytes!("../assets/look/blocks/potato_stage_1.png")),
-    ("blocks/potato_stage_2", include_bytes!("../assets/look/blocks/potato_stage_2.png")),
-    ("blocks/potato_stage_3", include_bytes!("../assets/look/blocks/potato_stage_3.png")),
-    ("blocks/pure_deepslate", include_bytes!("../assets/look/blocks/pure_deepslate.png")),
-    ("blocks/pure_deepslate_fat", include_bytes!("../assets/look/blocks/pure_deepslate_fat.png")),
-    ("blocks/pure_deepslate_healthy", include_bytes!("../assets/look/blocks/pure_deepslate_healthy.png")),
-    ("blocks/pure_deepslate_thin", include_bytes!("../assets/look/blocks/pure_deepslate_thin.png")),
-    ("blocks/rock_salt", include_bytes!("../assets/look/blocks/rock_salt.png")),
-    ("blocks/rubber_leaves", include_bytes!("../assets/look/blocks/rubber_leaves.png")),
-    ("blocks/rubber_log", include_bytes!("../assets/look/blocks/rubber_log.png")),
-    ("blocks/rubber_log_tapped", include_bytes!("../assets/look/blocks/rubber_log_tapped.png")),
-    ("blocks/rubber_planks", include_bytes!("../assets/look/blocks/rubber_planks.png")),
-    ("blocks/salt_block", include_bytes!("../assets/look/blocks/salt_block.png")),
-    ("blocks/salt_path_side", include_bytes!("../assets/look/blocks/salt_path_side.png")),
-    ("blocks/salt_path_top", include_bytes!("../assets/look/blocks/salt_path_top.png")),
-    ("blocks/sand", include_bytes!("../assets/look/blocks/sand.png")),
-    ("blocks/sandstone", include_bytes!("../assets/look/blocks/sandstone.png")),
-    ("blocks/sapling", include_bytes!("../assets/look/blocks/sapling.png")),
-    ("blocks/snow", include_bytes!("../assets/look/blocks/snow.png")),
-    ("blocks/spruce_leaves", include_bytes!("../assets/look/blocks/spruce_leaves.png")),
-    ("blocks/spruce_log_side", include_bytes!("../assets/look/blocks/spruce_log_side.png")),
-    ("blocks/spruce_log_top", include_bytes!("../assets/look/blocks/spruce_log_top.png")),
-    ("blocks/spruce_planks", include_bytes!("../assets/look/blocks/spruce_planks.png")),
-    ("blocks/stone", include_bytes!("../assets/look/blocks/stone.png")),
-    ("blocks/stone_b", include_bytes!("../assets/look/blocks/stone_b.png")),
-    ("blocks/stone_c", include_bytes!("../assets/look/blocks/stone_c.png")),
-    ("blocks/tall_grass", include_bytes!("../assets/look/blocks/tall_grass.png")),
-    ("blocks/tall_grass_b", include_bytes!("../assets/look/blocks/tall_grass_b.png")),
-    ("blocks/tall_grass_c", include_bytes!("../assets/look/blocks/tall_grass_c.png")),
-    ("blocks/tilled_soil", include_bytes!("../assets/look/blocks/tilled_soil.png")),
-    ("blocks/torch", include_bytes!("../assets/look/blocks/torch.png")),
-    ("blocks/water", include_bytes!("../assets/look/blocks/water.png")),
-    ("blocks/wheat_stage_0", include_bytes!("../assets/look/blocks/wheat_stage_0.png")),
-    ("blocks/wheat_stage_1", include_bytes!("../assets/look/blocks/wheat_stage_1.png")),
-    ("blocks/wheat_stage_2", include_bytes!("../assets/look/blocks/wheat_stage_2.png")),
-    ("blocks/wheat_stage_3", include_bytes!("../assets/look/blocks/wheat_stage_3.png")),
-];
+mod tiles;
+/// Every built-in tile: (texture key, PNG bytes), from `assets/look/<key>.png` (any
+/// key path: `blocks/`, `item/`, `entity/`, `decor/`, `paint/`). The list is
+/// generated, sorted, by `tools/look/list-tiles.py`; a test holds it to the files.
+pub use tiles::TILES;
 
-/// Variant layers: (base layer, its variant layers). Mirrored in `shader.wgsl`.
-pub const VARIANTS: &[(u32, &[u32])] = &[
-    (crate::block::TEX_GRASS_TOP, &[23, 24, 25]),
-    (crate::block::TEX_DIRT, &[26, 27]),
-    (crate::block::TEX_STONE, &[28, 29]),
+/// Variant layers: (base layer, its variant layers, which are consecutive). The
+/// shader picks the base or one of its variants per block from the cell hash
+/// (`variant_run` and `variant_layer` in `shader.wgsl`, which a test holds to this
+/// table). Procedurally each variant is a copy of its base ([`CLASSIC`] for the
+/// later ones), so the classic look shows no variation.
+pub const VARIANTS: &[(u32, &[u32])] = {
+    use crate::block::*;
+    &[
+        (TEX_GRASS_TOP, &[23, 24, 25]),
+        (TEX_DIRT, &[26, 27]),
+        (TEX_STONE, &[28, 29]),
+        (TEX_SAND, &[TEX_SAND_B, TEX_SAND_C]),
+        (TEX_GRAVEL, &[TEX_GRAVEL_B, TEX_GRAVEL_C]),
+        (TEX_SNOW, &[TEX_SNOW_B]),
+        (TEX_SANDSTONE, &[TEX_SANDSTONE_B]),
+        (TEX_PURE_DEEPSLATE, &[TEX_PURE_DEEPSLATE_B, TEX_PURE_DEEPSLATE_C]),
+        (TEX_COBBLESTONE, &[TEX_COBBLESTONE_B]),
+    ]
+};
+
+/// How a [`CLASSIC`] layer is made from its source tile procedurally.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Classic {
+    /// A plain copy.
+    Copy,
+    /// Darkened and a little cooler, as the shader darkened cobblestone into
+    /// Cobbled Deepslate (`DEEPSLATE_SHADE`, in linear light) until the block had
+    /// its own tile.
+    Deepslate,
+    /// Ash grey (the texel's luminance times 0.85, in linear light), as the
+    /// shader greyed half-grown wheat into the Blighted Crop.
+    Blight,
+}
+
+impl Classic {
+    /// The procedural tile made from `source` (16 x 16 RGBA).
+    pub fn bake(self, source: &[u8]) -> Vec<u8> {
+        let shade = match self {
+            Classic::Copy => return source.to_vec(),
+            Classic::Deepslate => [0.42, 0.42, 0.47],
+            Classic::Blight => [0.85; 3],
+        };
+        let mut out = source.to_vec();
+        for px in out.chunks_exact_mut(4) {
+            let lin = [0, 1, 2].map(|c| srgb_to_linear(px[c]));
+            let rgb = match self {
+                Classic::Blight => [0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]; 3],
+                _ => lin,
+            };
+            for c in 0..3 {
+                px[c] = linear_to_srgb(rgb[c] * shade[c]);
+            }
+        }
+        out
+    }
+}
+
+fn srgb_to_linear(v: u8) -> f32 {
+    let c = f32::from(v) / 255.0;
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+fn linear_to_srgb(c: f32) -> u8 {
+    let c = c.clamp(0.0, 1.0);
+    let s = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    (s * 255.0).round() as u8
+}
+
+/// The full inventory (2026-12-15): (new key, the key whose tile its block drew
+/// before, how the procedural tile is made from it). `texture_gen` makes every
+/// one from its source, so the classic look is unchanged; the built-in look
+/// draws a key from `assets/look/<key>.png` when the file exists, and until then
+/// shows its source's built-in tile ([`apply`]), so nothing looks worse while
+/// the art arrives.
+#[rustfmt::skip]
+pub const CLASSIC: &[(&str, &str, Classic)] = &[
+    ("blocks/limestone", "blocks/stone", Classic::Copy),
+    ("blocks/marble", "blocks/stone", Classic::Copy),
+    ("blocks/granite", "blocks/stone", Classic::Copy),
+    ("blocks/slate", "blocks/stone", Classic::Copy),
+    ("blocks/hay_bale_top", "blocks/stone", Classic::Copy),
+    ("blocks/hay_bale_side", "blocks/stone", Classic::Copy),
+    ("blocks/bone_block_top", "blocks/stone", Classic::Copy),
+    ("blocks/bone_block_side", "blocks/stone", Classic::Copy),
+    ("blocks/amethyst_block", "blocks/stone", Classic::Copy),
+    ("blocks/obsidian", "blocks/coal_block", Classic::Copy),
+    ("blocks/cobbled_deepslate", "blocks/cobblestone", Classic::Deepslate),
+    ("blocks/lava", "blocks/furnace_side_lit", Classic::Copy),
+    ("blocks/worn_path_top", "blocks/dirt", Classic::Copy),
+    ("blocks/sugarcane", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/sugar_beet_stage_0", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/sugar_beet_stage_1", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/sugar_beet_stage_2", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/sugar_beet_stage_3", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/beetroot_stage_0", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/beetroot_stage_1", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/beetroot_stage_2", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/beetroot_stage_3", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/pumpkin_top", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/pumpkin_side", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/pumpkin_stem_0", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/pumpkin_stem_1", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/pumpkin_stem_2", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/pumpkin_stem_3", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/pumpkin_stem_4", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/berry_bush_0", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/berry_bush_1", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/berry_bush_2", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/berry_bush_3", "blocks/wheat_stage_3", Classic::Copy),
+    ("blocks/blighted_crop", "blocks/wheat_stage_2", Classic::Blight),
+    ("blocks/sapling_birch", "blocks/sapling", Classic::Copy),
+    ("blocks/sapling_spruce", "blocks/sapling", Classic::Copy),
+    ("blocks/sapling_jungle", "blocks/sapling", Classic::Copy),
+    ("blocks/sapling_acacia", "blocks/sapling", Classic::Copy),
+    ("blocks/sapling_dark_oak", "blocks/sapling", Classic::Copy),
+    ("blocks/sapling_rubber", "blocks/sapling", Classic::Copy),
+    ("blocks/sand_b", "blocks/sand", Classic::Copy),
+    ("blocks/sand_c", "blocks/sand", Classic::Copy),
+    ("blocks/gravel_b", "blocks/gravel", Classic::Copy),
+    ("blocks/gravel_c", "blocks/gravel", Classic::Copy),
+    ("blocks/snow_b", "blocks/snow", Classic::Copy),
+    ("blocks/sandstone_b", "blocks/sandstone", Classic::Copy),
+    ("blocks/pure_deepslate_b", "blocks/pure_deepslate", Classic::Copy),
+    ("blocks/pure_deepslate_c", "blocks/pure_deepslate", Classic::Copy),
+    ("blocks/cobblestone_b", "blocks/cobblestone", Classic::Copy),
+    ("blocks/crafting_table_side", "blocks/oak_planks", Classic::Copy),
+    ("blocks/mill_top", "blocks/oak_planks", Classic::Copy),
+    ("blocks/mill_side", "blocks/oak_planks", Classic::Copy),
+    ("blocks/oven_top", "blocks/oak_planks", Classic::Copy),
+    ("blocks/oven_front", "blocks/oak_planks", Classic::Copy),
+    ("blocks/aging_rack", "blocks/oak_log_side", Classic::Copy),
+    ("blocks/bee_hive_top", "blocks/oak_log_top", Classic::Copy),
+    ("blocks/bee_hive_side", "blocks/oak_planks", Classic::Copy),
+    ("blocks/piston_top", "blocks/oak_planks", Classic::Copy),
+    ("blocks/piston_side", "blocks/iron_block", Classic::Copy),
+    ("blocks/sticky_piston_top", "blocks/oak_planks", Classic::Copy),
+    ("blocks/village_bell", "blocks/cobblestone", Classic::Copy),
+    ("blocks/hopper_top", "blocks/furnace_top", Classic::Copy),
+    ("blocks/hopper_side", "blocks/furnace_side_unlit", Classic::Copy),
+    ("blocks/hearth_top", "blocks/furnace_top", Classic::Copy),
+    ("blocks/hearth_side", "blocks/furnace_side_unlit", Classic::Copy),
+    ("blocks/bloomery_side", "blocks/furnace_side_unlit", Classic::Copy),
+    ("blocks/gas_works_side", "blocks/iron_block", Classic::Copy),
+    ("blocks/stone_mill_top", "blocks/iron_block", Classic::Copy),
+    ("blocks/stone_mill_side", "blocks/cobblestone", Classic::Copy),
+    ("blocks/gate_arch", "blocks/cobblestone", Classic::Copy),
+    ("blocks/commons_stone_top", "blocks/grass_top", Classic::Copy),
+    ("blocks/commons_stone_side", "blocks/cobblestone", Classic::Copy),
+    ("blocks/commons_shelf_side", "blocks/crafting_table_top", Classic::Copy),
+    ("blocks/keystone", "blocks/sandstone", Classic::Copy),
+    ("blocks/cornerstone_side", "blocks/stone", Classic::Copy),
+    ("blocks/oak_door_top", "blocks/oak_planks", Classic::Copy),
+    ("blocks/oak_door_bottom", "blocks/oak_planks", Classic::Copy),
+    ("blocks/oak_trapdoor", "blocks/oak_planks", Classic::Copy),
+    ("blocks/birch_door_top", "blocks/birch_planks", Classic::Copy),
+    ("blocks/birch_door_bottom", "blocks/birch_planks", Classic::Copy),
+    ("blocks/birch_trapdoor", "blocks/birch_planks", Classic::Copy),
+    ("blocks/spruce_door_top", "blocks/spruce_planks", Classic::Copy),
+    ("blocks/spruce_door_bottom", "blocks/spruce_planks", Classic::Copy),
+    ("blocks/spruce_trapdoor", "blocks/spruce_planks", Classic::Copy),
+    ("blocks/jungle_door_top", "blocks/jungle_planks", Classic::Copy),
+    ("blocks/jungle_door_bottom", "blocks/jungle_planks", Classic::Copy),
+    ("blocks/jungle_trapdoor", "blocks/jungle_planks", Classic::Copy),
+    ("blocks/acacia_door_top", "blocks/acacia_planks", Classic::Copy),
+    ("blocks/acacia_door_bottom", "blocks/acacia_planks", Classic::Copy),
+    ("blocks/acacia_trapdoor", "blocks/acacia_planks", Classic::Copy),
+    ("blocks/dark_oak_door_top", "blocks/dark_oak_planks", Classic::Copy),
+    ("blocks/dark_oak_door_bottom", "blocks/dark_oak_planks", Classic::Copy),
+    ("blocks/dark_oak_trapdoor", "blocks/dark_oak_planks", Classic::Copy),
+    ("blocks/rubber_door_top", "blocks/rubber_planks", Classic::Copy),
+    ("blocks/rubber_door_bottom", "blocks/rubber_planks", Classic::Copy),
+    ("blocks/rubber_trapdoor", "blocks/rubber_planks", Classic::Copy),
 ];
 
 /// Ore overlays: (ore layer, first of its four overlay layers). The shader draws the
@@ -203,13 +223,13 @@ pub const TALL_GRASS: (u32, [u32; 2]) = (crate::block::TEX_TALL_GRASS, [64, 65])
 pub const ORE_OVERLAY_COUNT: u32 = 4;
 
 thread_local! {
-    static CLASSIC: Cell<bool> = const { Cell::new(false) };
+    static CLASSIC_LOOK: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Choose the classic look (true) or the built-in one. Returns whether it changed, so the
 /// caller knows to rebuild the atlas.
 pub fn set_classic(on: bool) -> bool {
-    CLASSIC.with(|c| c.replace(on) != on)
+    CLASSIC_LOOK.with(|c| c.replace(on) != on)
 }
 
 /// Whether the classic look is in use: the setting, or `AXENSTAX_CLASSIC_LOOK=1`.
@@ -218,7 +238,7 @@ pub fn classic() -> bool {
     if std::env::var("AXENSTAX_CLASSIC_LOOK").is_ok_and(|v| v == "1") {
         return true;
     }
-    CLASSIC.with(Cell::get)
+    CLASSIC_LOOK.with(Cell::get)
 }
 
 /// Decode every built-in tile. A tile that fails to decode is skipped with a warning
@@ -246,7 +266,26 @@ pub fn apply(layers: &mut [Vec<u8>]) -> usize {
     if classic() {
         return 0;
     }
-    crate::texture_registry::apply_pack_layers(layers, &decoded())
+    let n = crate::texture_registry::apply_pack_layers(layers, &decoded());
+    // A full-inventory key with no tile yet shows its source's built-in tile (made
+    // the way its procedural tile is), not the procedural one, so a block whose art
+    // has not arrived looks as it did in this look before.
+    for &(key, source, how) in CLASSIC {
+        if TILES.iter().any(|&(k, _)| k == key) || !TILES.iter().any(|&(k, _)| k == source) {
+            continue;
+        }
+        let (Some(to), Some(from)) =
+            (crate::texture_registry::texture_index(key), crate::texture_registry::texture_index(source))
+        else {
+            continue;
+        };
+        if let (Some(t), Some(f)) = (layers.get(to as usize), layers.get(from as usize))
+            && t.len() == f.len()
+        {
+            layers[to as usize] = how.bake(&layers[from as usize]);
+        }
+    }
+    n
 }
 
 #[cfg(test)]

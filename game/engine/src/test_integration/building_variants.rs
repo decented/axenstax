@@ -13,10 +13,9 @@ use crate::meta::{self, Facing};
 use crate::strict_doors::{toggle_metas, OpenRule};
 use crate::test_harness::{TestConfig, TestHost};
 
-/// The texture-layer count: the variants copy their base block's layers, so
-/// they add none. (511 before the Feast Table top, the last free layer, was
-/// minted in living-world S3; 512 is the device floor.)
-const TEXTURE_COUNT: u32 = 512;
+/// The texture-layer count: the variants copy their base block's layers (doors
+/// and trapdoors take theirs from the full inventory's run), so they add none.
+const TEXTURE_COUNT: u32 = 640;
 
 fn expected_shape(s: VShape) -> BlockShape {
     match s {

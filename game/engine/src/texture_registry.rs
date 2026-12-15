@@ -35,6 +35,27 @@ pub fn texture_keys() -> &'static [&'static str] {
     TEXTURE_KEYS
 }
 
+/// A texture key's layer index at compile time, for the `TEX_*` constants: a key
+/// that names no layer fails the build.
+pub const fn layer_of(key: &str) -> u32 {
+    let k = key.as_bytes();
+    let mut i = 0;
+    while i < TEXTURE_KEYS.len() {
+        let c = TEXTURE_KEYS[i].as_bytes();
+        if c.len() == k.len() {
+            let mut j = 0;
+            while j < k.len() && c[j] == k[j] {
+                j += 1;
+            }
+            if j == k.len() {
+                return i as u32;
+            }
+        }
+        i += 1;
+    }
+    panic!("no texture layer has this key");
+}
+
 /// Resolve a texture key to its layer index (the address packs override).
 pub fn texture_index(key: &str) -> Option<u32> {
     TEXTURE_KEYS.iter().position(|k| *k == key).map(|i| i as u32)
@@ -94,7 +115,7 @@ pub fn dump_textures(out_dir: &Path) -> std::io::Result<usize> {
 //   white, black, red, blue, yellow, orange, green, purple, pink, lime,
 //   light_blue, grey, light_grey, brown, cyan, magenta.
 #[rustfmt::skip]
-static TEXTURE_KEYS: &[&str] = &[
+const TEXTURE_KEYS: &[&str] = &[
     // 0-15 — core terrain blocks
     "blocks/stone", "blocks/dirt", "blocks/grass_top", "blocks/grass_side",
     "blocks/bedrock", "blocks/sand", "blocks/oak_log_side", "blocks/oak_log_top",
@@ -114,17 +135,17 @@ static TEXTURE_KEYS: &[&str] = &[
     // 41-47 — sheep
     "entity/sheep/head_front", "entity/sheep/head_side", "entity/sheep/head_top",
     "entity/sheep/body_side", "entity/sheep/body_top", "entity/sheep/body_end", "entity/sheep/leg",
-    // 48-63 — ore overlays, four per ore (`look_art::ORE_OVERLAYS`); 64-66 retired fillers
+    // 48-63 — ore overlays, four per ore (`look_art::ORE_OVERLAYS`); 64-65 tall grass tufts; 66 limestone
     "blocks/coal_ore_overlay_1", "blocks/coal_ore_overlay_2", "blocks/coal_ore_overlay_3",
     "blocks/coal_ore_overlay_4", "blocks/iron_ore_overlay_1", "blocks/iron_ore_overlay_2",
     "blocks/iron_ore_overlay_3", "blocks/iron_ore_overlay_4", "blocks/copper_ore_overlay_1",
     "blocks/copper_ore_overlay_2", "blocks/copper_ore_overlay_3", "blocks/copper_ore_overlay_4",
     "blocks/diamond_ore_overlay_1", "blocks/diamond_ore_overlay_2", "blocks/diamond_ore_overlay_3",
-    "blocks/diamond_ore_overlay_4", "blocks/tall_grass_b", "blocks/tall_grass_c", "_retired/66",
-    // 67-83 — item drops (72, 78 retired)
-    "item/stick", "item/leather", "item/feather", "item/wool", "item/bone", "_retired/72",
+    "blocks/diamond_ore_overlay_4", "blocks/tall_grass_b", "blocks/tall_grass_c", "blocks/limestone",
+    // 67-83 — item drops (72 marble and 78 granite, retired drops until 2026-12)
+    "item/stick", "item/leather", "item/feather", "item/wool", "item/bone", "blocks/marble",
     "item/raw_beef", "item/raw_porkchop", "item/raw_chicken", "item/raw_mutton", "item/string",
-    "_retired/78", "item/grey_powder", "item/tool_wood", "item/tool_stone", "item/tool_iron",
+    "blocks/granite", "item/grey_powder", "item/tool_wood", "item/tool_stone", "item/tool_iron",
     "item/tool_diamond",
     // 84-85 — bed
     "blocks/bed_top", "blocks/bed_side",
@@ -144,8 +165,8 @@ static TEXTURE_KEYS: &[&str] = &[
     "item/cooked_mutton",
     // 103 — tall grass
     "blocks/tall_grass",
-    // 104 — reserved placeholder slot
-    "_placeholder/104",
+    // 104 — slate (the full inventory, 2026-12-15; a reserved placeholder until then)
+    "blocks/slate",
     // 105 — arrow (item + projectile)
     "item/arrow",
     // 106-111 — deepslate + satori
@@ -197,9 +218,9 @@ static TEXTURE_KEYS: &[&str] = &[
     // 194-200 — economy blocks
     "blocks/bounty_board", "blocks/tip_jar", "blocks/repair_bench", "blocks/plot_marker",
     "blocks/market_bell", "blocks/auction_block", "blocks/bazaar_block",
-    // 201-206 — retired player skin fillers
+    // 201-206 — brimstone overlays and hay bale (retired player skin fillers until 2026-12)
     "blocks/brimstone_overlay_1", "blocks/brimstone_overlay_2", "blocks/brimstone_overlay_3",
-    "blocks/brimstone_overlay_4", "_retired/205", "_retired/206",
+    "blocks/brimstone_overlay_4", "blocks/hay_bale_top", "blocks/hay_bale_side",
     // 207-216 — block-break crack overlay (stages 0-9)
     "overlay/crack_0", "overlay/crack_1", "overlay/crack_2", "overlay/crack_3", "overlay/crack_4",
     "overlay/crack_5", "overlay/crack_6", "overlay/crack_7", "overlay/crack_8", "overlay/crack_9",
@@ -355,6 +376,46 @@ static TEXTURE_KEYS: &[&str] = &[
     // Feast Table top (511, living world S3, 2026-11-08), lock-step with
     // generate_textures / `block::TEX_FEAST_TABLE`.
     "blocks/feast_table",
+    // The full inventory (2026-12-15, `look_art::CLASSIC`): 512..=601 are tiles of
+    // their own for blocks that borrowed another block's tile, field variants and door
+    // halves. Each is procedurally a copy of the tile its block used before, so the
+    // classic look is unchanged. 66, 72, 78, 104, 205 and 206 (limestone, marble,
+    // granite, slate, hay bale) were freed first.
+    "blocks/bone_block_top", "blocks/bone_block_side", "blocks/amethyst_block",
+    "blocks/obsidian", "blocks/cobbled_deepslate", "blocks/lava", "blocks/worn_path_top",
+    "blocks/sugarcane", "blocks/sugar_beet_stage_0", "blocks/sugar_beet_stage_1",
+    "blocks/sugar_beet_stage_2", "blocks/sugar_beet_stage_3", "blocks/beetroot_stage_0",
+    "blocks/beetroot_stage_1", "blocks/beetroot_stage_2", "blocks/beetroot_stage_3",
+    "blocks/pumpkin_top", "blocks/pumpkin_side", "blocks/pumpkin_stem_0",
+    "blocks/pumpkin_stem_1", "blocks/pumpkin_stem_2", "blocks/pumpkin_stem_3",
+    "blocks/pumpkin_stem_4", "blocks/berry_bush_0", "blocks/berry_bush_1",
+    "blocks/berry_bush_2", "blocks/berry_bush_3", "blocks/blighted_crop",
+    "blocks/sapling_birch", "blocks/sapling_spruce", "blocks/sapling_jungle",
+    "blocks/sapling_acacia", "blocks/sapling_dark_oak", "blocks/sapling_rubber",
+    "blocks/sand_b", "blocks/sand_c", "blocks/gravel_b", "blocks/gravel_c", "blocks/snow_b",
+    "blocks/sandstone_b", "blocks/pure_deepslate_b", "blocks/pure_deepslate_c",
+    "blocks/cobblestone_b", "blocks/crafting_table_side", "blocks/mill_top", "blocks/mill_side",
+    "blocks/oven_top", "blocks/oven_front", "blocks/aging_rack", "blocks/bee_hive_top",
+    "blocks/bee_hive_side", "blocks/piston_top", "blocks/piston_side",
+    "blocks/sticky_piston_top", "blocks/village_bell", "blocks/hopper_top",
+    "blocks/hopper_side", "blocks/hearth_top", "blocks/hearth_side", "blocks/bloomery_side",
+    "blocks/gas_works_side", "blocks/stone_mill_top", "blocks/stone_mill_side",
+    "blocks/gate_arch", "blocks/commons_stone_top", "blocks/commons_stone_side",
+    "blocks/commons_shelf_side", "blocks/keystone", "blocks/cornerstone_side",
+    "blocks/oak_door_top", "blocks/oak_door_bottom", "blocks/oak_trapdoor",
+    "blocks/birch_door_top", "blocks/birch_door_bottom", "blocks/birch_trapdoor",
+    "blocks/spruce_door_top", "blocks/spruce_door_bottom", "blocks/spruce_trapdoor",
+    "blocks/jungle_door_top", "blocks/jungle_door_bottom", "blocks/jungle_trapdoor",
+    "blocks/acacia_door_top", "blocks/acacia_door_bottom", "blocks/acacia_trapdoor",
+    "blocks/dark_oak_door_top", "blocks/dark_oak_door_bottom", "blocks/dark_oak_trapdoor",
+    "blocks/rubber_door_top", "blocks/rubber_door_bottom", "blocks/rubber_trapdoor",
+    // 602..=639 — free, for the next new tile (a free slot is a grey filler).
+    "_free/602", "_free/603", "_free/604", "_free/605", "_free/606", "_free/607", "_free/608",
+    "_free/609", "_free/610", "_free/611", "_free/612", "_free/613", "_free/614", "_free/615",
+    "_free/616", "_free/617", "_free/618", "_free/619", "_free/620", "_free/621", "_free/622",
+    "_free/623", "_free/624", "_free/625", "_free/626", "_free/627", "_free/628", "_free/629",
+    "_free/630", "_free/631", "_free/632", "_free/633", "_free/634", "_free/635", "_free/636",
+    "_free/637", "_free/638", "_free/639",
 ];
 
 /// Override base layers in place from a disk pack: for each layer whose key has

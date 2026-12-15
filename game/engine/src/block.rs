@@ -2,6 +2,8 @@
 //!
 //! Spec 02 defines BlockId as u16, 0 = air, 1-1023 reserved for genesis:* blocks.
 
+use crate::texture_registry::layer_of;
+
 pub type BlockId = u16;
 
 pub const AIR: BlockId = 0;
@@ -716,15 +718,14 @@ pub const BLOOMERY: BlockId = 384;
 // pt1124 (2026-11-25). Spec 02 §1, Spec 05 §3.
 /// Cobbled Deepslate: what mining any pure-deepslate cell drops (as stone drops
 /// cobblestone). Placeable; counts as cobblestone wherever cobblestone is the
-/// stone-tier crafting material (`is_stone_crafting_material`). Drawn with the
-/// cobblestone layer darkened by the shader (`mesh::DARK_FLAG`): the atlas has no
-/// free layer.
+/// stone-tier crafting material (`is_stone_crafting_material`). Its own tile
+/// (`TEX_COBBLED_DEEPSLATE`; procedurally the cobblestone tile darkened).
 pub const COBBLED_DEEPSLATE: BlockId = 385;
 // Tier 3 S12a (2026-11-29). Spec: docs/superpowers/specs/2026-11-15-between-worlds-and-safeguarding.md §5.1.
 /// The Gate Arch: a crafted cobblestone block with an iron keystone. One arch cell may hold a line to
 /// one of the host's contacts (`gates.rs`, `World::gates`, `WorldSave` field 68); a world honours one
-/// working arch (the lowest ordinal whose layout is valid). Cobblestone layers with an iron top (the
-/// atlas is full). Solid; not flammable, not a falling block. Drops itself. A line never outlives its
+/// working arch (the lowest ordinal whose layout is valid). Its own side tile with an iron top.
+/// Solid; not flammable, not a falling block. Drops itself. A line never outlives its
 /// arch block: `World::set_block` retires the cell's record whenever the arch leaves it or arrives.
 pub const GATE_ARCH: BlockId = 386;
 /// The Signal Lamp: glass over a torch, standing beside the start of a run-up. Its state (dark, lit,
@@ -736,7 +737,7 @@ pub const SIGNAL_LAMP: BlockId = 387;
 /// The Gas Works (a Works block, Tier 3 S8a): a powered consumer that burns fuel from the chest above it,
 /// as the Bloomery does, and makes no item: every 2,000 burn ticks it charges (its record is stamped),
 /// and a charge keeps it working, for the place's Air, for 24,000 ticks. It rests while its last charge
-/// is under 12,000 ticks old. Iron-block, furnace-top and cobblestone layers (the atlas is full), one
+/// is under 12,000 ticks old. Its own side tile, a furnace top and a cobblestone base, one
 /// block id (no lit variant); not flammable, not a falling block, blast-proof and never moved by a
 /// piston. Drops itself. A right-click on it has no use of its own.
 pub const GAS_WORKS: BlockId = 388;
@@ -745,7 +746,7 @@ pub const GAS_WORKS: BlockId = 388;
 /// Construction Anchor's item name). Crafted from 4 cobblestone round a Blueprint Paper
 /// (`crafting::WORK_STONE_PATTERN`); from S9-3 a member of a Town uses it to choose a Work. Keyed by its
 /// cell (`places::protect::is_cell_keyed`, through `works::is_work_keyed`): blast-proof, never pushed,
-/// never lit. Stone and plaque layers (the atlas is full). Solid, pickaxe, drops itself. A keyless joiner
+/// never lit. Its own side tile under the plaque top. Solid, pickaxe, drops itself. A keyless joiner
 /// places none (`works::joined_placement_refusal`, `hosted_server::works_edit`).
 pub const WORK_STONE: BlockId = 389;
 /// A Keystone (`WORK_KEYSTONE`): 4 cobblestone, any dye and a gem or copper ingot
@@ -1705,10 +1706,114 @@ pub const TEX_COPPER_ORE: u32 = 508;
 pub const TEX_WINDMILL: u32 = 509;
 pub const TEX_WINDMILL_TURNING: u32 = 510;
 /// Feast Table top (S3, living world Tier 1): a cloth laid over the boards.
-/// The last free layer under the 512 device floor (`texture_count()` 512).
+/// The last layer under the old 512 floor (the atlas has 640 since 2026-12-15).
 /// Appended after the Windmill layers for the same post-tint reason. The sides
 /// reuse `TEX_OAK_PLANKS`; the Feast Marker reuses all of these.
 pub const TEX_FEAST_TABLE: u32 = 511;
+
+// The full inventory (2026-12-15): tiles of their own for blocks that borrowed
+// another block's tile. Each is procedurally a copy of that tile
+// (`look_art::CLASSIC`), so the classic look is unchanged; the built-in look draws
+// each one. Layers by key (`texture_registry::layer_of`), so they cannot drift.
+pub const TEX_LIMESTONE: u32 = layer_of("blocks/limestone");
+pub const TEX_MARBLE: u32 = layer_of("blocks/marble");
+pub const TEX_GRANITE: u32 = layer_of("blocks/granite");
+pub const TEX_SLATE: u32 = layer_of("blocks/slate");
+pub const TEX_HAY_BALE_TOP: u32 = layer_of("blocks/hay_bale_top");
+pub const TEX_HAY_BALE_SIDE: u32 = layer_of("blocks/hay_bale_side");
+pub const TEX_BONE_BLOCK_TOP: u32 = layer_of("blocks/bone_block_top");
+pub const TEX_BONE_BLOCK_SIDE: u32 = layer_of("blocks/bone_block_side");
+pub const TEX_AMETHYST_BLOCK: u32 = layer_of("blocks/amethyst_block");
+pub const TEX_OBSIDIAN: u32 = layer_of("blocks/obsidian");
+pub const TEX_COBBLED_DEEPSLATE: u32 = layer_of("blocks/cobbled_deepslate");
+pub const TEX_LAVA: u32 = layer_of("blocks/lava");
+pub const TEX_WORN_PATH_TOP: u32 = layer_of("blocks/worn_path_top");
+pub const TEX_SUGARCANE: u32 = layer_of("blocks/sugarcane");
+pub const TEX_SUGAR_BEET_STAGE_0: u32 = layer_of("blocks/sugar_beet_stage_0");
+pub const TEX_SUGAR_BEET_STAGE_1: u32 = layer_of("blocks/sugar_beet_stage_1");
+pub const TEX_SUGAR_BEET_STAGE_2: u32 = layer_of("blocks/sugar_beet_stage_2");
+pub const TEX_SUGAR_BEET_STAGE_3: u32 = layer_of("blocks/sugar_beet_stage_3");
+pub const TEX_BEETROOT_STAGE_0: u32 = layer_of("blocks/beetroot_stage_0");
+pub const TEX_BEETROOT_STAGE_1: u32 = layer_of("blocks/beetroot_stage_1");
+pub const TEX_BEETROOT_STAGE_2: u32 = layer_of("blocks/beetroot_stage_2");
+pub const TEX_BEETROOT_STAGE_3: u32 = layer_of("blocks/beetroot_stage_3");
+pub const TEX_PUMPKIN_TOP: u32 = layer_of("blocks/pumpkin_top");
+pub const TEX_PUMPKIN_SIDE: u32 = layer_of("blocks/pumpkin_side");
+pub const TEX_PUMPKIN_STEM_0: u32 = layer_of("blocks/pumpkin_stem_0");
+pub const TEX_PUMPKIN_STEM_1: u32 = layer_of("blocks/pumpkin_stem_1");
+pub const TEX_PUMPKIN_STEM_2: u32 = layer_of("blocks/pumpkin_stem_2");
+pub const TEX_PUMPKIN_STEM_3: u32 = layer_of("blocks/pumpkin_stem_3");
+pub const TEX_PUMPKIN_STEM_4: u32 = layer_of("blocks/pumpkin_stem_4");
+pub const TEX_BERRY_BUSH_0: u32 = layer_of("blocks/berry_bush_0");
+pub const TEX_BERRY_BUSH_1: u32 = layer_of("blocks/berry_bush_1");
+pub const TEX_BERRY_BUSH_2: u32 = layer_of("blocks/berry_bush_2");
+pub const TEX_BERRY_BUSH_3: u32 = layer_of("blocks/berry_bush_3");
+pub const TEX_BLIGHTED_CROP: u32 = layer_of("blocks/blighted_crop");
+pub const TEX_SAPLING_BIRCH: u32 = layer_of("blocks/sapling_birch");
+pub const TEX_SAPLING_SPRUCE: u32 = layer_of("blocks/sapling_spruce");
+pub const TEX_SAPLING_JUNGLE: u32 = layer_of("blocks/sapling_jungle");
+pub const TEX_SAPLING_ACACIA: u32 = layer_of("blocks/sapling_acacia");
+pub const TEX_SAPLING_DARK_OAK: u32 = layer_of("blocks/sapling_dark_oak");
+pub const TEX_SAPLING_RUBBER: u32 = layer_of("blocks/sapling_rubber");
+pub const TEX_SAND_B: u32 = layer_of("blocks/sand_b");
+pub const TEX_SAND_C: u32 = layer_of("blocks/sand_c");
+pub const TEX_GRAVEL_B: u32 = layer_of("blocks/gravel_b");
+pub const TEX_GRAVEL_C: u32 = layer_of("blocks/gravel_c");
+pub const TEX_SNOW_B: u32 = layer_of("blocks/snow_b");
+pub const TEX_SANDSTONE_B: u32 = layer_of("blocks/sandstone_b");
+pub const TEX_PURE_DEEPSLATE_B: u32 = layer_of("blocks/pure_deepslate_b");
+pub const TEX_PURE_DEEPSLATE_C: u32 = layer_of("blocks/pure_deepslate_c");
+pub const TEX_COBBLESTONE_B: u32 = layer_of("blocks/cobblestone_b");
+pub const TEX_CRAFTING_TABLE_SIDE: u32 = layer_of("blocks/crafting_table_side");
+pub const TEX_MILL_TOP: u32 = layer_of("blocks/mill_top");
+pub const TEX_MILL_SIDE: u32 = layer_of("blocks/mill_side");
+pub const TEX_OVEN_TOP: u32 = layer_of("blocks/oven_top");
+pub const TEX_OVEN_FRONT: u32 = layer_of("blocks/oven_front");
+pub const TEX_AGING_RACK: u32 = layer_of("blocks/aging_rack");
+pub const TEX_BEE_HIVE_TOP: u32 = layer_of("blocks/bee_hive_top");
+pub const TEX_BEE_HIVE_SIDE: u32 = layer_of("blocks/bee_hive_side");
+pub const TEX_PISTON_TOP: u32 = layer_of("blocks/piston_top");
+pub const TEX_PISTON_SIDE: u32 = layer_of("blocks/piston_side");
+pub const TEX_STICKY_PISTON_TOP: u32 = layer_of("blocks/sticky_piston_top");
+pub const TEX_VILLAGE_BELL: u32 = layer_of("blocks/village_bell");
+pub const TEX_HOPPER_TOP: u32 = layer_of("blocks/hopper_top");
+pub const TEX_HOPPER_SIDE: u32 = layer_of("blocks/hopper_side");
+pub const TEX_HEARTH_TOP: u32 = layer_of("blocks/hearth_top");
+pub const TEX_HEARTH_SIDE: u32 = layer_of("blocks/hearth_side");
+pub const TEX_BLOOMERY_SIDE: u32 = layer_of("blocks/bloomery_side");
+pub const TEX_GAS_WORKS_SIDE: u32 = layer_of("blocks/gas_works_side");
+pub const TEX_STONE_MILL_TOP: u32 = layer_of("blocks/stone_mill_top");
+pub const TEX_STONE_MILL_SIDE: u32 = layer_of("blocks/stone_mill_side");
+pub const TEX_GATE_ARCH: u32 = layer_of("blocks/gate_arch");
+pub const TEX_COMMONS_STONE_TOP: u32 = layer_of("blocks/commons_stone_top");
+pub const TEX_COMMONS_STONE_SIDE: u32 = layer_of("blocks/commons_stone_side");
+pub const TEX_COMMONS_SHELF_SIDE: u32 = layer_of("blocks/commons_shelf_side");
+pub const TEX_KEYSTONE: u32 = layer_of("blocks/keystone");
+pub const TEX_CORNERSTONE_SIDE: u32 = layer_of("blocks/cornerstone_side");
+/// Door and trapdoor tiles per wood, in `ALL_WOOD_SPECIES` order with oak first:
+/// [door top half, door bottom half, trapdoor].
+pub const DOOR_TILES: [[u32; 3]; 7] = [
+    [layer_of("blocks/oak_door_top"), layer_of("blocks/oak_door_bottom"), layer_of("blocks/oak_trapdoor")],
+    [layer_of("blocks/birch_door_top"), layer_of("blocks/birch_door_bottom"), layer_of("blocks/birch_trapdoor")],
+    [layer_of("blocks/spruce_door_top"), layer_of("blocks/spruce_door_bottom"), layer_of("blocks/spruce_trapdoor")],
+    [layer_of("blocks/jungle_door_top"), layer_of("blocks/jungle_door_bottom"), layer_of("blocks/jungle_trapdoor")],
+    [layer_of("blocks/acacia_door_top"), layer_of("blocks/acacia_door_bottom"), layer_of("blocks/acacia_trapdoor")],
+    [layer_of("blocks/dark_oak_door_top"), layer_of("blocks/dark_oak_door_bottom"), layer_of("blocks/dark_oak_trapdoor")],
+    [layer_of("blocks/rubber_door_top"), layer_of("blocks/rubber_door_bottom"), layer_of("blocks/rubber_trapdoor")],
+];
+
+/// The [`DOOR_TILES`] row of a door or trapdoor block (any wood), else `None`.
+/// A door's two halves are one block id: the mesher picks the top tile (the
+/// block's `tex_top`) for the upper half and the bottom tile (`tex_side`) for
+/// the lower half (`mesh::shaped_tex`).
+pub fn door_tiles(id: BlockId) -> Option<[u32; 3]> {
+    use crate::building_variants::{self as bv, VShape};
+    let (mat, shape) = bv::info(id)?;
+    if !matches!(shape, VShape::Door | VShape::Trapdoor) {
+        return None;
+    }
+    DOOR_TILES.get(bv::MATERIALS.iter().position(|m| m.key == mat.key)?).copied()
+}
 // #30 building-detail blocks (2026-06-16). Ladder = oak rails + rungs with
 // transparent gaps; Carpet = near-white tintable wool weave.
 pub const TEX_LADDER: u32 = 374;
@@ -2048,7 +2153,7 @@ impl BlockRegistry {
             transparent: false,
             gravity: false,
             color: [0.6, 0.45, 0.25],
-            tex_top: TEX_CRAFTING_TABLE_TOP, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_OAK_PLANKS,
+            tex_top: TEX_CRAFTING_TABLE_TOP, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_CRAFTING_TABLE_SIDE,
         },
 
         // 15: Bed — red mattress + pillow on top, wood sides. Right-click at
@@ -2293,7 +2398,7 @@ impl BlockRegistry {
             solid: true, transparent: false, gravity: false,
             color: [0.78, 0.74, 0.50],
             tex_top: TEX_IRON_BLOCK, tex_bottom: TEX_COBBLESTONE,
-            tex_side: TEX_COBBLESTONE,
+            tex_side: TEX_VILLAGE_BELL,
         });
 
         // 51: Drying Rack (Wave 29 — Spec 29). Workstation block that
@@ -2468,7 +2573,7 @@ impl BlockRegistry {
             name: "genesis:limestone",
             solid: true, transparent: false, gravity: false,
             color: [0.92, 0.90, 0.78],
-            tex_top: 0, tex_bottom: 0, tex_side: 0, // BRIDGE: shared with stone tex until 28c texture pack
+            tex_top: TEX_LIMESTONE, tex_bottom: TEX_LIMESTONE, tex_side: TEX_LIMESTONE,
         });
 
         // 67: Spec 28c — Marble. Veined white, slightly cooler than limestone.
@@ -2476,7 +2581,7 @@ impl BlockRegistry {
             name: "genesis:marble",
             solid: true, transparent: false, gravity: false,
             color: [0.95, 0.95, 0.92],
-            tex_top: 0, tex_bottom: 0, tex_side: 0,
+            tex_top: TEX_MARBLE, tex_bottom: TEX_MARBLE, tex_side: TEX_MARBLE,
         });
 
         // 68: Spec 28c — Granite. Pink-brown speckled hard stone.
@@ -2484,7 +2589,7 @@ impl BlockRegistry {
             name: "genesis:granite",
             solid: true, transparent: false, gravity: false,
             color: [0.65, 0.45, 0.40],
-            tex_top: 0, tex_bottom: 0, tex_side: 0,
+            tex_top: TEX_GRANITE, tex_bottom: TEX_GRANITE, tex_side: TEX_GRANITE,
         });
 
         // 69: Spec 28c — Slate (the decorative variant — does NOT collide
@@ -2494,7 +2599,7 @@ impl BlockRegistry {
             name: "genesis:slate",
             solid: true, transparent: false, gravity: false,
             color: [0.32, 0.32, 0.38],
-            tex_top: 0, tex_bottom: 0, tex_side: 0,
+            tex_top: TEX_SLATE, tex_bottom: TEX_SLATE, tex_side: TEX_SLATE,
         });
 
         // 70: Spec 28c — Copper Ore. Mineable with Stone+ pickaxe;
@@ -2515,7 +2620,7 @@ impl BlockRegistry {
             name: "genesis:bone_block",
             solid: true, transparent: false, gravity: false,
             color: [0.92, 0.90, 0.78],
-            tex_top: 0, tex_bottom: 0, tex_side: 0,
+            tex_top: TEX_BONE_BLOCK_TOP, tex_bottom: TEX_BONE_BLOCK_TOP, tex_side: TEX_BONE_BLOCK_SIDE,
         });
 
         // 72: Spec 28c — Hay Bale (decorative + future animal-food).
@@ -2524,7 +2629,7 @@ impl BlockRegistry {
             name: "genesis:hay_bale",
             solid: true, transparent: false, gravity: false,
             color: [0.85, 0.72, 0.30],
-            tex_top: 0, tex_bottom: 0, tex_side: 0,
+            tex_top: TEX_HAY_BALE_TOP, tex_bottom: TEX_HAY_BALE_TOP, tex_side: TEX_HAY_BALE_SIDE,
         });
 
         // 73: Spec 28c — Amethyst Block (decorative gem block). Crafted
@@ -2533,7 +2638,7 @@ impl BlockRegistry {
             name: "genesis:amethyst_block",
             solid: true, transparent: false, gravity: false,
             color: [0.55, 0.30, 0.75],
-            tex_top: 0, tex_bottom: 0, tex_side: 0,
+            tex_top: TEX_AMETHYST_BLOCK, tex_bottom: TEX_AMETHYST_BLOCK, tex_side: TEX_AMETHYST_BLOCK,
         });
 
         // 74-88: Spec 28b Wood Species. Five new species × {log, leaves,
@@ -2634,72 +2739,71 @@ impl BlockRegistry {
             tex_top: TEX_DARK_OAK_PLANKS, tex_bottom: TEX_DARK_OAK_PLANKS, tex_side: TEX_DARK_OAK_PLANKS,
         });
 
-        // 89-110: T1.5 crops + workstations. BRIDGE: textures reuse the
-        // closest existing analogue (wheat-stage for crop stages, oak
-        // log for workstations) — per-block textures land with the
-        // T1.5 texture-pack work in Phase 9 of the spec.
+        // 89-110: T1.5 crops + workstations, each with tiles of its own since
+        // the full inventory (2026-12-15; procedurally copies of the wheat,
+        // planks and log tiles they borrowed before).
         //
         // Crops are non-solid, transparent (walk-through) at all stages,
         // matching the wheat/carrot/potato/corn convention. Mature
         // stages drop their crops + seeds on break.
-        let crop_def = |name: &'static str, color: [f32; 3]| BlockDef {
+        let crop_def = |name: &'static str, color: [f32; 3], tex: u32| BlockDef {
             name,
             solid: false, transparent: true, gravity: false,
             color,
-            tex_top: TEX_WHEAT_STAGE_3, tex_bottom: TEX_WHEAT_STAGE_3, tex_side: TEX_WHEAT_STAGE_3,
+            tex_top: tex, tex_bottom: tex, tex_side: tex,
         };
 
-        blocks.push(crop_def("genesis:sugarcane", [0.75, 0.90, 0.55])); // 89
-        blocks.push(crop_def("genesis:sugar_beet_stage_0", [0.35, 0.50, 0.20])); // 90
-        blocks.push(crop_def("genesis:sugar_beet_stage_1", [0.55, 0.70, 0.30])); // 91
-        blocks.push(crop_def("genesis:sugar_beet_stage_2", [0.75, 0.85, 0.45])); // 92
-        blocks.push(crop_def("genesis:sugar_beet_stage_3", [0.92, 0.92, 0.88])); // 93
-        blocks.push(crop_def("genesis:beetroot_stage_0", [0.25, 0.55, 0.25])); // 94
-        blocks.push(crop_def("genesis:beetroot_stage_1", [0.40, 0.55, 0.30])); // 95
-        blocks.push(crop_def("genesis:beetroot_stage_2", [0.55, 0.40, 0.30])); // 96
-        blocks.push(crop_def("genesis:beetroot_stage_3", [0.55, 0.15, 0.20])); // 97
+        blocks.push(crop_def("genesis:sugarcane", [0.75, 0.90, 0.55], TEX_SUGARCANE)); // 89
+        blocks.push(crop_def("genesis:sugar_beet_stage_0", [0.35, 0.50, 0.20], TEX_SUGAR_BEET_STAGE_0)); // 90
+        blocks.push(crop_def("genesis:sugar_beet_stage_1", [0.55, 0.70, 0.30], TEX_SUGAR_BEET_STAGE_1)); // 91
+        blocks.push(crop_def("genesis:sugar_beet_stage_2", [0.75, 0.85, 0.45], TEX_SUGAR_BEET_STAGE_2)); // 92
+        blocks.push(crop_def("genesis:sugar_beet_stage_3", [0.92, 0.92, 0.88], TEX_SUGAR_BEET_STAGE_3)); // 93
+        blocks.push(crop_def("genesis:beetroot_stage_0", [0.25, 0.55, 0.25], TEX_BEETROOT_STAGE_0)); // 94
+        blocks.push(crop_def("genesis:beetroot_stage_1", [0.40, 0.55, 0.30], TEX_BEETROOT_STAGE_1)); // 95
+        blocks.push(crop_def("genesis:beetroot_stage_2", [0.55, 0.40, 0.30], TEX_BEETROOT_STAGE_2)); // 96
+        blocks.push(crop_def("genesis:beetroot_stage_3", [0.55, 0.15, 0.20], TEX_BEETROOT_STAGE_3)); // 97
         // Pumpkin block is SOLID + opaque (unlike crop stages — it's
         // the harvested fruit, not a growing crop).
         blocks.push(BlockDef { // 98 PUMPKIN
             name: "genesis:pumpkin",
             solid: true, transparent: false, gravity: false,
             color: [0.95, 0.55, 0.18],
-            tex_top: TEX_WHEAT_STAGE_3, tex_bottom: TEX_WHEAT_STAGE_3, tex_side: TEX_WHEAT_STAGE_3,
+            tex_top: TEX_PUMPKIN_TOP, tex_bottom: TEX_PUMPKIN_TOP, tex_side: TEX_PUMPKIN_SIDE,
         });
-        blocks.push(crop_def("genesis:pumpkin_stem_0", [0.35, 0.55, 0.25])); // 99
-        blocks.push(crop_def("genesis:pumpkin_stem_1", [0.45, 0.65, 0.30])); // 100
-        blocks.push(crop_def("genesis:pumpkin_stem_2", [0.55, 0.60, 0.30])); // 101
-        blocks.push(crop_def("genesis:pumpkin_stem_3", [0.65, 0.55, 0.25])); // 102
-        blocks.push(crop_def("genesis:pumpkin_stem_4", [0.75, 0.45, 0.20])); // 103 mature
-        blocks.push(crop_def("genesis:berry_bush_0", [0.35, 0.50, 0.30])); // 104
-        blocks.push(crop_def("genesis:berry_bush_1", [0.40, 0.55, 0.30])); // 105
-        blocks.push(crop_def("genesis:berry_bush_2", [0.45, 0.45, 0.30])); // 106
-        blocks.push(crop_def("genesis:berry_bush_3", [0.55, 0.20, 0.35])); // 107 mature
+        blocks.push(crop_def("genesis:pumpkin_stem_0", [0.35, 0.55, 0.25], TEX_PUMPKIN_STEM_0)); // 99
+        blocks.push(crop_def("genesis:pumpkin_stem_1", [0.45, 0.65, 0.30], TEX_PUMPKIN_STEM_1)); // 100
+        blocks.push(crop_def("genesis:pumpkin_stem_2", [0.55, 0.60, 0.30], TEX_PUMPKIN_STEM_2)); // 101
+        blocks.push(crop_def("genesis:pumpkin_stem_3", [0.65, 0.55, 0.25], TEX_PUMPKIN_STEM_3)); // 102
+        blocks.push(crop_def("genesis:pumpkin_stem_4", [0.75, 0.45, 0.20], TEX_PUMPKIN_STEM_4)); // 103 mature
+        blocks.push(crop_def("genesis:berry_bush_0", [0.35, 0.50, 0.30], TEX_BERRY_BUSH_0)); // 104
+        blocks.push(crop_def("genesis:berry_bush_1", [0.40, 0.55, 0.30], TEX_BERRY_BUSH_1)); // 105
+        blocks.push(crop_def("genesis:berry_bush_2", [0.45, 0.45, 0.30], TEX_BERRY_BUSH_2)); // 106
+        blocks.push(crop_def("genesis:berry_bush_3", [0.55, 0.20, 0.35], TEX_BERRY_BUSH_3)); // 107 mature
 
         // Workstation blocks — solid + opaque, like the Furnace.
         blocks.push(BlockDef { // 108 MILL
             name: "genesis:mill",
             solid: true, transparent: false, gravity: false,
             color: [0.55, 0.50, 0.40],
-            tex_top: TEX_OAK_PLANKS, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_OAK_PLANKS,
+            tex_top: TEX_MILL_TOP, tex_bottom: TEX_MILL_TOP, tex_side: TEX_MILL_SIDE,
         });
         blocks.push(BlockDef { // 109 OVEN
             name: "genesis:oven",
             solid: true, transparent: false, gravity: false,
             color: [0.45, 0.35, 0.30],
-            tex_top: TEX_OAK_PLANKS, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_OAK_PLANKS,
+            tex_top: TEX_OVEN_TOP, tex_bottom: TEX_OVEN_TOP, tex_side: TEX_OVEN_FRONT,
         });
         blocks.push(BlockDef { // 110 AGING_RACK
             name: "genesis:aging_rack",
             solid: true, transparent: false, gravity: false,
             color: [0.60, 0.45, 0.25],
-            tex_top: TEX_OAK_LOG_SIDE, tex_bottom: TEX_OAK_LOG_SIDE, tex_side: TEX_OAK_LOG_SIDE,
+            tex_top: TEX_AGING_RACK, tex_bottom: TEX_AGING_RACK, tex_side: TEX_AGING_RACK,
         });
         blocks.push(BlockDef { // 111 BEE_HIVE
             name: "genesis:bee_hive",
             solid: true, transparent: false, gravity: false,
             color: [0.78, 0.55, 0.28],
-            tex_top: TEX_OAK_LOG_TOP, tex_bottom: TEX_OAK_LOG_TOP, tex_side: TEX_OAK_PLANKS,
+            tex_top: TEX_BEE_HIVE_TOP, tex_bottom: TEX_BEE_HIVE_TOP, tex_side: TEX_BEE_HIVE_SIDE,
         });
         blocks.push(BlockDef { // 112 CHEST (HP-2)
             name: "genesis:chest",
@@ -3331,7 +3435,7 @@ impl BlockRegistry {
             name: "genesis:oak_trapdoor",
             solid: true, transparent: true, gravity: false,
             color: [0.62, 0.49, 0.30],
-            tex_top: TEX_OAK_PLANKS, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_OAK_PLANKS,
+            tex_top: DOOR_TILES[0][2], tex_bottom: DOOR_TILES[0][2], tex_side: DOOR_TILES[0][2],
         });
         blocks.push(BlockDef { // 287 GLASS_PANE
             name: "genesis:glass_pane",
@@ -3349,7 +3453,7 @@ impl BlockRegistry {
             name: "genesis:oak_door",
             solid: true, transparent: true, gravity: false,
             color: [0.62, 0.49, 0.30],
-            tex_top: TEX_OAK_PLANKS, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_OAK_PLANKS,
+            tex_top: DOOR_TILES[0][0], tex_bottom: DOOR_TILES[0][1], tex_side: DOOR_TILES[0][1],
         });
         blocks.push(BlockDef { // 290 COBBLESTONE_WALL
             name: "genesis:cobblestone_wall",
@@ -3414,7 +3518,7 @@ impl BlockRegistry {
             name: "genesis:hopper",
             solid: true, transparent: false, gravity: false,
             color: [0.28, 0.28, 0.30],
-            tex_top: TEX_FURNACE_TOP, tex_bottom: TEX_FURNACE_TOP, tex_side: TEX_FURNACE_SIDE_UNLIT,
+            tex_top: TEX_HOPPER_TOP, tex_bottom: TEX_HOPPER_TOP, tex_side: TEX_HOPPER_SIDE,
         });
         // P10 — Lava. Non-solid (you fall in + burn) + opaque fiery glow.
         // v1 reuses the lit-furnace face texture (BRIDGE: a dedicated animated
@@ -3428,15 +3532,15 @@ impl BlockRegistry {
             name: "genesis:lava",
             solid: false, transparent: true, gravity: false,
             color: [0.95, 0.42, 0.12],
-            tex_top: TEX_FURNACE_SIDE_LIT, tex_bottom: TEX_FURNACE_SIDE_LIT, tex_side: TEX_FURNACE_SIDE_LIT,
+            tex_top: TEX_LAVA, tex_bottom: TEX_LAVA, tex_side: TEX_LAVA,
         });
-        // P11 — Piston body. Reuses iron-block + planks textures for v1 (BRIDGE:
-        // a dedicated directional piston face lands in a later texture wave).
+        // P11 — Piston body: its face on top, iron-bound sides (own tiles since
+        // 2026-12-15; procedurally the planks and iron block it used before).
         blocks.push(BlockDef { // 300 PISTON
             name: "genesis:piston",
             solid: true, transparent: false, gravity: false,
             color: [0.55, 0.48, 0.40],
-            tex_top: TEX_OAK_PLANKS, tex_bottom: TEX_IRON_BLOCK, tex_side: TEX_IRON_BLOCK,
+            tex_top: TEX_PISTON_TOP, tex_bottom: TEX_PISTON_SIDE, tex_side: TEX_PISTON_SIDE,
         });
         // P11 — Piston head (the extended arm).
         blocks.push(BlockDef { // 301 PISTON_HEAD
@@ -3446,21 +3550,19 @@ impl BlockRegistry {
             tex_top: TEX_OAK_PLANKS, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_OAK_PLANKS,
         });
         // Campaign B — Obsidian (water-quenched lava). Very dark, fully solid.
-        // v1 reuses the coal-block texture (BRIDGE: a dedicated obsidian texture
-        // lands in a later texture wave, like LAVA/PISTON before it).
+        // Its own tile since 2026-12-15 (procedurally the coal block's).
         blocks.push(BlockDef { // 302 OBSIDIAN
             name: "genesis:obsidian",
             solid: true, transparent: false, gravity: false,
             color: [0.10, 0.06, 0.16],
-            tex_top: TEX_COAL_BLOCK, tex_bottom: TEX_COAL_BLOCK, tex_side: TEX_COAL_BLOCK,
+            tex_top: TEX_OBSIDIAN, tex_bottom: TEX_OBSIDIAN, tex_side: TEX_OBSIDIAN,
         });
-        // Campaign D — Sticky Piston. Reuses the piston body textures with a
-        // rubber-amber tint (BRIDGE: a sticky face lands in a later texture wave).
+        // Campaign D — Sticky Piston: the piston body with a sticky face on top.
         blocks.push(BlockDef { // 303 STICKY_PISTON
             name: "genesis:sticky_piston",
             solid: true, transparent: false, gravity: false,
             color: [0.55, 0.42, 0.24],
-            tex_top: TEX_OAK_PLANKS, tex_bottom: TEX_IRON_BLOCK, tex_side: TEX_IRON_BLOCK,
+            tex_top: TEX_STICKY_PISTON_TOP, tex_bottom: TEX_PISTON_SIDE, tex_side: TEX_PISTON_SIDE,
         });
         blocks.push(BlockDef { // 304 FIRE
             name: "genesis:fire",
@@ -3490,37 +3592,37 @@ impl BlockRegistry {
             name: "genesis:sapling_birch",
             solid: false, transparent: true, gravity: false,
             color: [0.55, 0.65, 0.35],
-            tex_top: TEX_SAPLING, tex_bottom: TEX_SAPLING, tex_side: TEX_SAPLING,
+            tex_top: TEX_SAPLING_BIRCH, tex_bottom: TEX_SAPLING_BIRCH, tex_side: TEX_SAPLING_BIRCH,
         });
         blocks.push(BlockDef { // 309 SAPLING_SPRUCE
             name: "genesis:sapling_spruce",
             solid: false, transparent: true, gravity: false,
             color: [0.20, 0.40, 0.25],
-            tex_top: TEX_SAPLING, tex_bottom: TEX_SAPLING, tex_side: TEX_SAPLING,
+            tex_top: TEX_SAPLING_SPRUCE, tex_bottom: TEX_SAPLING_SPRUCE, tex_side: TEX_SAPLING_SPRUCE,
         });
         blocks.push(BlockDef { // 310 SAPLING_JUNGLE
             name: "genesis:sapling_jungle",
             solid: false, transparent: true, gravity: false,
             color: [0.25, 0.60, 0.20],
-            tex_top: TEX_SAPLING, tex_bottom: TEX_SAPLING, tex_side: TEX_SAPLING,
+            tex_top: TEX_SAPLING_JUNGLE, tex_bottom: TEX_SAPLING_JUNGLE, tex_side: TEX_SAPLING_JUNGLE,
         });
         blocks.push(BlockDef { // 311 SAPLING_ACACIA
             name: "genesis:sapling_acacia",
             solid: false, transparent: true, gravity: false,
             color: [0.55, 0.50, 0.20],
-            tex_top: TEX_SAPLING, tex_bottom: TEX_SAPLING, tex_side: TEX_SAPLING,
+            tex_top: TEX_SAPLING_ACACIA, tex_bottom: TEX_SAPLING_ACACIA, tex_side: TEX_SAPLING_ACACIA,
         });
         blocks.push(BlockDef { // 312 SAPLING_DARK_OAK
             name: "genesis:sapling_dark_oak",
             solid: false, transparent: true, gravity: false,
             color: [0.22, 0.35, 0.15],
-            tex_top: TEX_SAPLING, tex_bottom: TEX_SAPLING, tex_side: TEX_SAPLING,
+            tex_top: TEX_SAPLING_DARK_OAK, tex_bottom: TEX_SAPLING_DARK_OAK, tex_side: TEX_SAPLING_DARK_OAK,
         });
         blocks.push(BlockDef { // 313 SAPLING_RUBBER
             name: "genesis:sapling_rubber",
             solid: false, transparent: true, gravity: false,
             color: [0.30, 0.55, 0.35],
-            tex_top: TEX_SAPLING, tex_bottom: TEX_SAPLING, tex_side: TEX_SAPLING,
+            tex_top: TEX_SAPLING_RUBBER, tex_bottom: TEX_SAPLING_RUBBER, tex_side: TEX_SAPLING_RUBBER,
         });
         blocks.push(BlockDef { // 314 SNOW_LAYER
             name: "genesis:snow_layer",
@@ -3573,14 +3675,22 @@ impl BlockRegistry {
         // Building variants (320..): slabs, stairs, doors, trapdoors, fence
         // gates and walls in every wood and stone. Generated from the
         // `building_variants` table; each copies its material's base block
-        // (planks / the stone) for texture and colour, so no new layers.
+        // (planks / the stone) for texture and colour, except doors and
+        // trapdoors, which have tiles of their own per wood (`DOOR_TILES`).
         // Shaped like the originals above: solid + transparent, drawn by the
         // shaped-emit path.
         for id in crate::building_variants::FIRST_NEW_ID..crate::building_variants::END_NEW_ID {
             debug_assert_eq!(blocks.len(), id as usize, "variant ids are registered in order");
             let base = &blocks[crate::building_variants::new_material(id).base as usize];
-            let (color, tex_top, tex_bottom, tex_side) =
-                (base.color, base.tex_top, base.tex_bottom, base.tex_side);
+            let (mut tex_top, mut tex_bottom, mut tex_side) = (base.tex_top, base.tex_bottom, base.tex_side);
+            // Doors and trapdoors have tiles of their own per wood (`DOOR_TILES`).
+            if let Some([top, bottom, lid]) = door_tiles(id) {
+                (tex_top, tex_bottom, tex_side) = match crate::block_shape::shape_of(id) {
+                    crate::block_shape::BlockShape::Door => (top, bottom, bottom),
+                    _ => (lid, lid, lid),
+                };
+            }
+            let color = base.color;
             blocks.push(BlockDef {
                 name: crate::building_variants::new_name(id),
                 solid: true, transparent: true, gravity: false,
@@ -3590,8 +3700,8 @@ impl BlockRegistry {
 
         // Living world, Tier 1 (S3) — the Feast and Commons blocks (373..=375),
         // pushed after the building variants. The table's cloth top is the one
-        // new layer; the marker reuses it; the Commons Stone is cobblestone
-        // with a grassy top (no new layer: the atlas is at its 512 floor).
+        // new layer; the marker reuses it; the Commons Stone has tiles of its own
+        // since 2026-12-15 (procedurally a grassy top on cobblestone sides).
         debug_assert_eq!(blocks.len(), FEAST_TABLE as usize, "the Feast blocks follow the building variants");
         blocks.push(BlockDef { // 373 FEAST_TABLE
             name: "genesis:feast_table",
@@ -3609,30 +3719,28 @@ impl BlockRegistry {
             name: "genesis:commons_stone",
             solid: true, transparent: false, gravity: false,
             color: [0.46, 0.56, 0.40],
-            tex_top: TEX_GRASS_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_COBBLESTONE,
+            tex_top: TEX_COMMONS_STONE_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_COMMONS_STONE_SIDE,
         });
-        // Living world, Tier 2 (S3) — the Worn Path. Bare dirt on every face: a
-        // trodden track through grass reads as dirt (the salt-path top is
-        // white-speckled and gravel is grey, neither a dirt track), and the
-        // atlas has no free layer.
+        // Living world, Tier 2 (S3) — the Worn Path: a trodden top of its own
+        // (procedurally the dirt tile) over dirt sides.
         debug_assert_eq!(blocks.len(), WORN_PATH as usize, "the Worn Path follows the Commons Stone");
         blocks.push(BlockDef { // 376 WORN_PATH
             name: "genesis:worn_path",
             solid: true, transparent: false, gravity: false,
             color: [0.52, 0.38, 0.26],
-            tex_top: TEX_DIRT, tex_bottom: TEX_DIRT, tex_side: TEX_DIRT,
+            tex_top: TEX_WORN_PATH_TOP, tex_bottom: TEX_DIRT, tex_side: TEX_DIRT,
         });
         // Living world, Tier 2 (S8) — the Blighted Crop. A plant (non-solid,
         // transparent, like every crop and flower, so it draws as a cross
-        // billboard). The atlas has no free layer: the straw-yellow wheat stage-2
-        // strands are the least healthy-looking existing plant texture, and the
-        // mesh gives it a stunted half-height shape no real crop has.
+        // billboard). Its own tile (procedurally half-grown wheat in ash grey, as
+        // the shader used to grey it), and a stunted half-height shape no real
+        // crop has.
         debug_assert_eq!(blocks.len(), BLIGHTED_CROP as usize, "the Blighted Crop follows the Worn Path");
         blocks.push(BlockDef { // 377 BLIGHTED_CROP
             name: "genesis:blighted_crop",
             solid: false, transparent: true, gravity: false,
             color: [0.55, 0.50, 0.25],
-            tex_top: TEX_WHEAT_STAGE_2, tex_bottom: TEX_WHEAT_STAGE_2, tex_side: TEX_WHEAT_STAGE_2,
+            tex_top: TEX_BLIGHTED_CROP, tex_bottom: TEX_BLIGHTED_CROP, tex_side: TEX_BLIGHTED_CROP,
         });
         // Living world, Tier 2 (S6) — the Commons Shelf. A chest's top over crafting-table
         // boards: only existing layers (the atlas is full).
@@ -3641,7 +3749,7 @@ impl BlockRegistry {
             name: "genesis:commons_shelf",
             solid: true, transparent: false, gravity: false,
             color: [0.70, 0.52, 0.30],
-            tex_top: TEX_CHEST_TOP, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_CRAFTING_TABLE_TOP,
+            tex_top: TEX_CHEST_TOP, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_COMMONS_SHELF_SIDE,
         });
         // The Site Board reuses the Bounty Board's texture layer (the atlas is full).
         debug_assert_eq!(blocks.len(), SITE_BOARD as usize, "the Site Board follows the Commons Shelf");
@@ -3670,7 +3778,7 @@ impl BlockRegistry {
             name: "genesis:hearth",
             solid: true, transparent: false, gravity: false,
             color: [0.50, 0.46, 0.43],
-            tex_top: TEX_FURNACE_TOP, tex_bottom: TEX_FURNACE_TOP, tex_side: TEX_FURNACE_SIDE_UNLIT,
+            tex_top: TEX_HEARTH_TOP, tex_bottom: TEX_HEARTH_TOP, tex_side: TEX_HEARTH_SIDE,
         });
         // Tier 3 S3: the Works blocks reuse existing layers (the atlas is full at 512).
         debug_assert_eq!(blocks.len(), SAWMILL as usize, "the Sawmill follows the Hearth");
@@ -3685,7 +3793,7 @@ impl BlockRegistry {
             name: "genesis:stone_mill",
             solid: true, transparent: false, gravity: false,
             color: [0.48, 0.48, 0.50],
-            tex_top: TEX_IRON_BLOCK, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_COBBLESTONE,
+            tex_top: TEX_STONE_MILL_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_STONE_MILL_SIDE,
         });
         // Tier 3 S5: the Bloomery, on existing layers too.
         debug_assert_eq!(blocks.len(), BLOOMERY as usize, "the Bloomery follows the Stone Mill");
@@ -3693,16 +3801,16 @@ impl BlockRegistry {
             name: "genesis:bloomery",
             solid: true, transparent: false, gravity: false,
             color: [0.55, 0.34, 0.27],
-            tex_top: TEX_FURNACE_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_FURNACE_SIDE_UNLIT,
+            tex_top: TEX_FURNACE_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_BLOOMERY_SIDE,
         });
-        // pt1124 — Cobbled Deepslate: the cobblestone layer, which the mesher flags
-        // and the shader darkens (`mesh::DARK_FLAG`); the atlas is full.
+        // pt1124 — Cobbled Deepslate: its own tile since 2026-12-15 (procedurally
+        // the cobblestone tile darkened as the shader used to darken it).
         debug_assert_eq!(blocks.len(), COBBLED_DEEPSLATE as usize, "Cobbled Deepslate follows the Bloomery");
         blocks.push(BlockDef { // 385 COBBLED_DEEPSLATE
             name: "genesis:cobbled_deepslate",
             solid: true, transparent: false, gravity: false,
             color: [0.24, 0.24, 0.27],
-            tex_top: TEX_COBBLESTONE, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_COBBLESTONE,
+            tex_top: TEX_COBBLED_DEEPSLATE, tex_bottom: TEX_COBBLED_DEEPSLATE, tex_side: TEX_COBBLED_DEEPSLATE,
         });
         // Tier 3 S12a — the Gate Arch and the Signal Lamp, on existing layers (the atlas is full).
         debug_assert_eq!(blocks.len(), GATE_ARCH as usize, "the Gate Arch follows Cobbled Deepslate");
@@ -3710,7 +3818,7 @@ impl BlockRegistry {
             name: "genesis:gate_arch",
             solid: true, transparent: false, gravity: false,
             color: [0.50, 0.50, 0.52],
-            tex_top: TEX_IRON_BLOCK, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_COBBLESTONE,
+            tex_top: TEX_IRON_BLOCK, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_GATE_ARCH,
         });
         debug_assert_eq!(blocks.len(), SIGNAL_LAMP as usize, "the Signal Lamp follows the Gate Arch");
         blocks.push(BlockDef { // 387 SIGNAL_LAMP
@@ -3725,7 +3833,7 @@ impl BlockRegistry {
             name: "genesis:gas_works",
             solid: true, transparent: false, gravity: false,
             color: [0.60, 0.62, 0.66],
-            tex_top: TEX_FURNACE_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_IRON_BLOCK,
+            tex_top: TEX_FURNACE_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_GAS_WORKS_SIDE,
         });
         // Tier 3 S9-1 — the Great Works blocks, on existing layers (the atlas is full).
         debug_assert_eq!(blocks.len(), WORK_STONE as usize, "the Foundation Stone follows the Gas Works");
@@ -3733,13 +3841,13 @@ impl BlockRegistry {
             name: "genesis:cornerstone",
             solid: true, transparent: false, gravity: false,
             color: [0.62, 0.62, 0.60],
-            tex_top: TEX_ARCHITECT_PLAQUE_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_STONE,
+            tex_top: TEX_ARCHITECT_PLAQUE_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_CORNERSTONE_SIDE,
         });
         blocks.push(BlockDef { // 390 WORK_KEYSTONE
             name: "genesis:keystone",
             solid: true, transparent: false, gravity: false,
             color: [0.84, 0.78, 0.58],
-            tex_top: TEX_SANDSTONE, tex_bottom: TEX_SANDSTONE, tex_side: TEX_SANDSTONE,
+            tex_top: TEX_KEYSTONE, tex_bottom: TEX_KEYSTONE, tex_side: TEX_KEYSTONE,
         });
         blocks.push(BlockDef { // 391 WORK_PLAQUE
             name: "genesis:work_plaque",

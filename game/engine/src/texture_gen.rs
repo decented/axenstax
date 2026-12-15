@@ -44,7 +44,10 @@ pub fn generate_textures() -> Vec<Vec<u8>> {
     // Procedurally each is a copy of its base tile, so the classic look shows no
     // variation; the built-in look replaces them with drawn variants.
     for &(base, variants) in crate::look_art::VARIANTS {
-        for _ in variants {
+        // The later families' variants live in the full inventory's run
+        // (`look_art::CLASSIC` copies them).
+        for &v in variants.iter().filter(|&&v| v < 30) {
+            debug_assert_eq!(textures.len() as u32, v);
             textures.push(textures[base as usize].clone());
         }
     }
@@ -84,13 +87,13 @@ pub fn generate_textures() -> Vec<Vec<u8>> {
     textures.push(gen_item_feather());        // 69
     textures.push(gen_item_wool());           // 70
     textures.push(gen_item_bone());           // 71
-    textures.push(gen_retired_layer());       // 72 (retired item drop)
+    textures.push(gen_retired_layer());       // 72 (marble: `look_art::CLASSIC`)
     textures.push(gen_item_raw_beef());       // 73
     textures.push(gen_item_raw_porkchop());   // 74
     textures.push(gen_item_raw_chicken());    // 75
     textures.push(gen_item_raw_mutton());     // 76
     textures.push(gen_item_string());         // 77
-    textures.push(gen_retired_layer());       // 78 (retired item drop)
+    textures.push(gen_retired_layer());       // 78 (granite: `look_art::CLASSIC`)
     textures.push(gen_item_grey_powder());    // 79: TEX_ITEM_GREY_POWDER
     textures.push(gen_item_tool_wood());      // 80
     textures.push(gen_item_tool_stone());     // 81
@@ -135,7 +138,7 @@ pub fn generate_textures() -> Vec<Vec<u8>> {
     // layer 104 left for a future polish slot. (Adding 105 directly without
     // a 104 entry would mis-align indices, so keep the gap explicit by
     // pushing a placeholder. Replaced when Wave 24 / 25 wants the slot.)
-    textures.push(gen_placeholder_104());      // 104
+    textures.push(gen_retired_layer());       // 104 (slate: `look_art::CLASSIC`)
 
     // Arrow item + projectile (Wave 23 — layer 105)
     textures.push(gen_item_arrow());          // 105
@@ -691,6 +694,27 @@ pub fn generate_textures() -> Vec<Vec<u8>> {
     // Feast Table top (2026-11-08, living-world Tier 1 S3) — the last free
     // layer under the 512 floor. The Feast Marker and the sides reuse layers.
     textures.push(gen_feast_table()); // 511: TEX_FEAST_TABLE
+
+    // 512..=639 — the full inventory (2026-12-15): filled below from
+    // `look_art::CLASSIC`, the rest free (grey fillers).
+    debug_assert_eq!(textures.len() as u32, FULL_LAYER_START);
+    for _ in FULL_LAYER_START..texture_count() {
+        textures.push(gen_retired_layer());
+    }
+
+    // The full inventory's own tiles (`look_art::CLASSIC`), in layers 66, 72, 78,
+    // 104, 205, 206 and 512 on: procedurally each is the tile its block drew
+    // before (cobbled deepslate darkened and the blighted crop greyed as the
+    // shader used to), so the classic look is unchanged.
+    for &(key, source, how) in crate::look_art::CLASSIC {
+        let (Some(to), Some(from)) = (
+            crate::texture_registry::texture_index(key),
+            crate::texture_registry::texture_index(source),
+        ) else {
+            continue;
+        };
+        textures[to as usize] = how.bake(&textures[from as usize]);
+    }
 
     // Layers 64-65 — the other tall grass tufts (`look_art::TALL_GRASS`): copies of
     // tall grass procedurally, so the classic meadow is unchanged.
@@ -2215,10 +2239,20 @@ pub fn texture_count() -> u32 {
     //   Spec 02 §1) — same post-tint reasoning as the Water Wheel.
     // + 2 Windmill layers (509..=510, Wind, Copper & Electricity wave §2.2,
     //   2026-09-07) — 511 total, one layer under the 512 floor.
-    // + 1 Feast Table top (511, living world S3, 2026-11-08) — 512 total, AT
-    //   the 512 floor.
-    POST_TINT_LAYER_START + POST_TINT_LAYER_COUNT
+    // + 1 Feast Table top (511, living world S3, 2026-11-08) — 512 total, the
+    //   old floor.
+    // + 128 layers for the full inventory (512..=639, 2026-12-15): tiles of their
+    //   own for blocks that borrowed another block's (`look_art::CLASSIC`), the
+    //   rest free. The JS pre-flight floor rose to 640 with them.
+    FULL_LAYER_START + FULL_LAYER_COUNT
 }
+
+/// The first layer of the full inventory's run (2026-12-15), straight after the
+/// post-tint block layers.
+pub const FULL_LAYER_START: u32 = POST_TINT_LAYER_START + POST_TINT_LAYER_COUNT;
+/// The full inventory's run: 512 to 639. Its unnamed slots (`_free/<n>`) are
+/// grey fillers for the next new tile.
+pub const FULL_LAYER_COUNT: u32 = 128;
 
 /// First layer index AFTER the species-tint run — where block layers minted
 /// after the 2026-07-11 tint bake append. The tint run is index-derived from
@@ -2230,9 +2264,8 @@ pub const POST_TINT_LAYER_START: u32 = PRE_TINT_LAYER_COUNT + tint_run_len();
 /// idle + turning faces (Spec 48 Phase 4), the Copper Ore layer, and the
 /// Windmill idle + turning faces (both Wind, Copper & Electricity wave,
 /// 2026-09-07), and the Feast Table top (living world S3, 2026-11-08). Six
-/// layers → `texture_count()` = 512, EXACTLY the 512 device floor — the next
-/// block layer has to buy its room somewhere (or the floor has to rise in all
-/// four website sites).
+/// layers, ending at 511; the full inventory's run follows
+/// ([`FULL_LAYER_START`]).
 pub const POST_TINT_LAYER_COUNT: u32 = 6;
 
 /// Total layers the species-tint bake produces (47 today). `const fn` so
@@ -3716,22 +3749,6 @@ fn gen_item_tool_diamond() -> Vec<u8> {
 }
 
 // ─── Arrow (Wave 23) ───
-
-/// Placeholder for layer 104 — keeps the layer-number bookkeeping aligned
-/// while reserving the slot for future polish. Renders as a magenta "missing
-/// texture" pattern so any accidental usage is visually obvious.
-fn gen_placeholder_104() -> Vec<u8> {
-    let mut px = vec![0u8; PIXELS];
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let i = ((y * SIZE + x) * 4) as usize;
-            let on = (x / 4 + y / 4) % 2 == 0;
-            let (r, g, b) = if on { (255, 0, 255) } else { (40, 40, 40) };
-            px[i] = r; px[i+1] = g; px[i+2] = b; px[i+3] = 255;
-        }
-    }
-    px
-}
 
 fn gen_item_arrow() -> Vec<u8> {
     let mut px = vec![0u8; PIXELS];
@@ -6260,7 +6277,7 @@ mod tests {
     }
 
     /// DRIFT GUARD (renderer-fix hardening wave): the JS pre-flight gates
-    /// hard-code a floor of 512 array layers in THREE places —
+    /// hard-code a floor of 640 array layers in THREE places —
     /// `REQUIRED_TEXTURE_ARRAY_LAYERS` in tools/sites/game/static/webgpu-check.js,
     /// mirrored in tools/sites/marketing/static/webgpu-probe.js, plus the defensive fallback in
     /// tools/sites/game/static/auth.js (the ONLY gate if webgpu-check.js fails
@@ -6269,7 +6286,7 @@ mod tests {
     /// BEFORE the WASM loads, instead of letting `Renderer::new` hard-panic
     /// trying to allocate the block-texture atlas (`assert_block_texture_layers_fit`).
     /// That floor is only safe while it stays above `texture_count()`. If a
-    /// future block-registry wave grows the atlas past 512, this test fails
+    /// future block-registry wave grows the atlas past 640, this test fails
     /// loudly — bump the floor in ALL THREE JS sites above and update this
     /// assertion's constant together.
     // --- species-tint run (mob-species-tint foundation, 2026-07-11) ------
@@ -6476,11 +6493,12 @@ mod tests {
     }
 
     /// Living world S3 — the Feast Table top sits at `TEX_FEAST_TABLE`, is a
-    /// real opaque layer, and takes the atlas to exactly the 512 floor.
+    /// real opaque layer, and is the last layer before the full inventory's run.
     #[test]
     fn feast_table_layer_sits_at_its_constant_and_fills_the_atlas() {
         assert_eq!(crate::block::TEX_FEAST_TABLE, POST_TINT_LAYER_START + 5);
-        assert_eq!(texture_count(), 512, "the Feast Table top is the last free layer");
+        assert_eq!(FULL_LAYER_START, 512, "the Feast Table top was the last layer under the old floor");
+        assert_eq!(texture_count(), 640);
         let layers = generate_textures();
         assert_eq!(layers.len() as u32, texture_count());
         let top = &layers[crate::block::TEX_FEAST_TABLE as usize];
@@ -6495,11 +6513,11 @@ mod tests {
 
     #[test]
     fn texture_count_stays_under_webgpu_check_floor() {
-        const JS_REQUIRED_TEXTURE_ARRAY_LAYERS_FLOOR: u32 = 512;
+        const JS_REQUIRED_TEXTURE_ARRAY_LAYERS_FLOOR: u32 = 640;
         assert!(
             texture_count() <= JS_REQUIRED_TEXTURE_ARRAY_LAYERS_FLOOR,
             "texture_count() ({}) has grown past the JS pre-flight gate's floor ({}) — \
-             bump the 512 floor in ALL THREE sites: tools/sites/game/static/webgpu-check.js, \
+             bump the 640 floor in ALL THREE sites: tools/sites/game/static/webgpu-check.js, \
              tools/sites/marketing/static/webgpu-probe.js, and \
              tools/sites/game/static/auth.js (defensive fallback), then raise this constant to match",
             texture_count(),

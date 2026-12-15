@@ -142,14 +142,14 @@
                 // webgpu-check.js (this branch only runs if that script failed to
                 // load). Without it a low-layer-budget adapter would sail through
                 // this fallback and hit the renderer's block-texture-atlas panic.
-                // NOTE: this 512 is one of THREE hardcoded copies of the floor —
+                // NOTE: this 640 is one of THREE hardcoded copies of the floor —
                 // keep in sync with webgpu-check.js's REQUIRED_TEXTURE_ARRAY_LAYERS,
                 // and webgpu-probe.js. The Rust drift-guard
                 // (texture_gen::texture_count_stays_under_webgpu_check_floor) names
-                // all three and fails if texture_count() grows past 512.
+                // all three and fails if texture_count() grows past 640.
                 const layers = adapter.limits && adapter.limits.maxTextureArrayLayers;
-                if (typeof layers === 'number' && layers < 512) {
-                    reportError('Your graphics device only exposes ' + layers + ' texture array layers (need 512+). Try updating your GPU drivers.');
+                if (typeof layers === 'number' && layers < 640) {
+                    reportError('Your graphics device only exposes ' + layers + ' texture array layers (need 640+). Try updating your GPU drivers.');
                     setStatus('GPU texture-layer limit too low');
                     return;
                 }

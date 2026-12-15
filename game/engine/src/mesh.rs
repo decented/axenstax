@@ -275,7 +275,7 @@ pub fn plant_unit_cross() -> (Vec<PlantGeoVertex>, Vec<u32>) {
 /// Bit set in a vertex's `tex_layer` on a "Leaves: Fast" leaf face (Perf B2).
 /// The shader (`fs_main`) masks it off the layer index and, where the leaf
 /// texture is cut out (alpha < 0.5), draws a darkened leaf colour instead of the
-/// hole. Texture layers are < 512, so the bit is clear of every real layer.
+/// hole. Texture layers are < 65536 (the low 16 bits), so the bit is clear of every real layer.
 pub const LEAF_FILL_FLAG: u32 = 1 << 16;
 
 /// Bit set in a vertex's `tex_layer` on every face of an item sprite
@@ -289,26 +289,6 @@ pub const LEAF_FILL_FLAG: u32 = 1 << 16;
 /// terrain's `fs_main` never discards. (Bits 20..23 carry an avatar's block
 /// light, on the avatar pipeline only: `world_light::AVATAR_BLOCK_BITS`.)
 pub const CUTOUT_FLAG: u32 = 1 << 17;
-
-/// Bit set in a plant instance's `tex_layer` for the Blighted Crop. `fs_plant`
-/// masks it off the layer index and draws the plant ash grey (the lit
-/// colour's luminance, darkened a little): the atlas has no free layer for a
-/// grey crop, and the texture it borrows is half-grown wheat's.
-pub const GREY_FLAG: u32 = 1 << 18;
-
-/// Bit set in a vertex's `tex_layer` on every face of Cobbled Deepslate
-/// (pt1124): `shade_block` masks it off the layer index and darkens the texel
-/// (cooler and darker, `DEEPSLATE_SHADE` in the shader). The block borrows the
-/// cobblestone layer: the atlas has no free layer. Set by the greedy mesher and
-/// the item cube ([`layer_flags`]); the slot icon tints the same layer
-/// (`hud_icons::BlockIcon::Tinted`).
-pub const DARK_FLAG: u32 = 1 << 19;
-
-/// The flag bits block `id`'s faces carry on top of their layer (the one rule
-/// the greedy mesher and the item cube share). Only Cobbled Deepslate has any.
-pub fn layer_flags(id: crate::block::BlockId) -> u32 {
-    if id == crate::block::COBBLED_DEEPSLATE { DARK_FLAG } else { 0 }
-}
 
 /// How the chunk mesher draws a block: the one rule `emit_non_solid_blocks`
 /// branches on, which the item model reads too (`item_model::block_look`), so
@@ -764,11 +744,7 @@ fn emit_non_solid_blocks(
                         world.meta_at(wx, wy, wz)
                     };
                     let (obx, oby, obz) = (wx as f32, wy as f32, wz as f32);
-                    let tex = [
-                        registry.tex_top(block_id),
-                        registry.tex_side(block_id),
-                        registry.tex_bottom(block_id),
-                    ];
+                    let tex = shaped_tex(block_id, shape, m, registry);
                     for (index, cuboid) in
                         crate::block_shape::render_cuboids(shape, m).into_iter().enumerate()
                     {
@@ -961,9 +937,6 @@ fn emit_non_solid_blocks(
                 } else if class == RenderClass::Smoke {
                     emit_small_cube(min, max, tex_layer, light_f, sky_f, vertices, indices);
                 } else {
-                    // Living world Tier 2: the Blighted Crop draws ash grey.
-                    let tex_layer =
-                        if block_id == block::BLIGHTED_CROP { tex_layer | GREY_FLAG } else { tex_layer };
                     plants.push(PlantInstance {
                         pos: min,
                         // Size from the raw offsets, not world-space min/max,
@@ -1235,6 +1208,18 @@ const TORCH_UVS: CubeUvs = CubeUvs {
 /// of the art's wooden diagonal (`texture_gen::gen_lever`: texels 7..9 by
 /// 7..9 are all wood). The base keeps the corner window (grey plate).
 const LEVER_HANDLE_UVS: CubeUvs = CubeUvs::uniform(UvRect::texels(7.0, 7.0, 9.0, 9.0));
+
+/// The [top, side, bottom] layers of a shaped block's boxes. A door's two halves
+/// are one block id: the upper half draws its `tex_top` (the door's top tile,
+/// `block::DOOR_TILES`) on every face, the lower half its `tex_side` (the bottom
+/// tile). Every other shape textures by face direction.
+fn shaped_tex(id: BlockId, shape: crate::block_shape::BlockShape, m: u8, registry: &BlockRegistry) -> [u32; 3] {
+    if shape == crate::block_shape::BlockShape::Door {
+        let half = if crate::block_shape::door_is_top(m) { registry.tex_top(id) } else { registry.tex_side(id) };
+        return [half; 3];
+    }
+    [registry.tex_top(id), registry.tex_side(id), registry.tex_bottom(id)]
+}
 
 /// The texture window for box `index` of a shaped block's `render_cuboids`:
 /// `local` is the box in block space, `min`/`max` the same box in world space.
@@ -1994,7 +1979,7 @@ fn greedy_transparent_face(
                         _ => registry.tex_side(block),
                     };
                     layer | crate::canopy::layer_bits(canopy)
-                }) | layer_flags(block);
+                });
                 let (bl_f, sl_f) = (bl as f32 / 15.0, sl as f32 / 15.0);
                 emit_quad(
                     face, layer, u, v, w, h,
@@ -2116,7 +2101,7 @@ fn greedy_face(
                     tex_layer | LEAF_FILL_FLAG
                 } else {
                     tex_layer
-                } | layer_flags(block);
+                };
 
                 let (ox, oy, oz) = (origin_x as f32, origin_y as f32, origin_z as f32);
                 if lights.is_some() {
@@ -2485,29 +2470,25 @@ mod tests {
         }
     }
 
-    /// pt1124 — Cobbled Deepslate draws the cobblestone layer with DARK_FLAG on
-    /// every face (the shader darkens it); cobblestone beside it is unflagged,
-    /// and the two never merge into one quad.
+    /// pt1124 — Cobbled Deepslate draws its own tile on every face (until
+    /// 2026-12-15 the cobblestone layer darkened by a shader flag); cobblestone
+    /// beside it draws cobblestone, and the two never merge into one quad.
     #[test]
-    fn cobbled_deepslate_faces_carry_the_dark_flag() {
+    fn cobbled_deepslate_draws_its_own_tile() {
         let reg = BlockRegistry::new();
         let mut w = World::new();
         w.set_block(2, 2, 2, block::COBBLED_DEEPSLATE);
         w.set_block(3, 2, 2, block::COBBLESTONE);
         let m = build_chunk_meshes(0, 0, 0, &w, &reg);
-        let dark = m.opaque.vertices.iter().filter(|v| v.tex_layer & DARK_FLAG != 0).count();
-        let plain = m.opaque.vertices.iter().filter(|v| v.tex_layer & DARK_FLAG == 0).count();
-        assert_eq!((dark, plain), (20, 20), "five faces each, the shared face hidden");
-        assert!(m.opaque.vertices.iter().all(|v| v.tex_layer & !DARK_FLAG == block::TEX_COBBLESTONE));
-        assert_eq!(layer_flags(block::COBBLESTONE), 0);
-        assert_eq!(DARK_FLAG & (LEAF_FILL_FLAG | CUTOUT_FLAG | GREY_FLAG | crate::world_light::AVATAR_BLOCK_BITS), 0, "a bit of its own");
-        let src = include_str!("shader.wgsl");
-        assert!(src.contains("const DARK_FLAG: u32 = 0x80000u;"), "the shader reads the same bit");
-        assert_eq!(DARK_FLAG, 0x80000);
-        // The item cube carries the flag too, so held and dropped it matches.
+        let count = |l: u32| m.opaque.vertices.iter().filter(|v| v.tex_layer == l).count();
+        assert_eq!(
+            (count(block::TEX_COBBLED_DEEPSLATE), count(block::TEX_COBBLESTONE)),
+            (20, 20),
+            "five faces each, the shared face hidden"
+        );
         match crate::item_model::block_look(block::COBBLED_DEEPSLATE, &reg) {
             crate::item_model::ItemLook::Cube { top, side, bottom } => {
-                assert!([top, side, bottom].iter().all(|&l| l == block::TEX_COBBLESTONE | DARK_FLAG));
+                assert!([top, side, bottom].iter().all(|&l| l == block::TEX_COBBLED_DEEPSLATE));
             }
             other => panic!("a cube item, got {other:?}"),
         }
@@ -3479,10 +3460,10 @@ mod tests {
     }
 
     #[test]
-    fn the_blighted_crop_is_drawn_grey_and_wheat_is_not() {
-        // Living world Tier 2: the Blighted Crop borrows half-grown wheat's
-        // texture (the atlas is full) and is greyed by `fs_plant` through the
-        // GREY_FLAG bit; healthy wheat is not. It keeps its half size.
+    fn the_blighted_crop_draws_its_own_grey_tile_and_wheat_does_not() {
+        // Living world Tier 2: the Blighted Crop draws its own tile (procedurally
+        // half-grown wheat in ash grey); healthy wheat draws wheat. It keeps its
+        // half size.
         let reg = BlockRegistry::new();
         let mut w = World::new();
         w.set_block(3, 3, 3, block::BLIGHTED_CROP);
@@ -3491,8 +3472,7 @@ mod tests {
         assert_eq!(m.plants.len(), 2, "two plant instances");
         let at = |x: f32| *m.plants.iter().find(|p| p.pos[0].floor() == x).expect("a plant there");
         let (blight, wheat) = (at(3.0), at(6.0));
-        assert_ne!(blight.tex_layer & GREY_FLAG, 0, "the Blighted Crop carries the grey flag");
-        assert_eq!(blight.tex_layer & !GREY_FLAG, block::TEX_WHEAT_STAGE_2, "on its borrowed texture");
+        assert_eq!(blight.tex_layer, block::TEX_BLIGHTED_CROP, "the Blighted Crop's own tile");
         assert_eq!(wheat.tex_layer, block::TEX_WHEAT_STAGE_2, "healthy wheat is not greyed");
         assert!(
             (blight.size[0] - 0.5).abs() < 1e-6 && (blight.size[1] - 0.45).abs() < 1e-6,
@@ -3615,7 +3595,7 @@ mod tests {
         // fs_main / fs_main_cutout / fs_plant test these bits; they must be the
         // mesher's.
         let src = include_str!("shader.wgsl");
-        for (name, bit) in [("LEAF_FILL_FLAG", LEAF_FILL_FLAG), ("CUTOUT_FLAG", CUTOUT_FLAG), ("GREY_FLAG", GREY_FLAG)] {
+        for (name, bit) in [("LEAF_FILL_FLAG", LEAF_FILL_FLAG), ("CUTOUT_FLAG", CUTOUT_FLAG)] {
             let want = format!("const {name}: u32 = {bit:#x}u;");
             assert!(src.contains(&want), "shader.wgsl must declare `{want}`");
         }

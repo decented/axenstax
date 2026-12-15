@@ -411,7 +411,7 @@ mod tests {
         // layer is always a real one (below the array size).
         for m in (0..=u16::MAX).map_while(|i| MaterialId::try_from(i).ok()) {
             let layer = crate::entity_model::material_texture(m);
-            assert!(layer < 512, "{m:?} -> layer {layer}");
+            assert!(layer < crate::texture_gen::texture_count(), "{m:?} -> layer {layer}");
             // A log material draws its (tinted) log layer: nothing without the atlas.
             let want = if crate::item::log_material_icon(m).is_some() { 0 } else { 1 };
             assert_eq!(shapes_of(&Item::Material(m)).len(), want, "{m:?} falls back to one swatch headless");

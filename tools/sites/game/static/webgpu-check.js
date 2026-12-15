@@ -13,22 +13,23 @@
 
     // Minimum `adapter.limits.maxTextureArrayLayers` we require before letting
     // the engine boot. The block-texture atlas allocates one array layer per
-    // `texture_gen::texture_count()` (game/engine/src/texture_gen.rs) — currently
-    // 459. Some adapters (SwiftShader software fallback, some integrated/mobile
+    // `texture_gen::texture_count()` (game/engine/src/texture_gen.rs) — 640 since
+    // 2026-12-15 (it was 512 before the full inventory). Some adapters
+    // (SwiftShader software fallback, some integrated/mobile
     // GPUs) only expose the WebGPU spec's default floor of 256, which is below
     // that, and `Renderer::new` hard-panics trying to allocate the atlas on such
     // a device (see `assert_block_texture_layers_fit` in renderer.rs).
     //
-    // 512 gives headroom above 459 for near-term block-registry growth while
-    // staying at/below what real desktop GPUs report (Intel/NVIDIA/AMD commonly
-    // expose 2048), so it only blocks genuinely-incapable devices.
+    // 640 is exactly the atlas, and well below what real GPUs report (desktops,
+    // phones and browsers commonly expose 2048), so it only blocks
+    // genuinely-incapable devices.
     //
     // DRIFT GUARD: game/engine/src/texture_gen.rs has a `#[cfg(test)]` test
     // (`texture_count_stays_under_webgpu_check_floor`) asserting
-    // `texture_count() <= 512`. If a future wave grows the atlas past 512, that
+    // `texture_count() <= 640`. If a future wave grows the atlas past 640, that
     // test fails loudly — bump BOTH this constant and the Rust test's floor
     // together.
-    const REQUIRED_TEXTURE_ARRAY_LAYERS = 512;
+    const REQUIRED_TEXTURE_ARRAY_LAYERS = 640;
 
     async function detectBrowser() {
         const ua = navigator.userAgent;
