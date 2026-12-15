@@ -27,6 +27,10 @@
 //! - **Everything else** (planks, built blocks, ore nuggets, water, items,
 //!   avatars) is unchanged. The classic look keeps the drift: it is shading, not
 //!   a tile.
+//! - **Presets**: on from Medium up, off on Potato and Low (the Colour drift
+//!   setting, `GraphicsSettings::colour_drift`, carried in `camera_pos.w` as
+//!   `camera::VIEW_COLOUR_DRIFT`); off returns the texel untouched on a uniform
+//!   branch, so the hashes are not run.
 
 #![cfg_attr(not(test), allow(dead_code))]
 
@@ -331,6 +335,8 @@ mod tests {
             "let rock = f32((DRIFT_ROCK_LOW & bit) != 0u);".to_string(),
             "let d = drift(xz + vec2<f32>(rock * DRIFT_ROCK_OFFSET, 0.0));".to_string(),
             "return (c + plant * d * c.g * DRIFT_GREEN) * (1.0 + rock * d * DRIFT_ROCK);".to_string(),
+            // Off (Potato and Low): a uniform branch skips the field, not a multiply by 0.
+            "if ((view_flags() & VIEW_COLOUR_DRIFT) == 0u) {\n        return c;\n    }".to_string(),
             // Where it is applied: the block's own texel (an ore's stone), and tall grass.
             "let base = vec4<f32>(drift_tint(texel.rgb, u32(select(raw, 0, ore >= 0)), in.world_pos.xz), texel.a);".to_string(),
             "let tex_color = vec4<f32>(drift_tint(texel.rgb, in.tex_layer & LEAF_LAYER_MASK, in.world_pos.xz), texel.a);".to_string(),
@@ -347,5 +353,10 @@ mod tests {
         let canopy = src.find("fn canopy_colour(").unwrap();
         assert!(src[sample..canopy].contains("drift_tint("), "the drift is in sample_block");
         assert_eq!(src.matches("drift_tint(").count(), 3, "one definition and two callers");
+        // The off switch is the function's first statement, so both callers skip the hashes.
+        let def = src.find("fn drift_tint(").unwrap();
+        let body = &src[def..];
+        let first = body[body.find('{').unwrap() + 1..].trim_start();
+        assert!(first.starts_with("if ((view_flags() & VIEW_COLOUR_DRIFT) == 0u) {"), "{}", &first[..60]);
     }
 }

@@ -440,6 +440,14 @@ pub struct GraphicsSettings {
     /// changes with no reload.
     #[serde(default = "default_clouds")]
     pub clouds: bool,
+    /// Spec 03 §4.7d. The slow colour drift over world x/z on plants, leaves,
+    /// ground and rock. Set when a preset is applied (Potato and Low off,
+    /// Medium and up on) but NOT part of preset equality, and no menu switch.
+    /// A file with no key loads with what its preset gives (`parse_persisted`);
+    /// the serde default is the High value, on. Off on the phone presets
+    /// because it costs frames there (Pixel 8 and OnePlus 8T at Low, Spec 03 §9.2).
+    #[serde(default = "default_colour_drift")]
+    pub colour_drift: bool,
     /// The Look: keep the classic procedural block tiles instead of the built-in
     /// look (`look_art`). A personal choice, not part of any preset. Off by default.
     /// BRIDGE: drop one release after the new look ships.
@@ -609,6 +617,16 @@ fn default_clouds() -> bool {
     true
 }
 
+fn default_colour_drift() -> bool {
+    true
+}
+
+/// The colour drift a preset gives: off on Potato and Low, on from Medium up
+/// (`Custom` is High).
+fn preset_colour_drift(preset: GraphicsPreset) -> bool {
+    !matches!(preset, GraphicsPreset::Potato | GraphicsPreset::Low)
+}
+
 fn default_online_port() -> u16 {
     DEFAULT_ONLINE_PORT
 }
@@ -721,6 +739,7 @@ impl GraphicsSettings {
             contact_shading: true,
             smooth_light: true,
             clouds: !matches!(preset, GraphicsPreset::Potato),
+            colour_drift: preset_colour_drift(preset),
             classic_look: false,
             auto_quality: false,
             // Comfort toggle — on for every preset (Phase-6 panel flips it).
@@ -783,6 +802,7 @@ impl GraphicsSettings {
         self.contact_shading = p.contact_shading;
         self.smooth_light = p.smooth_light;
         self.clouds = p.clouds;
+        self.colour_drift = p.colour_drift;
     }
 
     /// Choose how the window is shown. A windowed choice is also remembered as
@@ -807,7 +827,7 @@ impl GraphicsSettings {
     }
 
     /// Compare only the quality-load fields (everything except FOV + sensitivity).
-    /// Pixel budget, fast leaves, contact shading, smooth light and clouds are omitted. They are
+    /// Pixel budget, fast leaves, contact shading, smooth light, clouds and colour drift are omitted. They are
     /// set when a preset is applied (first run, or the player picking it in
     /// settings) but are not what makes a profile that preset. So a file written
     /// before they existed keeps its label, and toggling Leaves: Fast on Low
@@ -1016,9 +1036,17 @@ fn migrate(settings: &mut GraphicsSettings) {
 /// as written; a file without those keys (written before they existed) loads
 /// with no budget and slow leaves, exactly the picture it always had, and keeps
 /// its preset label (they are not part of preset equality). They are set only
-/// when a preset is applied.
+/// when a preset is applied. A file with no `colour_drift` key (written before
+/// it existed) takes the value its derived preset gives, so an old Low profile
+/// does not gain the drift's cost.
 fn parse_persisted(json: &str) -> Option<GraphicsSettings> {
-    serde_json::from_str(json).ok()
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let has_drift = value.get("colour_drift").is_some();
+    let mut s: GraphicsSettings = serde_json::from_value(value).ok()?;
+    if !has_drift {
+        s.colour_drift = preset_colour_drift(s.preset());
+    }
+    Some(s)
 }
 
 #[cfg(test)]
@@ -1906,6 +1934,31 @@ mod tests {
         }
         assert!(GraphicsSettings::default().clouds);
         assert!(load_json("{}").clouds);
+    }
+
+    #[test]
+    fn colour_drift_is_off_on_potato_and_low_and_older_profiles_follow_their_preset() {
+        for p in GraphicsPreset::ALL {
+            let want = !matches!(p, GraphicsPreset::Potato | GraphicsPreset::Low);
+            let mut s = GraphicsSettings::from_preset(p);
+            assert_eq!(s.colour_drift, want, "{p:?}");
+            // A file written before the setting existed loads with its preset's value.
+            let mut old = serde_json::to_value(&s).unwrap();
+            old.as_object_mut().unwrap().remove("colour_drift");
+            assert_eq!(load_json(&old.to_string()).colour_drift, want, "{p:?}");
+            // A written value is kept, keeps the label, and a preset puts it back.
+            s.colour_drift = !want;
+            let mut restored = load_json(&serde_json::to_string(&s).unwrap());
+            assert_eq!(restored.preset(), p, "{p:?}");
+            assert_eq!(restored.colour_drift, !want, "{p:?}");
+            restored.apply_preset(p);
+            assert_eq!(restored.colour_drift, want, "{p:?}");
+        }
+        assert!(GraphicsSettings::default().colour_drift);
+        assert!(load_json("{}").colour_drift, "an empty file is High");
+        // A Custom profile (no named preset) is High's: on.
+        assert!(load_json(r#"{"render_distance":9}"#).colour_drift);
+        assert!(!load_json(r#"{"render_distance":5,"render_scale":0.75,"frame_limit":{"Cap":60},"particles":"Reduced"}"#).colour_drift);
     }
 
     #[test]

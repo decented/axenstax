@@ -579,7 +579,7 @@ impl Camera {
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CameraUniform {
     pub view_proj: [[f32; 4]; 4],
-    pub camera_pos: [f32; 4], // xyz = position, w = underwater flag
+    pub camera_pos: [f32; 4], // xyz = position, w = view flags (`view_flags`)
     pub sun_dir: [f32; 4],    // xyz = sun or moon light, w = brightness including lightning
     /// Spec 39 — distance fog, derived from the live render distance.
     /// xy = terrain fog (start, end); zw = water fog (start, end).
@@ -611,6 +611,28 @@ pub struct CameraUniform {
     /// `(world x, y, z, level 0 to 15)`. The viewmodel pass uses all zeros.
     /// Its `world_pos` is in view space and the CPU lights the first-person hand.
     pub carried: [[f32; 4]; 9],
+}
+
+/// `camera_pos.w` carries view flag bits as a whole number, so they need no new
+/// binding; the shader reads them back with `u32(camera.camera_pos.w)` (its
+/// `VIEW_*` constants). 0 (every path that sets none) is dry land, no drift.
+/// Bit 0: the camera is under water.
+pub const VIEW_UNDERWATER: u32 = 1;
+/// Bit 1: the colour drift (Spec 03 §4.7d), the Colour drift setting
+/// (`GraphicsSettings::colour_drift`, Medium and up). Off skips the field's
+/// hashes on a uniform branch in `drift_tint`.
+pub const VIEW_COLOUR_DRIFT: u32 = 2;
+
+/// `camera_pos.w` for these flags.
+pub fn view_flags(underwater: bool, colour_drift: bool) -> f32 {
+    let bits = if underwater { VIEW_UNDERWATER } else { 0 } | if colour_drift { VIEW_COLOUR_DRIFT } else { 0 };
+    bits as f32
+}
+
+/// Whether `camera_pos.w` says the camera is under water (the shader's
+/// `camera_underwater`).
+pub fn view_underwater(w: f32) -> bool {
+    (w.max(0.0) as u32) & VIEW_UNDERWATER != 0
 }
 
 /// `bloom_origin` for every path with no bloom: cell size 0 = grid off.
@@ -908,6 +930,35 @@ mod tests {
     fn camera_uniform_default_fog_is_high_preset() {
         let u = CameraUniform::from_camera(&Camera::new(Vec3::ZERO, 1.0));
         assert_eq!(u.fog, [128.0, 160.0, 96.0, 140.0]);
+    }
+
+    #[test]
+    fn view_flags_ride_in_camera_pos_w_as_the_shader_reads_them() {
+        // Default paths set no flags: dry land, no drift.
+        let u = CameraUniform::from_camera(&Camera::new(Vec3::ZERO, 1.0));
+        assert_eq!(u.camera_pos[3], 0.0);
+        for underwater in [false, true] {
+            for drift in [false, true] {
+                let w = view_flags(underwater, drift);
+                // The shader's decode: `u32(max(w, 0.0))`, then the bits.
+                let bits = w.max(0.0) as u32;
+                assert_eq!(bits & VIEW_UNDERWATER != 0, underwater);
+                assert_eq!(bits & VIEW_COLOUR_DRIFT != 0, drift);
+                assert_eq!(view_underwater(w), underwater);
+                assert_eq!(w.fract(), 0.0, "a whole number, exact in f32");
+            }
+        }
+        // The old under-water value 1.0 still reads as under water, with no drift.
+        assert!(view_underwater(1.0) && view_flags(true, false) == 1.0);
+        let shader = include_str!("shader.wgsl");
+        for line in [
+            format!("const VIEW_UNDERWATER: u32 = {VIEW_UNDERWATER}u;"),
+            format!("const VIEW_COLOUR_DRIFT: u32 = {VIEW_COLOUR_DRIFT}u;"),
+            "return u32(max(camera.camera_pos.w, 0.0));".to_string(),
+            "return (view_flags() & VIEW_UNDERWATER) != 0u;".to_string(),
+        ] {
+            assert!(shader.contains(&line), "shader.wgsl is missing `{line}`");
+        }
     }
 
     #[test]

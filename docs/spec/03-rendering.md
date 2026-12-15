@@ -1066,7 +1066,7 @@ its tests are `water_look.rs`, which checks those lines word for word:
   blue with the sand showing through.
 - **Fog above water**: the water's own nearer pair (`fog.zw`, §5.5) into `sky_horizon()`, as the
   land fades (it used to fade into a fixed pale blue).
-- **Under water** (`camera_pos.w`): every lit world surface (`fs_main`/`fs_main_cutout` through
+- **Under water** (bit 0 of `camera_pos.w`, `VIEW_UNDERWATER`): every lit world surface (`fs_main`/`fs_main_cutout` through
   `shade_block`, `fs_plant`, `fs_avatar`, `fs_transparent`) goes through `world_fog`, and the water
   surface seen from below through `underwater_fog`: `mix(colour · UNDERWATER_TINT, fog colour,
   clamp((d − 2) / 38))`; the sky is the whole fog colour. So near things keep their colours with a
@@ -1142,10 +1142,22 @@ checks the shader's lines word for word.
   the stone round it and the nuggets stay as drawn), so `fs_main` and `fs_transparent` (fancy
   leaves) both take it; `fs_plant` takes it for tall grass. `fs_main_cutout` (items, entities)
   samples on its own and takes none. The Fast-leaves hole fill is not drifted.
-- **Cost.** Branch-free on every preset: one field evaluation a fragment (eight integer hashes
-  and three mixes), its x offset picked by class; the class is one bit-mask test for layers
-  below 32 (`DRIFT_PLANT_LOW` 0x0380010C, `DRIFT_ROCK_LOW` 0x3C007023) and five compares for
-  the plant layers above. No texture reads, layers or uniforms.
+- **Presets (15 December 2026).** On from Medium up, off on Potato and Low (the Colour drift
+  setting, `GraphicsSettings::colour_drift`, §9.2; no menu switch). The phone A/B of the
+  light-and-colour pass put the cost here: on a Pixel 8 at Low, 56.4 to 55.4 fps and late
+  frames 6.3% to 7.4-9.2%; on a OnePlus 8T at Low, GPU busy 63% to 74%. The height haze
+  (three smoothsteps) and the warm sun (constants) cost nothing measurable and stay on every
+  preset. The flag rides in `camera_pos.w` as bit 1 (`camera::VIEW_COLOUR_DRIFT`; bit 0 is
+  the under-water flag, `VIEW_UNDERWATER`), written as a whole number by
+  `camera::view_flags` and read back with `u32(camera.camera_pos.w)`, so it needs no new
+  binding. Off, `drift_tint` returns the texel at once on that uniform branch, so `fs_main`,
+  `fs_transparent` and `fs_plant` run none of the hashes (not a multiply by zero). Paths that
+  set no flags (menus, previews, the view-model pass) have it off.
+- **Cost.** Branch-free within a draw where it is on: one field evaluation a fragment
+  (eight integer hashes and three mixes), its x offset picked by class; the class is one
+  bit-mask test for layers below 32 (`DRIFT_PLANT_LOW` 0x0380010C, `DRIFT_ROCK_LOW`
+  0x3C007023) and five compares for the plant layers above. No texture reads or layers, and
+  no uniform but the flag in `camera_pos.w`.
 - **Tests** (`world_light::drift`): the hash averages to about 0 and the field stays in -1..1;
   each 2 x 2 block of lattice points sums to zero; the mean blue (and every channel) of a
   512-block grass patch, every block sampled, moves under 0.2% at six places from the origin
@@ -3600,6 +3612,7 @@ Nothing in the struct is AxeNStax-specific; it lifts to any Decented voxel game.
 | `leaves_fast` | `bool` (serde default `false`) | "Leaves: Fast": leaves render as opaque cubes with a shader cutout fill (§2.2); set by a preset, not part of preset equality (§9.2) |
 | `contact_shading` | `bool` (missing key defaults to `false`) | Contact shading (§4.4), set when applying a preset (§9.2) |
 | `smooth_light` | `bool` (missing key defaults to `true`) | Smooth lighting (§4.3), on in every preset, set when applying a preset (§9.2) |
+| `colour_drift` | `bool` (missing key takes its derived preset's value; `Custom` counts as High) | Colour drift (§4.7d), off on Potato and Low, set when applying a preset (§9.2); no menu switch |
 | `auto_quality` | `bool` (serde default `false`) | the runtime governor (§10.3); on after first-run detection |
 | `fov_y` | `f32`, 60–100° | `Camera.fov_y` (personal pref) |
 | `reduce_motion` | `bool`, default `false` | Steady hands, plants, weather and selected UI animations on this device (§9.4a) |
@@ -3620,13 +3633,22 @@ quality dial that no longer matches a named preset reports `Custom`. **FOV and
 mouse sensitivity are personal preferences excluded from preset detection** —
 changing them never knocks you off a preset, and `apply_preset` preserves them.
 
-| Preset | dist | scale | frame_limit | fog | mipmaps | particles | pixel budget | leaves fast | contact shading | smooth lighting |
-|--------|:----:|:-----:|-------------|:---:|:-------:|-----------|:------------:|:-----------:| :---: | :---: |
-| Potato | 4 | 0.5 | Cap(30) | off | off | Off | 0.9 M | on | on | on |
-| Low | 5 | 0.75 | Cap(60) | on | off | Reduced | 1.3 M | on | on | on |
-| Medium | 7 | 1.0 | Cap(60) | on | off | Full | 2.1 M | off | on | on |
-| **High** | **10** | **1.0** | **VSync** | **on** | **off** | **Full** | none | **off** | **on** | **on** |
-| Ultra | 14 | 1.0 | Uncapped | on | off | Full | none | off | on | on |
+| Preset | dist | scale | frame_limit | fog | mipmaps | particles | pixel budget | leaves fast | contact shading | smooth lighting | colour drift |
+|--------|:----:|:-----:|-------------|:---:|:-------:|-----------|:------------:|:-----------:| :---: | :---: | :---: |
+| Potato | 4 | 0.5 | Cap(30) | off | off | Off | 0.9 M | on | on | on | off |
+| Low | 5 | 0.75 | Cap(60) | on | off | Reduced | 1.3 M | on | on | on | off |
+| Medium | 7 | 1.0 | Cap(60) | on | off | Full | 2.1 M | off | on | on | on |
+| **High** | **10** | **1.0** | **VSync** | **on** | **off** | **Full** | none | **off** | **on** | **on** | **on** |
+| Ultra | 14 | 1.0 | Uncapped | on | off | Full | none | off | on | on | on |
+
+Colour drift (§4.7d) is off on Potato and Low since 15 December 2026, by the brief's rule
+that extras go only on the stronger presets. The phone A/B of the light-and-colour pass
+found it was the pass's cost: on a Pixel 8 at Low the frame rate fell from 56.4 to 55.4 fps
+and late frames rose from 6.3% to between 7.4% and 9.2%; on a OnePlus 8T at Low GPU busy
+rose from 63% to 74%. It is set when a preset is applied and is not part of preset
+equality. There is no menu switch, so the settings panel stays the size it is. A file with
+no `colour_drift` key takes the value of the preset its other dials match, `Custom` counting
+as High, so an old Low profile does not gain the cost.
 
 Contact shading is on in every preset since 15 December 2026. Measured on a Pixel 8 and a
 OnePlus 8T at Potato, it changed no frame time (p50, p95 and p99 equal to the build without

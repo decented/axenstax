@@ -5,6 +5,7 @@
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
+    // xyz = eye; w = view flag bits as a whole number (VIEW_*, `camera::view_flags`).
     camera_pos: vec4<f32>,
     sun_dir: vec4<f32>,       // xyz = sun or moon light, w = brightness including lightning
     // Spec 39 — distance fog derived from the live render distance (fixes the
@@ -770,8 +771,17 @@ const UNDERWATER_FOG_END: f32 = 40.0;
 const UNDERWATER_NIGHT: f32 = 0.2;
 const UNDERWATER_TINT: vec3<f32> = vec3<f32>(0.45, 0.7, 1.0);
 
+// View flag bits in camera_pos.w (CPU twin `camera::view_flags`, whose test checks
+// these lines): under water, and the colour drift (Medium preset and up).
+const VIEW_UNDERWATER: u32 = 1u;
+const VIEW_COLOUR_DRIFT: u32 = 2u;
+
+fn view_flags() -> u32 {
+    return u32(max(camera.camera_pos.w, 0.0));
+}
+
 fn camera_underwater() -> bool {
-    return camera.camera_pos.w > 0.5;
+    return (view_flags() & VIEW_UNDERWATER) != 0u;
 }
 
 fn underwater_fog_colour() -> vec3<f32> {
@@ -841,7 +851,8 @@ fn cell_hash(world_pos: vec3<f32>, normal: vec3<f32>) -> u32 {
 // ground and rock (DRIFT_ROCK_LOW) change brightness only, by d * DRIFT_ROCK, with
 // d sampled DRIFT_ROCK_OFFSET blocks along x so rock and grass patches don't line
 // up. Every other layer (planks, built blocks, ore nuggets, water, items) is left
-// alone. Branch-free: one field evaluation a fragment, its offset picked by class.
+// alone. Branch-free within a draw: one field evaluation a fragment, its offset picked
+// by class, and none at all when the Colour drift setting is off (VIEW_COLOUR_DRIFT).
 // Zero-mean (revised after blind look round 4, where the plain value noise left a
 // whole view a little cool): each 2 x 2 block of lattice points shares one hashed
 // value with alternating signs (drift_value), so any row or column pair cancels and
@@ -885,7 +896,12 @@ fn drift(xz: vec2<f32>) -> f32 {
 }
 
 // A texel `c` of texture layer `layer` at world `xz`, with the colour drift.
+// Potato and Low leave it off (it cost frames on phones): the test is on a
+// uniform, so the whole draw skips the field's hashes rather than scaling by 0.
 fn drift_tint(c: vec3<f32>, layer: u32, xz: vec2<f32>) -> vec3<f32> {
+    if ((view_flags() & VIEW_COLOUR_DRIFT) == 0u) {
+        return c;
+    }
     let bit = select(0u, 1u << (layer & 31u), layer < 32u);
     let plant = f32(((DRIFT_PLANT_LOW & bit) != 0u) | (layer == 64u) | (layer == 65u) | (layer == 103u) | (layer == 192u) | ((layer - 421u) < 5u));
     let rock = f32((DRIFT_ROCK_LOW & bit) != 0u);

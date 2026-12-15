@@ -99,7 +99,7 @@ impl Scene<'_> {
         out.clear();
         let [x, y, z, underwater] = view.camera_pos;
         if sky >= 0.22
-            || underwater != 0.0
+            || crate::camera::view_underwater(underwater)
             || self
                 .joined
                 .map_or_else(|| self.world.works.is_empty(), RemotePlaces::is_empty)
