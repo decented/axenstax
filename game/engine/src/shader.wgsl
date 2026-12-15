@@ -209,15 +209,17 @@ fn block_term(n: vec3<f32>, block_level: f32) -> vec3<f32> {
 
 // Torch tone (CPU twin `world_light::torch_tone`): where the block term outshines
 // the sky's own light (no cave floor), pull the texture colour towards its
-// luminance, up to TORCH_DESATURATE where block light is all there is, so
-// torchlit grass reads warm olive-gold, not neon. 0 with no block light, so
-// daylight and unlit faces are untouched; no time input under cover.
-const TORCH_DESATURATE: f32 = 0.35;
+// luminance tinted amber (TORCH_AMBER, luminance 1, so brightness holds), up to
+// TORCH_DESATURATE where block light is all there is, so torchlit grass and stone
+// glow warm amber, not neon or milky grey. 0 with no block light, so daylight and
+// unlit faces are untouched; no time input under cover.
+const TORCH_DESATURATE: f32 = 0.45;
+const TORCH_AMBER: vec3<f32> = vec3<f32>(1.22, 0.98, 0.64);
 fn torch_tone(c: vec3<f32>, n: vec3<f32>, block_level: f32, sky_level: f32) -> vec3<f32> {
     let sky = dot(sky_shade(n), LUMA) * clamp(sky_level * camera.sun_dir.w, 0.0, 1.0);
     let block = dot(block_term(n, block_level), LUMA);
     let dominance = clamp((block - sky) / max(block, 0.0001), 0.0, 1.0);
-    return mix(c, vec3<f32>(dot(c, LUMA)), TORCH_DESATURATE * dominance);
+    return mix(c, TORCH_AMBER * dot(c, LUMA), TORCH_DESATURATE * dominance);
 }
 
 // The rule for a surface carrying the two raw channels (`light` = block,
@@ -325,7 +327,9 @@ const CLOUD_CLEARANCE: f32 = 40.0;
 const CLOUD_DEPTH: f32 = 4.0;
 const CLOUD_CELL: f32 = 12.0;
 const CLOUD_DRIFT: f32 = 0.6;
-const CLOUD_COVER: f32 = 0.34;
+const CLOUD_COVER: f32 = 0.28;
+// Clouds let a little sky through, so a big bank reads soft, not a stark sheet.
+const CLOUD_OPACITY: f32 = 0.85;
 const CLOUD_COVER_WET: f32 = 0.8;
 const CLOUD_STEPS: i32 = 6;
 
@@ -416,7 +420,7 @@ fn cloud_layer(colour: vec3<f32>, ray: vec3<f32>, clarity: f32, dusk: f32, horiz
     let day = smoothstep(0.08, 0.6, camera.sun_dir.w);
     face *= mix(vec3<f32>(0.06, 0.07, 0.1), vec3<f32>(1.0), day);
     face = mix(face, horizon, 0.6 * (1.0 - smoothstep(0.1, 0.6, ray.y)));
-    return mix(colour, face, alpha);
+    return mix(colour, face, alpha * CLOUD_OPACITY);
 }
 
 // A pale cut edge, blue earthshine and two small stepped seas on the
@@ -611,7 +615,15 @@ fn vs_plant(in: PlantVertexInput) -> VertexOutput {
     out.clip_position = camera.view_proj * vec4<f32>(world, 1.0);
     out.normal = vec3<f32>(0.0, 1.0, 0.0); // up-facing → even, never self-shadowed
     out.world_pos = world;
-    out.tex_layer = in.tex_layer;
+    // The Look: tall grass (103) is one of three drawn tufts (103, 64, 65), picked
+    // from the plant's own cell so a meadow does not repeat one silhouette
+    // (`look_art::TALL_GRASS`). Classic: 64 and 65 copy tall grass.
+    var plant_layer = in.tex_layer;
+    if ((in.tex_layer & LEAF_LAYER_MASK) == 103u) {
+        let k = cell_hash(in.inst_pos + vec3<f32>(0.5), vec3<f32>(0.0)) % 3u;
+        plant_layer = (in.tex_layer & ~LEAF_LAYER_MASK) | select(select(65u, 64u, k == 1u), 103u, k == 0u);
+    }
+    out.tex_layer = plant_layer;
     out.uv = in.uv;
     out.light = in.light;
     // Campaign N — sky rides its own channel so plants dim at night.

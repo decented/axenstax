@@ -26,7 +26,7 @@
 //! **Torch tone (The Look, 2026-12-15).** Where the block term outshines the sky's
 //! light, the texture colour is pulled part way towards its own luminance before
 //! it is lit ([`torch_tone`], the twin of `shader.wgsl`'s `torch_tone`): up to
-//! [`TORCH_DESATURATE`] (35%) where block light is all there is, none where the
+//! [`TORCH_DESATURATE`] (45%, towards a warm amber grey) where block light is all there is, none where the
 //! sky's light is at least as bright. Firelight is warm and low in saturation, so
 //! torchlit grass reads olive-gold rather than neon. The sky side of the test is
 //! the sky's real light (`sky_shade · sky · sun.w`, without the cave floor), so a
@@ -64,7 +64,10 @@ pub const FACE_SHADE_X: f32 = 0.6;
 
 /// How far a texture colour moves towards its own luminance where block light
 /// is all that lights it ([`torch_tone`]).
-pub const TORCH_DESATURATE: f32 = 0.35;
+pub const TORCH_DESATURATE: f32 = 0.45;
+/// The warm grey a torchlit colour is pulled towards, per unit of its luminance
+/// (its own luminance is 1, so the pull keeps brightness).
+pub const TORCH_AMBER: [f32; 3] = [1.22, 0.98, 0.64];
 /// Linear luminance weights (`shader.wgsl` `LUMA`).
 pub const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
 
@@ -147,7 +150,7 @@ pub fn block_dominance(n: Vec3, block_level: f32, sky_level: f32, sun_dir: Vec3,
 /// luminance by [`TORCH_DESATURATE`] times the block term's dominance.
 pub fn torch_tone(c: Vec3, n: Vec3, block_level: f32, sky_level: f32, sun_dir: Vec3, brightness: f32) -> Vec3 {
     let k = TORCH_DESATURATE * block_dominance(n, block_level, sky_level, sun_dir, brightness);
-    c.lerp(Vec3::splat(c.dot(v3(LUMA))), k)
+    c.lerp(v3(TORCH_AMBER) * c.dot(v3(LUMA)), k)
 }
 
 /// A lit surface: the toned texture colour times the one light rule.
@@ -369,11 +372,11 @@ mod tests {
                 assert!((luma(toned) - luma(plain)).abs() < 0.05 * luma(plain), "time {t} sky {sky}");
             }
         }
-        // Under cover the pull is the full 35%.
+        // Under cover the pull is the full TORCH_DESATURATE (45%).
         let (dir, b) = compute_sun(MIDNIGHT);
         assert_eq!(block_dominance(Vec3::Y, level, 0.0, dir, b), 1.0);
         let lum = GRASS.dot(Vec3::from_array(LUMA));
-        let want = GRASS.lerp(Vec3::splat(lum), TORCH_DESATURATE);
+        let want = GRASS.lerp(Vec3::from_array(TORCH_AMBER) * lum, TORCH_DESATURATE);
         assert!((torch_tone(GRASS, Vec3::Y, level, 0.0, dir, b) - want).abs().max_element() < 1e-6);
     }
 
@@ -456,7 +459,8 @@ mod tests {
             // The torch tone, as `block_dominance` and `torch_tone` do it.
             "let sky = dot(sky_shade(n), LUMA) * clamp(sky_level * camera.sun_dir.w, 0.0, 1.0);".to_string(),
             "let dominance = clamp((block - sky) / max(block, 0.0001), 0.0, 1.0);".to_string(),
-            "return mix(c, vec3<f32>(dot(c, LUMA)), TORCH_DESATURATE * dominance);".to_string(),
+            "return mix(c, TORCH_AMBER * dot(c, LUMA), TORCH_DESATURATE * dominance);".to_string(),
+            format!("const TORCH_AMBER: vec3<f32> = vec3<f32>({:?}, {:?}, {:?});", TORCH_AMBER[0], TORCH_AMBER[1], TORCH_AMBER[2]),
             // The carried-light fall-off: one level per block, as `carried_block` does.
             "level = max(level, max(l.w - distance(p, l.xyz), 0.0) / CARRIED_LEVELS);".to_string(),
         ];

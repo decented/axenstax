@@ -165,6 +165,8 @@ pub const TILES: &[(&str, &[u8])] = &[
     ("blocks/stone_b", include_bytes!("../assets/look/blocks/stone_b.png")),
     ("blocks/stone_c", include_bytes!("../assets/look/blocks/stone_c.png")),
     ("blocks/tall_grass", include_bytes!("../assets/look/blocks/tall_grass.png")),
+    ("blocks/tall_grass_b", include_bytes!("../assets/look/blocks/tall_grass_b.png")),
+    ("blocks/tall_grass_c", include_bytes!("../assets/look/blocks/tall_grass_c.png")),
     ("blocks/tilled_soil", include_bytes!("../assets/look/blocks/tilled_soil.png")),
     ("blocks/torch", include_bytes!("../assets/look/blocks/torch.png")),
     ("blocks/water", include_bytes!("../assets/look/blocks/water.png")),
@@ -194,6 +196,9 @@ pub const ORE_OVERLAYS: &[(u32, u32)] = &[
     (crate::block::TEX_MAGNESIUM_ORE, 150),
     (crate::block::TEX_BRIMSTONE, 201),
 ];
+/// Tall grass tufts: (base layer, its two other drawn tufts). `vs_plant` in
+/// `shader.wgsl` picks one per plant from the plant's cell.
+pub const TALL_GRASS: (u32, [u32; 2]) = (crate::block::TEX_TALL_GRASS, [64, 65]);
 /// Overlays per ore.
 pub const ORE_OVERLAY_COUNT: u32 = 4;
 

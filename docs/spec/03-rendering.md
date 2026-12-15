@@ -874,9 +874,11 @@ colour       = tone(texture) · light · contact → emissive mix → bloom grad
   textures went acid green: the block term is a warm colour times a saturated green. Real
   firelight is warm and low in saturation, so where the block term outshines the sky's own
   light the texture colour is pulled towards its own luminance (`LUMA` = 0.2126, 0.7152,
-  0.0722) before lighting: 35% (`TORCH_DESATURATE`) where block light is all there is, falling
-  linearly to 0 where the sky's light is as bright, and 0 with no block light at all. Torchlit
-  grass now reads warm olive-gold. The sky side leaves out the 0.08 cave floor, so a covered
+  0.0722) tinted amber (`TORCH_AMBER` = 1.22, 0.98, 0.64, itself of luminance about 1, so
+  brightness holds) before lighting: 45% (`TORCH_DESATURATE`) where block light is all there
+  is, falling linearly to 0 where the sky's light is as bright, and 0 with no block light at
+  all. Torchlit grass and stone now glow warm amber. (The first version, 35% towards plain
+  grey, read milky mint-grey in blind round 3.) The sky side leaves out the 0.08 cave floor, so a covered
   torchlit room has the same tone at noon and midnight, and every face with no block light
   (daylight, moonlight, a dark cave) is exactly as before. `fs_main`/`fs_main_cutout`
   (`shade_block`), `fs_plant`, `fs_decal` and `fs_transparent` take it; `fs_water` (a fixed
@@ -1442,7 +1444,8 @@ sets it every frame from the live settings, so it changes with no reload.
 - **Pattern.** Cells of 12 blocks (`CLOUD_CELL`). A cell is filled when the
   sum of its own hash and the hash of its 3 x 3 block of cells is under the
   threshold that fills the cover (the inverse of the sum of two uniforms),
-  so about 34% of cells fill (`CLOUD_COVER`) and they gather into banks. The
+  so about 28% of cells fill (`CLOUD_COVER`) and they gather into banks; each is drawn at
+  85% (`CLOUD_OPACITY`) so a bank reads soft, not a stark sheet (blind round 3). The
   pattern drifts along +x at 0.6 blocks a second (`CLOUD_DRIFT`) by the
   shader clock (`bloom_origin.w`), which Reduce motion holds still.
 - **Shape.** The ray walks up to 6 cells through the slab (a 2D cell walk
@@ -1466,7 +1469,7 @@ sets it every frame from the live settings, so it changes with no reload.
 - **The banks.** The small still stepped banks below stay as the sky with
   Clouds off (Potato): the cloud layer replaces them when it is on.
 - **Tests** (`camera::sky`): the setting rides in the clarity and keeps its
-  sign; the shader carries the same constants; about a third of cells fill
+  sign; the shader carries the same constants; about a quarter of cells fill
   in fair weather and 80% in rain, and neighbouring cells agree more often
   than chance. `graphics_settings`: Clouds is off on Potato, on elsewhere and
   on for older files, and toggling it keeps the preset label.

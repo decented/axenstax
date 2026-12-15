@@ -120,7 +120,7 @@ static TEXTURE_KEYS: &[&str] = &[
     "blocks/iron_ore_overlay_3", "blocks/iron_ore_overlay_4", "blocks/copper_ore_overlay_1",
     "blocks/copper_ore_overlay_2", "blocks/copper_ore_overlay_3", "blocks/copper_ore_overlay_4",
     "blocks/diamond_ore_overlay_1", "blocks/diamond_ore_overlay_2", "blocks/diamond_ore_overlay_3",
-    "blocks/diamond_ore_overlay_4", "_retired/64", "_retired/65", "_retired/66",
+    "blocks/diamond_ore_overlay_4", "blocks/tall_grass_b", "blocks/tall_grass_c", "_retired/66",
     // 67-83 — item drops (72, 78 retired)
     "item/stick", "item/leather", "item/feather", "item/wool", "item/bone", "_retired/72",
     "item/raw_beef", "item/raw_porkchop", "item/raw_chicken", "item/raw_mutton", "item/string",

@@ -93,3 +93,18 @@ fn procedural_ore_overlays_copy_the_ore_so_classic_still_shows_ore() {
         }
     }
 }
+
+#[test]
+fn tall_grass_tufts_are_the_named_keys_and_the_shader_agrees() {
+    let (base, tufts) = TALL_GRASS;
+    assert_eq!(texture_index("blocks/tall_grass"), Some(base));
+    assert_eq!(texture_index("blocks/tall_grass_b"), Some(tufts[0]));
+    assert_eq!(texture_index("blocks/tall_grass_c"), Some(tufts[1]));
+    let src = include_str!("../shader.wgsl");
+    assert!(src.contains("if ((in.tex_layer & LEAF_LAYER_MASK) == 103u) {"));
+    assert!(src.contains("select(select(65u, 64u, k == 1u), 103u, k == 0u)"));
+    let layers = crate::texture_gen::generate_textures();
+    for t in tufts {
+        assert_eq!(layers[t as usize], layers[base as usize], "classic copies tall grass");
+    }
+}

@@ -692,6 +692,12 @@ pub fn generate_textures() -> Vec<Vec<u8>> {
     // layer under the 512 floor. The Feast Marker and the sides reuse layers.
     textures.push(gen_feast_table()); // 511: TEX_FEAST_TABLE
 
+    // Layers 64-65 — the other tall grass tufts (`look_art::TALL_GRASS`): copies of
+    // tall grass procedurally, so the classic meadow is unchanged.
+    for &tuft in &crate::look_art::TALL_GRASS.1 {
+        textures[tuft as usize] = textures[crate::look_art::TALL_GRASS.0 as usize].clone();
+    }
+
     // Layers 48-63 — the ore overlays (`look_art::ORE_OVERLAYS`). Procedurally each is
     // the whole opaque ore tile, so the classic look draws the plain ore (rotated);
     // the built-in look replaces them with transparent nuggets over the stone.

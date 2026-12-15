@@ -75,7 +75,9 @@ pub(crate) mod cloud {
     /// Blocks a cloud cell spans in x and z.
     pub(crate) const CLOUD_CELL: f32 = 12.0;
     /// Share of cells filled in fair weather, and in full rain.
-    pub(crate) const CLOUD_COVER: f32 = 0.34;
+    pub(crate) const CLOUD_COVER: f32 = 0.28;
+    /// How much of the sky a cloud hides: a little shows through, so a bank is soft.
+    pub(crate) const CLOUD_OPACITY: f32 = 0.85;
     pub(crate) const CLOUD_COVER_WET: f32 = 0.8;
 
     /// The cell hash, as `shader.wgsl` `cloud_hash`: 0..1 from the cell's integer coordinates.
@@ -171,13 +173,14 @@ mod tests {
             format!("const CLOUD_CELL: f32 = {CLOUD_CELL:?};"),
             format!("const CLOUD_COVER: f32 = {CLOUD_COVER:?};"),
             format!("const CLOUD_COVER_WET: f32 = {CLOUD_COVER_WET:?};"),
+            format!("const CLOUD_OPACITY: f32 = {CLOUD_OPACITY:?};"),
         ] {
             assert!(shader.contains(&line), "shader.wgsl is missing `{line}`");
         }
     }
 
     #[test]
-    fn about_a_third_of_cloud_cells_fill_in_fair_weather_and_most_in_rain() {
+    fn about_a_quarter_of_cloud_cells_fill_in_fair_weather_and_most_in_rain() {
         for cover in [CLOUD_COVER, CLOUD_COVER_WET, 0.1, 0.5] {
             let n = 256;
             let filled = (-n / 2..n / 2)
