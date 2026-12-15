@@ -3507,11 +3507,16 @@ changing them never knocks you off a preset, and `apply_preset` preserves them.
 
 | Preset | dist | scale | frame_limit | fog | mipmaps | particles | pixel budget | leaves fast | contact shading | smooth lighting |
 |--------|:----:|:-----:|-------------|:---:|:-------:|-----------|:------------:|:-----------:| :---: | :---: |
-| Potato | 4 | 0.5 | Cap(30) | off | off | Off | 0.9 M | on | off | on |
-| Low | 5 | 0.75 | Cap(60) | on | off | Reduced | 1.3 M | on | off | on |
+| Potato | 4 | 0.5 | Cap(30) | off | off | Off | 0.9 M | on | on | on |
+| Low | 5 | 0.75 | Cap(60) | on | off | Reduced | 1.3 M | on | on | on |
 | Medium | 7 | 1.0 | Cap(60) | on | off | Full | 2.1 M | off | on | on |
 | **High** | **10** | **1.0** | **VSync** | **on** | **off** | **Full** | none | **off** | **on** | **on** |
 | Ultra | 14 | 1.0 | Uncapped | on | off | Full | none | off | on | on |
+
+Contact shading is on in every preset since 15 December 2026. Measured on a Pixel 8 and a
+OnePlus 8T at Potato, it changed no frame time (p50, p95 and p99 equal to the build without
+it) and added about 1.5 points of GPU busy on the OnePlus. A saved profile keeps its own
+value until a preset is picked again.
 
 **Settings → Contact shading** appears below **Leaves: Fast** on the home screen
 and in ordinary Pause settings. A missing key keeps the previous unshaded look

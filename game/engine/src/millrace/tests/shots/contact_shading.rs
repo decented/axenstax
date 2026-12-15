@@ -46,8 +46,12 @@ fn game_harness_millrace_contact_shading() {
             snap(&mut hg, out, &format!("contact-{name}-{label}"), Some((from, target)));
         }
     }
+    // Every preset turns it on: switch it off by hand, then pick Low.
+    hg.state.graphics.contact_shading = false;
+    hg.state.sync_graphics_to_engine();
+    hg.state.process_dirty_meshes(usize::MAX);
     hg.state.graphics.apply_preset(GraphicsPreset::Low);
     hg.state.sync_graphics_to_engine();
-    assert!(!hg.state.registry.contact_shading());
+    assert!(hg.state.registry.contact_shading());
     assert!(hg.state.dirty_mesh_chunks.contains(&key));
 }

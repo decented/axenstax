@@ -423,9 +423,10 @@ pub struct GraphicsSettings {
     /// the loaded world.
     #[serde(default)]
     pub leaves_fast: bool,
-    /// Spec 03 §4.4. Shade inside corners of opaque terrain. Preserve the
-    /// cost and appearance of existing profiles until the owner opts in
-    /// or selects a preset that enables it.
+    /// Spec 03 §4.4. Shade inside corners of opaque terrain. On in every
+    /// preset since 2026-12-15 (measured on two phones at Potato: no frame
+    /// time cost). A saved profile keeps its own value until a preset is
+    /// picked again, and a file with no key loads with it off.
     #[serde(default)]
     pub contact_shading: bool,
     /// Spec 03 §4.3. Light per face corner, baked into the terrain mesh at
@@ -717,7 +718,7 @@ impl GraphicsSettings {
             particles,
             pixel_budget,
             leaves_fast,
-            contact_shading: !matches!(preset, GraphicsPreset::Potato | GraphicsPreset::Low),
+            contact_shading: true,
             smooth_light: true,
             clouds: !matches!(preset, GraphicsPreset::Potato),
             classic_look: false,
@@ -1908,10 +1909,10 @@ mod tests {
     }
 
     #[test]
-    fn contact_shading_is_local_and_older_profiles_keep_their_cost() {
+    fn contact_shading_is_on_in_every_preset_and_older_profiles_keep_theirs() {
         for p in GraphicsPreset::ALL {
             let mut s = GraphicsSettings::from_preset(p);
-            let enabled = !matches!(p, GraphicsPreset::Low | GraphicsPreset::Potato);
+            let enabled = true;
             assert_eq!(s.contact_shading, enabled, "{p:?}");
             let mut old = serde_json::to_value(&s).unwrap();
             old.as_object_mut().unwrap().remove("contact_shading");
