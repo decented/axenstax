@@ -334,7 +334,7 @@ impl super::GameState {
         self.renderer.upload_chunk((cx, cy, cz), &meshes);
         self.dirty_mesh_chunks.remove(&(cx, cy, cz));
 
-        mesh_seams((bx, by, bz), self.registry.contact_shading(), |pos| self.mark_chunk_dirty(pos));
+        mesh_seams((bx, by, bz), self.registry.samples_neighbours(), |pos| self.mark_chunk_dirty(pos));
     }
 
     /// Spec 30 bugfix — every chunk within the lighting BFS blast radius

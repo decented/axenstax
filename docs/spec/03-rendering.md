@@ -4,7 +4,7 @@
 **Date**: 2026-03-03
 **Depends on**: ADR-002 (Tech Stack), Platform Overview (Visual Strategy)
 
-> **As built, 12 December 2026.** Smooth lighting (§4.3), post-processing and HDR glow (§9) remain design targets. There is no HDR `Rgba16Float` target. Light is per-face block and sky light (`shader.wgsl`). The `contact_shading` switch controls the corner shading in §4.4. The renderer draws the sky described in §6. The unused `smooth_lighting` setting was removed in October 2026. Old settings files still load because unknown keys are ignored.
+> **As built, 15 December 2026.** Post-processing and HDR glow (§9) remain design targets. There is no HDR `Rgba16Float` target. Light is block and sky light per vertex: one value per face with the `smooth_light` switch off, one per face corner with it on (§4.3, built 15 December 2026). The `contact_shading` switch controls the corner shading in §4.4. The renderer draws the sky described in §6. The unused `smooth_lighting` setting was removed in October 2026. Old settings files still load because unknown keys are ignored.
 
 
 ---
@@ -326,9 +326,9 @@ or changing the UVs.
 Each sub-chunk maintains a `mesh_dirty: bool` flag. The flag is set when:
 
 - A block within the sub-chunk is placed or broken.
-- A boundary edit affects a face neighbour. With Contact shading on, the one-cell
-  neighbourhood also includes sections touching the edit along an edge or at a corner.
-  At most seven other sections can sample a single edited cell for shading.
+- A boundary edit affects a face neighbour. With Contact shading or Smooth lighting on,
+  the one-cell neighbourhood also includes sections touching the edit along an edge or
+  at a corner. At most seven other sections can sample a single edited cell for shading.
 - Light values within the sub-chunk change.
 - The resource pack changes (all chunks marked dirty).
 
@@ -368,8 +368,8 @@ lit first, then meshed once through `stream_mesh::mesh_stream_batch`
 - in play (`MeshPolicy::STREAMING`) at most 18 of the batch's own sections are
   built in the frame it loads; the rest, and the already-loaded neighbours'
   seam sections, go onto `dirty_mesh_chunks` and drain nearest first under the
-  existing `MESH_REBUILD_BUDGET`. When Contact shading is on, include diagonal
-  columns. A discarded column also queues neighbouring opaque meshes. A corner
+  existing `MESH_REBUILD_BUDGET`. When Contact shading or Smooth lighting is on,
+  include diagonal columns. A discarded column also queues neighbouring opaque meshes. A corner
   can briefly retain its previous shading while the queue drains. Behind the
   loading screen (`MeshPolicy::LOADING`) everything is built inline.
 
@@ -620,7 +620,8 @@ Each block position stores two light values, each 0--15 (4 bits):
 - **Block light**: emitted by light-emitting blocks (torches, lava, glowstone). Propagates omnidirectionally, attenuating by 1 per block.
 
 World simulation propagates the two levels. The terrain mesher samples both at the
-cell just outside each visible face. The levels are constant across a merged quad.
+cell just outside each visible face. With Smooth lighting off the levels are constant
+across a merged quad. With it on each corner carries its own pair (§4.3).
 
 ### 4.2 Light Value Packing in Vertices
 
@@ -663,13 +664,60 @@ consumed by every visible surface, not just chunk meshes —
 
 ### 4.3 Smooth Lighting (Per-Vertex Light Interpolation)
 
-Instead of flat-shading each face with a single light value, light is interpolated per vertex:
+**As built, 15 December 2026** (`mesh/smooth_light.rs`). Smooth lighting bakes a
+block-light and a sky-light value into each corner of an opaque terrain face, so
+light fades into corners, under overhangs and at the foot of walls. The shader
+already interpolates `light` and `sky_light` across a triangle, so there is no new
+pass and no shader cost. It is local to the display like contact shading (§9.2).
 
-1. For each vertex of a face, sample the light values of the 4 blocks that share that corner.
-2. Average the light values (excluding fully opaque blocks from the average -- they contribute 0 to the average but do not reduce the divisor, to avoid darkening near walls).
-3. Store the averaged value in the vertex.
+`LightField` copies the section's light and the one-cell shell into an 18³ array in
+the occlusion cache layout (§4.4), only when the setting is on. Shell cells read the
+same chunks as `World::block_light_at` and `World::sky_light_at`, with the same
+fallback for a missing section (block 0, sky 15), so a seam face reads the next
+section's light exactly as the flat path does for the cell in front.
 
-The fragment shader then interpolates between the 4 vertex light values across the face, producing smooth gradients.
+For each corner of a visible face, take the cell in front `o` and its two steps
+`t1`, `t2` in the face plane towards that corner:
+
+```text
+samples = o, always
+        + o+t1 if it is open, + o+t2 if it is open
+        + o+t1+t2 if it is open and o+t1 or o+t2 is open
+stored  = sum * 12 / count, per channel (an exact integer 0..180; 12 is the LCM of 1..4)
+vertex  = stored / 180
+```
+
+"Open" is the occlusion cache's rule: a cell that would hide a cube face (classified
+`Solid` or `Plain`) is left out of the mean, never counted as dark, so a wall does
+not darken a floor that is fully lit beside it. When both sides are closed the
+diagonal is left out too: light does not leak round a closed corner. A floor under
+an overhang still darkens towards the wall because the sky light there is lower.
+
+The four (block, sky) pairs are in the greedy merge key beside the contact counts,
+so only cells with identical corner light merge; a uniformly lit area still merges
+into one large quad and emits exactly the flat values (`v * 12 / 180 == v / 15` in
+`f32`). The diagonal joins the brighter pair, judged by both effects:
+`dark = 18 * count - max(block, sky)` per vertex (one contact step, a tenth off, is
+weighed as about one and a half light levels), and `[0,1,3, 1,2,3]` is emitted when
+`dark[0] + dark[2] > dark[1] + dark[3]`. With equal light this is the §4.4 rule.
+
+Only the opaque greedy pass is smoothed. Water, transparent blocks (glass, cutout
+leaves), shaped pieces, small cubes, plants, decals and micro-models keep one light
+value per face or instance. With the setting off the mesher is byte for byte the flat
+mesher (`smooth_light_off_is_byte_identical_to_the_flat_mesher` hashes a busy section
+against values taken before smooth light existed).
+
+Smooth lighting samples the sections touching an edit along an edge and at a corner,
+as contact shading does, so `BlockRegistry::samples_neighbours` (contact shading OR
+smooth lighting) decides the stream batch's diagonal columns, the seam remesh after an
+edit, `/we` halos, falling-block seams, lent remeshes and the remesh of neighbours of
+a discarded column (§2.6, §2.7).
+
+**Review.** `mesh::smooth_light` tests cover the open field (cell values, same quad
+count), the floor under an overhang, the closed corner, the section seam and the
+byte-identical off path. The ignored `millrace_smooth_light_mesh_cost` test sits
+beside the contact shading one (§4.4) and reports the same line for smooth light
+alone against the flat mesher.
 
 ### 4.4 Ambient Occlusion (AO)
 
@@ -3323,6 +3371,7 @@ Nothing in the struct is AxeNStax-specific; it lifts to any Decented voxel game.
 | `pixel_budget` | `Option<u32>` (serde default `None` = uncapped) | caps the world's physical pixel count: effective scale = `min(render_scale, sqrt(budget / (w*h)))`, applied on native and web (§9.4d); set by a preset, not part of preset equality (§9.2) |
 | `leaves_fast` | `bool` (serde default `false`) | "Leaves: Fast": leaves render as opaque cubes with a shader cutout fill (§2.2); set by a preset, not part of preset equality (§9.2) |
 | `contact_shading` | `bool` (missing key defaults to `false`) | Contact shading (§4.4), set when applying a preset (§9.2) |
+| `smooth_light` | `bool` (missing key defaults to `true`) | Smooth lighting (§4.3), on in every preset, set when applying a preset (§9.2) |
 | `auto_quality` | `bool` (serde default `false`) | the runtime governor (§10.3); on after first-run detection |
 | `fov_y` | `f32`, 60–100° | `Camera.fov_y` (personal pref) |
 | `reduce_motion` | `bool`, default `false` | Steady hands, plants, weather and selected UI animations on this device (§9.4a) |
@@ -3343,13 +3392,13 @@ quality dial that no longer matches a named preset reports `Custom`. **FOV and
 mouse sensitivity are personal preferences excluded from preset detection** —
 changing them never knocks you off a preset, and `apply_preset` preserves them.
 
-| Preset | dist | scale | frame_limit | fog | mipmaps | particles | pixel budget | leaves fast | contact shading |
-|--------|:----:|:-----:|-------------|:---:|:-------:|-----------|:------------:|:-----------:| :---: |
-| Potato | 4 | 0.5 | Cap(30) | off | off | Off | 0.9 M | on | off |
-| Low | 5 | 0.75 | Cap(60) | on | off | Reduced | 1.3 M | on | off |
-| Medium | 7 | 1.0 | Cap(60) | on | off | Full | 2.1 M | off | on |
-| **High** | **10** | **1.0** | **VSync** | **on** | **off** | **Full** | none | **off** | **on** |
-| Ultra | 14 | 1.0 | Uncapped | on | off | Full | none | off | on |
+| Preset | dist | scale | frame_limit | fog | mipmaps | particles | pixel budget | leaves fast | contact shading | smooth lighting |
+|--------|:----:|:-----:|-------------|:---:|:-------:|-----------|:------------:|:-----------:| :---: | :---: |
+| Potato | 4 | 0.5 | Cap(30) | off | off | Off | 0.9 M | on | off | on |
+| Low | 5 | 0.75 | Cap(60) | on | off | Reduced | 1.3 M | on | off | on |
+| Medium | 7 | 1.0 | Cap(60) | on | off | Full | 2.1 M | off | on | on |
+| **High** | **10** | **1.0** | **VSync** | **on** | **off** | **Full** | none | **off** | **on** | **on** |
+| Ultra | 14 | 1.0 | Uncapped | on | off | Full | none | off | on | on |
 
 **Settings → Contact shading** appears below **Leaves: Fast** on the home screen
 and in ordinary Pause settings. A missing key keeps the previous unshaded look
@@ -3358,6 +3407,12 @@ in the table. Toggling it leaves the preset label unchanged. The automatic
 quality governor leaves it alone. Switching the setting queues a single budgeted
 rebuild for each loaded opaque mesh. A change to the leaf mode includes transparent
 meshes too. The next world uses the selected setting from its first batch.
+
+**Settings → Smooth lighting** sits directly below Contact shading and behaves the
+same way (a budgeted rebuild of each loaded opaque mesh, no effect on the preset
+label or the governor), except that it is on in every preset for now, Potato
+included, and a file with no `smooth_light` key loads with it on. The dead
+`smooth_lighting` key of files from before October 2026 is still ignored.
 
 `pixel_budget` and `leaves_fast` are set when a preset is APPLIED (first run, or
 the player picking it in settings; clicking the preset already shown applies it

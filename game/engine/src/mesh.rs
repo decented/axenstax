@@ -10,7 +10,9 @@ use crate::chunk::{Chunk, CHUNK_SIZE};
 use crate::world::World;
 
 mod occlusion;
+mod smooth_light;
 use occlusion::{Corners, Neighbourhood};
+use smooth_light::{CornerLight, LightField};
 
 /// Vertex format for chunk meshes: position, normal, texture array
 /// layer, UV, and **per-vertex light** (Spec 30, 0.0–1.0; 1.0 = fully
@@ -502,10 +504,12 @@ pub fn build_chunk_meshes(
     let origin_z = cz * CHUNK_SIZE as i32;
 
     let neighbours = Neighbourhood::new(cx, cy, cz, world, registry);
+    let lights = registry.smooth_light().then(|| LightField::new(cx, cy, cz, chunk, world));
     for face in [Face::Top, Face::Bottom, Face::North, Face::South, Face::East, Face::West] {
         greedy_face(
             chunk,
             &neighbours,
+            lights.as_ref(),
             face,
             origin_x,
             origin_y,
@@ -2003,9 +2007,11 @@ fn greedy_transparent_face(
 }
 
 /// Greedy meshing for one face direction across the entire chunk.
+/// `lights` is present when smooth light is on (Spec 03 §4.3).
 fn greedy_face(
     chunk: &Chunk,
     neighbours: &Neighbourhood,
+    lights: Option<&LightField>,
     face: Face,
     origin_x: i32,
     origin_y: i32,
@@ -2044,7 +2050,10 @@ fn greedy_face(
                 };
                 let block = chunk.get(lx, ly, lz);
                 let canopy = crate::canopy::tag(block, sl, chunk, (lx, ly, lz));
-                *cell = Some((block, bl, sl, corners, canopy));
+                // Only cells with the same four corner lights merge. A
+                // uniform area still merges into one large quad.
+                let smooth = lights.map_or(CornerLight::default(), |l| l.corners(neighbours, lx, ly, lz, face));
+                *cell = Some((block, bl, sl, corners, smooth, canopy));
             }
         }
 
@@ -2056,7 +2065,7 @@ fn greedy_face(
                     continue;
                 }
                 let entry = mask[v][u];
-                let Some((block, bl, sl, corners, canopy)) = entry else {
+                let Some((block, bl, sl, corners, smooth, canopy)) = entry else {
                     continue;
                 };
 
@@ -2109,12 +2118,20 @@ fn greedy_face(
                     tex_layer
                 } | layer_flags(block);
 
-                let (bl_f, sl_f) = (bl as f32 / 15.0, sl as f32 / 15.0);
-                emit_quad(
-                    face, layer, u, v, w, h,
-                    origin_x as f32, origin_y as f32, origin_z as f32,
-                    tex_layer, normal, bl_f, sl_f, corners, vertices, indices,
-                );
+                let (ox, oy, oz) = (origin_x as f32, origin_y as f32, origin_z as f32);
+                if lights.is_some() {
+                    emit_quad_lit(
+                        face, layer, u, v, w, h, ox, oy, oz, tex_layer, normal,
+                        std::array::from_fn(|i| smooth.channels(i)), 1.0, corners,
+                        smooth.flip_diagonal(corners), vertices, indices,
+                    );
+                } else {
+                    let (bl_f, sl_f) = (bl as f32 / 15.0, sl as f32 / 15.0);
+                    emit_quad(
+                        face, layer, u, v, w, h, ox, oy, oz,
+                        tex_layer, normal, bl_f, sl_f, corners, vertices, indices,
+                    );
+                }
             }
         }
     }
@@ -2178,6 +2195,34 @@ fn emit_quad_frac(
     sky_light: f32,
     surface_frac: f32,
     shading: Corners,
+    vertices: &mut Vec<Vertex>,
+    indices: &mut Vec<u32>,
+) {
+    emit_quad_lit(
+        face, layer, u, v, w, h, ox, oy, oz, tex_layer, normal, [(block_light, sky_light); 4],
+        surface_frac, shading, shading.flip_diagonal(), vertices, indices,
+    );
+}
+
+/// [`emit_quad_frac`] with a (block, sky) light pair per vertex, in emitted
+/// order, and the diagonal chosen by the caller (`flip` joins vertices 1
+/// and 3). Smooth light (Spec 03 §4.3) is the only caller with unequal pairs.
+fn emit_quad_lit(
+    face: Face,
+    layer: usize,
+    u: usize,
+    v: usize,
+    w: usize,
+    h: usize,
+    ox: f32,
+    oy: f32,
+    oz: f32,
+    tex_layer: u32,
+    normal: [f32; 3],
+    lights: [(f32, f32); 4],
+    surface_frac: f32,
+    shading: Corners,
+    flip: bool,
     vertices: &mut Vec<Vertex>,
     indices: &mut Vec<u32>,
 ) {
@@ -2258,14 +2303,14 @@ fn emit_quad_frac(
             normal,
             tex_layer: tex_layer | shading.layer_bits(i),
             uv: uvs[i],
-            light: block_light,
-            sky_light,
+            light: lights[i].0,
+            sky_light: lights[i].1,
         });
     }
 
     // Preserve vertex order (and therefore the face's UV orientation).
     let [a, b, c, d] = [base_idx, base_idx + 1, base_idx + 2, base_idx + 3];
-    if shading.flip_diagonal() {
+    if flip {
         indices.extend_from_slice(&[a, b, d, b, c, d]);
     } else {
         indices.extend_from_slice(&[a, b, c, a, c, d]);

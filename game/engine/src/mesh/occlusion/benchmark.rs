@@ -10,6 +10,22 @@ use std::time::Instant;
 #[test]
 #[ignore = "CPU rehearsal for contact shading, run alone in release mode with --nocapture"]
 fn millrace_contact_shading_mesh_cost() {
+    let mut on = BlockRegistry::new();
+    on.set_contact_shading(true);
+    compare("Contact shading", on);
+}
+
+/// Spec 03 §4.3. Smooth light alone against the flat mesher.
+#[test]
+#[ignore = "CPU rehearsal for smooth light, run alone in release mode with --nocapture"]
+fn millrace_smooth_light_mesh_cost() {
+    let mut on = BlockRegistry::new();
+    on.set_smooth_light(true);
+    compare("Smooth light", on);
+}
+
+/// Mesh the same lit site with the plain registry and with `on`.
+fn compare(what: &str, on: BlockRegistry) {
     let mut meta = WorldMeta::new(millrace::NAME);
     meta.world_type = millrace::OPTION.into();
     meta.pace = 2;
@@ -26,8 +42,6 @@ fn millrace_contact_shading_mesh_cost() {
     }
     assert!(millrace::install(&mut world, &mut hecs::World::new(), &bg));
     let off = BlockRegistry::new();
-    let mut on = BlockRegistry::new();
-    on.set_contact_shading(true);
     let (cx, cz) = columns[4];
     let mut area = Vec::new();
     for x in cx - 2..=cx + 2 {
@@ -67,7 +81,7 @@ fn millrace_contact_shading_mesh_cost() {
     assert_eq!(rest, others, "water, glass and cutout triangle counts");
     assert!(
         after > before && before > 0,
-        "contact gradients must reach the real site"
+        "{what} gradients must reach the real site"
     );
     let mut times = [[0.0; 9]; 2];
     for i in 0..9 {
@@ -98,7 +112,7 @@ fn millrace_contact_shading_mesh_cost() {
     let (p, q) = (plan(false), plan(true));
     assert_eq!(p.now, q.now, "unchanged inline streaming budget");
     eprintln!(
-        "Millrace {} sections, off -> on. Median {:.1} -> {:.1} µs/section ({:.2}x), opaque {} -> {} triangles ({:.2}x), other {}. 2x2 stream {} now, {} -> {} deferred.",
+        "{what}: Millrace {} sections, off -> on. Median {:.1} -> {:.1} µs/section ({:.2}x), opaque {} -> {} triangles ({:.2}x), other {}. 2x2 stream {} now, {} -> {} deferred.",
         positions.len(),
         a,
         b,

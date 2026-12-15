@@ -2731,18 +2731,20 @@ impl super::GameState {
         self.sync_effective_quality();
     }
 
-    /// Apply Leaves: Fast and Contact shading to the render registry.
-    /// Queue each affected section once. Changing the leaf mode can move
-    /// a section between buckets, so include transparent sections then.
+    /// Apply Leaves: Fast, Contact shading and Smooth lighting to the render
+    /// registry. Queue each affected section once. Changing the leaf mode can
+    /// move a section between buckets, so include transparent sections then.
     pub(crate) fn sync_mesh_settings(&mut self) {
         let leaves = self.graphics.leaves_fast;
         let shade = self.graphics.contact_shading;
+        let smooth = self.graphics.smooth_light;
         let leaves_changed = self.registry.leaves_fast() != leaves;
-        if !leaves_changed && self.registry.contact_shading() == shade {
+        if !leaves_changed && self.registry.contact_shading() == shade && self.registry.smooth_light() == smooth {
             return;
         }
         self.registry.set_leaves_fast(leaves);
         self.registry.set_contact_shading(shade);
+        self.registry.set_smooth_light(smooth);
         self.dirty_mesh_chunks.extend(self.renderer.chunk_meshes.keys().copied());
         if leaves_changed {
             self.dirty_mesh_chunks.extend(self.renderer.transparent_meshes.keys().copied());
@@ -6798,7 +6800,7 @@ impl super::GameState {
                     // every chunk it touched so the world updates visually.
                     // Only the mesh sees the halo. The broadcast below is
                     // still precisely the edited region.
-                    let (lo, hi) = if self.registry.contact_shading() {
+                    let (lo, hi) = if self.registry.samples_neighbours() {
                         (min.map(|v| v.saturating_sub(1)), max.map(|v| v.saturating_add(1)))
                     } else {
                         (min, max)
@@ -7565,7 +7567,7 @@ impl super::GameState {
         &mut self,
         cells: impl IntoIterator<Item = (i32, i32, i32)>,
     ) -> ahash::AHashSet<(i32, i32, i32)> {
-        let (primary, seams) = lent_remesh_chunks(cells, self.registry.contact_shading());
+        let (primary, seams) = lent_remesh_chunks(cells, self.registry.samples_neighbours());
         for &(cx, cy, cz) in &primary {
             let meshes = build_chunk_meshes(cx, cy, cz, &self.world, &self.registry);
             self.renderer.upload_chunk((cx, cy, cz), &meshes);
@@ -8797,7 +8799,7 @@ impl super::GameState {
             let mut dirty_chunks: ahash::AHashSet<(i32, i32, i32)> = ahash::AHashSet::new();
 
             let mut seams = ahash::AHashSet::new();
-            let shade = self.registry.contact_shading();
+            let shade = self.registry.samples_neighbours();
             let mut changed = |(x, y, z)| {
                 dirty_chunks.insert(World::block_to_chunk(x, y, z));
                 if shade {

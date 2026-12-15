@@ -428,6 +428,11 @@ pub struct GraphicsSettings {
     /// or selects a preset that enables it.
     #[serde(default)]
     pub contact_shading: bool,
+    /// Spec 03 §4.3. Light per face corner, baked into the terrain mesh at
+    /// no shader cost. On in every preset, and a file with no key loads
+    /// with it on.
+    #[serde(default = "default_smooth_light")]
+    pub smooth_light: bool,
     /// Auto quality (Spec 03 §10.3): a runtime governor may hold render
     /// distance, render scale and particles temporarily BELOW the values above
     /// when frames run long. It never raises past them and never writes its
@@ -584,6 +589,10 @@ const PRE_LAUNCH_ONLINE_RELAYS: [&str; 4] = [
 /// household that has forwarded it once has forwarded it for both.
 pub const DEFAULT_ONLINE_PORT: u16 = 7700;
 
+fn default_smooth_light() -> bool {
+    true
+}
+
 fn default_online_port() -> u16 {
     DEFAULT_ONLINE_PORT
 }
@@ -694,6 +703,7 @@ impl GraphicsSettings {
             pixel_budget,
             leaves_fast,
             contact_shading: !matches!(preset, GraphicsPreset::Potato | GraphicsPreset::Low),
+            smooth_light: true,
             auto_quality: false,
             // Comfort toggle — on for every preset (Phase-6 panel flips it).
             avatar_fade: true,
@@ -753,6 +763,7 @@ impl GraphicsSettings {
         self.pixel_budget = p.pixel_budget;
         self.leaves_fast = p.leaves_fast;
         self.contact_shading = p.contact_shading;
+        self.smooth_light = p.smooth_light;
     }
 
     /// Choose how the window is shown. A windowed choice is also remembered as
@@ -777,7 +788,7 @@ impl GraphicsSettings {
     }
 
     /// Compare only the quality-load fields (everything except FOV + sensitivity).
-    /// Pixel budget, fast leaves and contact shading are omitted. They are
+    /// Pixel budget, fast leaves, contact shading and smooth light are omitted. They are
     /// set when a preset is applied (first run, or the player picking it in
     /// settings) but are not what makes a profile that preset. So a file written
     /// before they existed keeps its label, and toggling Leaves: Fast on Low
@@ -1836,6 +1847,25 @@ mod tests {
             assert_eq!(s.pixel_budget, want.pixel_budget, "{p:?}");
             assert_eq!(s.leaves_fast, want.leaves_fast, "{p:?}");
         }
+    }
+
+    #[test]
+    fn smooth_light_is_on_in_every_preset_and_for_older_profiles() {
+        for p in GraphicsPreset::ALL {
+            let mut s = GraphicsSettings::from_preset(p);
+            assert!(s.smooth_light, "{p:?}");
+            let mut old = serde_json::to_value(&s).unwrap();
+            old.as_object_mut().unwrap().remove("smooth_light");
+            assert!(load_json(&old.to_string()).smooth_light);
+            s.smooth_light = false;
+            let mut restored = load_json(&serde_json::to_string(&s).unwrap());
+            assert_eq!(restored.preset(), p, "toggling keeps the preset label");
+            assert!(!restored.smooth_light);
+            restored.apply_preset(p);
+            assert!(restored.smooth_light);
+        }
+        // The dead `smooth_lighting` key of older files does not reach it.
+        assert!(load_json(r#"{"smooth_lighting":false}"#).smooth_light);
     }
 
     #[test]

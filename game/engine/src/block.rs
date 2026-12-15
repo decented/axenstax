@@ -1892,6 +1892,9 @@ pub struct BlockRegistry {
     /// Local mesh preference only (Spec 03 §4.4). Servers and unconfigured
     /// renderers keep the inexpensive, unshaded path.
     contact_shading: bool,
+    /// Local mesh preference only (Spec 03 §4.3): light per face corner.
+    /// Off on servers and unconfigured renderers, like contact shading.
+    smooth_light: bool,
 }
 
 impl BlockRegistry {
@@ -3751,7 +3754,7 @@ impl BlockRegistry {
             tex_top: TEX_BANNER_RED, tex_bottom: TEX_BANNER_RED, tex_side: TEX_BANNER_RED,
         });
 
-        Self { blocks, leaves_fast: false, contact_shading: false }
+        Self { blocks, leaves_fast: false, contact_shading: false, smooth_light: false }
     }
 
     /// What an item-stack is dropped when this block is mined. Most blocks
@@ -4039,6 +4042,22 @@ impl BlockRegistry {
 
     pub fn contact_shading(&self) -> bool {
         self.contact_shading
+    }
+
+    /// Changing smooth light requires a remesh, like contact shading.
+    pub fn set_smooth_light(&mut self, on: bool) {
+        self.smooth_light = on;
+    }
+
+    pub fn smooth_light(&self) -> bool {
+        self.smooth_light
+    }
+
+    /// Does a section's mesh read cells of the sections touching it along an
+    /// edge or at a corner? Contact shading and smooth light both do, so
+    /// streaming and seam remeshes include those sections.
+    pub fn samples_neighbours(&self) -> bool {
+        self.contact_shading || self.smooth_light
     }
 
     /// Does this block take the transparent mesh pass? `transparent`, except

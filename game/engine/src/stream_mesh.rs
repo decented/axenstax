@@ -163,7 +163,7 @@ impl super::GameState {
             let (world, loaded) = (&self.world, &self.loaded_columns);
             plan_stream_meshes(
                 batch,
-                MeshPolicy { corners: self.registry.contact_shading(), ..policy },
+                MeshPolicy { corners: self.registry.samples_neighbours(), ..policy },
                 |cx, cz| loaded.contains(&(cx, cz)),
                 |pos| section_kind(world, pos),
             )
@@ -182,7 +182,7 @@ impl super::GameState {
     /// refresh neighbours with a live opaque mesh. Eviction alone keeps
     /// the exact same blocks readable, so has no effect on corner values.
     pub(crate) fn refresh_dropped_contacts(&mut self, (cx, cz): (i32, i32)) {
-        if !self.registry.contact_shading() || self.world.is_column_evicted(cx, cz) {
+        if !self.registry.samples_neighbours() || self.world.is_column_evicted(cx, cz) {
             return;
         }
         for (nx, nz) in neighbours(cx, cz, true) {

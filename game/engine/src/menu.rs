@@ -5484,6 +5484,16 @@ pub fn draw_settings_panel(
             {
                 changed = true;
             }
+            if ui
+                .checkbox(&mut gfx.smooth_light, "Smooth lighting")
+                .on_hover_text(
+                    "Blends light softly across each block face, so it fades into corners, \
+                     under overhangs and at the foot of walls. Every preset turns it on.",
+                )
+                .changed()
+            {
+                changed = true;
+            }
             // Perf B1 — auto quality (Spec 03 §10.3): lowers distance, then scale,
             // then particles while frames run long, and restores them when they
             // recover. Never changes or saves the values above.

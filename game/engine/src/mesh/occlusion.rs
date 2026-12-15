@@ -5,7 +5,8 @@
 
 use super::{AIR, BlockId, BlockRegistry, CHUNK_SIZE, Face, World};
 
-const SIDE: usize = CHUNK_SIZE + 2;
+pub(super) const SIDE: usize = CHUNK_SIZE + 2;
+pub(super) const CELLS: usize = SIDE * SIDE * SIDE;
 const X: isize = 1;
 const Z: isize = SIDE as isize;
 const Y: isize = Z * Z;
@@ -20,6 +21,10 @@ const SHIFT: u32 = 24;
 pub(super) struct Corners([u8; 4]);
 
 impl Corners {
+    pub(super) fn count(self, vertex: usize) -> u8 {
+        self.0[vertex]
+    }
+
     pub(super) fn layer_bits(self, vertex: usize) -> u32 {
         u32::from(self.0[vertex]) << SHIFT
     }
@@ -61,11 +66,11 @@ impl Cell {
 }
 
 pub(super) struct Neighbourhood {
-    cells: [Cell; SIDE * SIDE * SIDE],
+    cells: [Cell; CELLS],
 }
 
 /// Coordinates to copy on one axis, as (section start, cache start, count).
-fn span(offset: i32) -> (usize, usize, usize) {
+pub(super) fn span(offset: i32) -> (usize, usize, usize) {
     match offset {
         -1 => (CHUNK_SIZE - 1, 0, 1),
         0 => (0, 1, CHUNK_SIZE),
@@ -76,14 +81,16 @@ fn span(offset: i32) -> (usize, usize, usize) {
 impl Neighbourhood {
     pub(super) fn new(cx: i32, cy: i32, cz: i32, world: &World, registry: &BlockRegistry) -> Self {
         let mut cache = Self {
-            cells: [Cell::Open; SIDE * SIDE * SIDE],
+            cells: [Cell::Open; CELLS],
         };
-        let shade = registry.contact_shading();
+        // Smooth light reads the same edges and corners (Spec 03 §4.3).
+        let shade = registry.samples_neighbours();
         for dy in -1i32..=1 {
             for dz in -1i32..=1 {
                 for dx in -1i32..=1 {
-                    // Without contact shading just six neighbouring slabs
-                    // can affect face visibility. Omit edges and corners.
+                    // Without contact shading or smooth light just six
+                    // neighbouring slabs can affect face visibility. Omit
+                    // edges and corners.
                     if !shade && dx.abs() + dy.abs() + dz.abs() > 1 {
                         continue;
                     }
@@ -119,21 +126,12 @@ impl Neighbourhood {
     /// *outside* the face, so a continuous flat floor never shadows itself.
     #[inline]
     pub(super) fn face(&self, x: usize, y: usize, z: usize, face: Face) -> Option<Corners> {
-        let here = (x + 1 + SIDE * (z + 1 + SIDE * (y + 1))) as isize;
+        let here = index(x, y, z);
         let cell = self.cells[here as usize];
         if cell == Cell::Open {
             return None;
         }
-        // Strides normal to the face, along vertex 0 -> 1 and 0 -> 3
-        // respectively. See the winding in emit_quad_frac.
-        let (normal, u, v) = match face {
-            Face::Top => (Y, Z, X),
-            Face::Bottom => (-Y, X, Z),
-            Face::North => (-Z, -X, Y),
-            Face::South => (Z, X, Y),
-            Face::East => (X, -Z, Y),
-            Face::West => (-X, Z, Y),
-        };
+        let (normal, u, v) = strides(face);
         let centre = here + normal;
         if self.cells[centre as usize] != Cell::Open {
             return None;
@@ -149,6 +147,34 @@ impl Neighbourhood {
             corner(right, high, solid(u + v)),
             corner(left, high, solid(-u + v)),
         ]))
+    }
+}
+
+impl Neighbourhood {
+    /// Would the cell at this cache index hide an adjacent cube face?
+    #[inline]
+    pub(super) fn hides_faces(&self, index: isize) -> bool {
+        self.cells[index as usize] != Cell::Open
+    }
+}
+
+/// Cache index of section cell (x, y, z).
+#[inline]
+pub(super) fn index(x: usize, y: usize, z: usize) -> isize {
+    (x + 1 + SIDE * (z + 1 + SIDE * (y + 1))) as isize
+}
+
+/// Strides normal to the face, along vertex 0 -> 1 and 0 -> 3
+/// respectively. See the winding in emit_quad_frac.
+#[inline]
+pub(super) fn strides(face: Face) -> (isize, isize, isize) {
+    match face {
+        Face::Top => (Y, Z, X),
+        Face::Bottom => (-Y, X, Z),
+        Face::North => (-Z, -X, Y),
+        Face::South => (Z, X, Y),
+        Face::East => (X, -Z, Y),
+        Face::West => (-X, Z, Y),
     }
 }
 
