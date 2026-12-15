@@ -13,22 +13,34 @@ for the full thinking behind that ordering.
 
 ## Download
 
-Download the latest release from **[Releases](https://github.com/decented/axenstax/releases/latest)**:
+### Linux (Mint, Ubuntu, Debian): install with automatic updates
 
-| System | Download | How to install |
-|---|---|---|
-| Linux (Debian, Ubuntu, Mint; 64-bit) | `axenstax-engine_<version>_amd64.deb` | Open it in your software installer, or run `sudo apt install ./axenstax-engine_<version>_amd64.deb`. Then open **AxeNStax** from the menu. |
-| Windows 10 and 11 (64-bit) | `Axe-n-Stax-<version>-Windows-x64-Setup.exe` | Run it. It installs for your account without administrator rights, adds **Axe'n'Stax** to the Start menu and can add a desktop shortcut. To update, run the newer installer; your worlds are kept. Uninstall from Settings → Apps. |
-| Android (arm64) | `axenstax-engine_<version>_arm64-v8a.apk` | Back up your worlds first. Install the signed APK over the existing app to keep its local data. |
-| Windows, no install | `Axe-n-Stax-<version>-Windows-x64.zip` | Unzip it and run `Axe-n-Stax.exe`. |
-
-**On Linux, the apt repository brings new versions through your normal software updates.** To subscribe, run the following commands once on Debian, Ubuntu or Linux Mint. Copy your worlds before moving up from 0.5.5 or older.
+This is the easiest way on Linux. Open a terminal and paste these three lines, **once**:
 
 ```bash
 curl -fsSL https://decented.github.io/axenstax/apt/axenstax.gpg | sudo tee /usr/share/keyrings/axenstax.gpg > /dev/null
 echo "deb [arch=amd64 signed-by=/usr/share/keyrings/axenstax.gpg] https://decented.github.io/axenstax/apt stable main" | sudo tee /etc/apt/sources.list.d/axenstax.list
 sudo apt update && sudo apt install axe-n-stax
 ```
+
+Then open **AxeNStax** from the menu. New versions arrive through your normal Update Manager, like any other software.
+
+- **Why not just `sudo apt install axe-n-stax`?** Axe'n'Stax isn't in Mint's or Ubuntu's own software lists. The first two lines tell your computer where to find it: the first saves the key that proves the files are ours, the second adds the Axe'n'Stax package list. Then `apt install` works.
+- **Where it comes from.** The package list is a set of signed files served by GitHub Pages at `https://decented.github.io/axenstax/apt`. No server of ours is involved.
+- **Already installed from a `.deb`?** Run the three lines anyway. Your copy becomes the one that updates, and your worlds are kept.
+- **Copy your worlds first** if you're moving up from 0.5.5 or older. They're in `~/.local/share/axenstax`.
+- **To stop updates:** `sudo rm /etc/apt/sources.list.d/axenstax.list /usr/share/keyrings/axenstax.gpg`. **To remove the game:** `sudo apt remove axe-n-stax` (your worlds stay).
+
+### Every download
+
+Download the latest release from **[Releases](https://github.com/decented/axenstax/releases/latest)**:
+
+| System | Download | How to install |
+|---|---|---|
+| Linux (Debian, Ubuntu, Mint; 64-bit) | `axenstax-engine_<version>_amd64.deb` | For updates, use the [three lines above](#linux-mint-ubuntu-debian-install-with-automatic-updates) instead. Otherwise open it in your software installer, or run `sudo apt install ./axenstax-engine_<version>_amd64.deb`, and download the next version yourself. |
+| Windows 10 and 11 (64-bit) | `Axe-n-Stax-<version>-Windows-x64-Setup.exe` | Run it. It installs for your account without administrator rights, adds **Axe'n'Stax** to the Start menu and can add a desktop shortcut. To update, run the newer installer; your worlds are kept. Uninstall from Settings → Apps. |
+| Android (arm64) | `axenstax-engine_<version>_arm64-v8a.apk` | Back up your worlds first. Install the signed APK over the existing app to keep its local data. |
+| Windows, no install | `Axe-n-Stax-<version>-Windows-x64.zip` | Unzip it and run `Axe-n-Stax.exe`. |
 
 Windows may warn about an unrecognised app because the game isn't code-signed: choose **More info** → **Run anyway**. Windows keeps your worlds and settings under `%APPDATA%\axenstax`.
 
