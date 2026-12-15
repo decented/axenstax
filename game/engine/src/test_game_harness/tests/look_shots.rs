@@ -8,7 +8,9 @@
 //!   open grass).
 //! - World B, seed 42 (v4): `cave` (a natural cave lit by two torches),
 //!   `village` (the nearest village at dusk), `station` (the Railway Station
-//!   Plan built on levelled ground near the start).
+//!   Plan built on levelled ground near the start), then `track-yard` and
+//!   `track-yard-close` (every track shape on a levelled 24 x 24 patch, built
+//!   after the other views are shot so they never show it).
 //!
 //! Every location is found by a deterministic search of the generated world, so
 //! the same build always shoots the same places. Mobs and the guide are off so
@@ -19,6 +21,8 @@
 //! Run: LOOK_SHOTS_OUT=<dir> cargo test --lib -- --ignored --test-threads=1 --nocapture game_harness_look_shots
 //! Optional: LOOK_PRESETS=potato,high (default both), LOOK_SIZE=1280x720, and on top
 //! of every preset LOOK_MIPMAPS=0|1 and LOOK_CONTACT=0|1 (experiments).
+//! LOOK_VIEWS=track-yard,track-yard-close shoots only the named views (world A is
+//! skipped when none of its views is named).
 use super::torch_diag::{place, pose_eye, set_time, settle};
 use super::*;
 use crate::biome::Generator;
@@ -344,10 +348,13 @@ fn light_cave(hg: &mut HeadlessGame, cell: (i32, i32, i32), d: (i32, i32)) -> (V
     (eye, target)
 }
 
+/// A levelled footprint: x and z from (inclusive) to (exclusive).
+type Rect = (i32, i32, i32, i32);
+
 /// The Railway Station Plan built (as Creative builds it) on ground levelled at
-/// the most even 12 x 26 patch of dry land near `from`. Returns the approach view
-/// and the platform view.
-fn build_station(hg: &mut HeadlessGame, from: Vec3) -> (View, View) {
+/// the most even 12 x 26 patch of dry land near `from`. Returns the approach view,
+/// the platform view and the levelled footprint.
+fn build_station(hg: &mut HeadlessGame, from: Vec3) -> (View, View, Rect) {
     let (fx, fz) = (from.x as i32, from.z as i32);
     let mut best: Option<(i32, (i32, i32, i32))> = None;
     for dx in (-40..=40).step_by(4) {
@@ -426,7 +433,140 @@ fn build_station(hg: &mut HeadlessGame, from: Vec3) -> (View, View) {
     // The views of `station_plan_shot`, moved from its anchor (0, 60, 0) to this one.
     let approach = View { name: "station", eye: at(1.5, 5.0, 32.0), target: at(1.5, 3.0, 1.0), time: AFTERNOON };
     let platform = View { name: "station-platform", eye: at(15.0, 10.0, 27.0), target: at(3.0, 3.0, 8.0), time: AFTERNOON };
-    (approach, platform)
+    (approach, platform, (ax - 3, ax + 11, az - 3, az + 25))
+}
+
+/// Set every `(cell, block)`, then relight the changes and remesh round them, as
+/// the station does.
+fn lay(hg: &mut HeadlessGame, cells: &[((i32, i32, i32), block::BlockId)]) {
+    let mut changes = Vec::new();
+    for &((x, y, z), want) in cells {
+        let prev = hg.state.world.get_block(x, y, z);
+        if prev != want {
+            hg.state.world.set_block(x, y, z, want);
+            changes.push(((x, y, z), prev, want));
+        }
+    }
+    crate::lighting::relight_stamped(&mut hg.state.world, &hg.state.registry, &changes);
+    let cs = crate::chunk::CHUNK_SIZE as i32;
+    let chunks: std::collections::BTreeSet<(i32, i32, i32)> =
+        changes.iter().map(|&((x, y, z), _, _)| (x.div_euclid(cs), y.div_euclid(cs), z.div_euclid(cs))).collect();
+    for (cx, cy, cz) in chunks {
+        hg.state.rebuild_chunks_for_lighting(cx * cs, cy * cs, cz * cs);
+    }
+}
+
+/// The track yard: the most even dry 24 x 24 patch within 64 blocks of `from`
+/// and clear of `avoid` (the station, with room to spare), levelled to grass
+/// with a gravel strip, and laid with every track shape: a straight run (its
+/// ends are line ends), a loop of four bends (a 3 x 3 ring), a T, a crossroads,
+/// and a line that climbs a one-block ramp onto raised blocks and runs on.
+/// Returns the high view and the close view along the crossroads' line.
+fn build_track_yard(hg: &mut HeadlessGame, from: Vec3, avoid: Rect) -> (View, View) {
+    const SIDE: i32 = 24;
+    const REACH: i32 = 64;
+    let (fx, fz) = (from.x as i32, from.z as i32);
+    // One height read per column, then every candidate reads the map.
+    let span = 2 * REACH + SIDE + 4;
+    let (mx, mz) = (fx - REACH - 2, fz - REACH - 2);
+    let mut map = vec![(-1i32, false); (span * span) as usize];
+    for i in 0..span {
+        for k in 0..span {
+            let (x, z) = (mx + i, mz + k);
+            let y = surface(hg, x, z);
+            let b = hg.state.world.get_block(x, y.max(0), z);
+            let wet = y < 0 || b == block::WATER || block::is_any_leaves(b) || block::is_any_log_block(b);
+            map[(i * span + k) as usize] = (y, wet);
+        }
+    }
+    let margin = 10;
+    let mut best: Option<(i32, i32, (i32, i32, i32))> = None;
+    for dx in (-REACH..=REACH).step_by(4) {
+        for dz in (-REACH..=REACH).step_by(4) {
+            let (x0, z0) = (fx + dx, fz + dz);
+            let clear = x0 + SIDE + margin <= avoid.0 || x0 - margin >= avoid.1 || z0 + SIDE + margin <= avoid.2 || z0 - margin >= avoid.3;
+            if !clear {
+                continue;
+            }
+            let mut hs = Vec::with_capacity((SIDE * SIDE) as usize);
+            let mut wet = false;
+            for x in x0..x0 + SIDE {
+                for z in z0..z0 + SIDE {
+                    let (y, w) = map[((x - mx) * span + (z - mz)) as usize];
+                    wet |= w;
+                    hs.push(y);
+                }
+            }
+            if wet {
+                continue;
+            }
+            hs.sort_unstable();
+            let spread = hs[hs.len() - 1] - hs[0];
+            let r = dx.abs().max(dz.abs());
+            if best.is_none_or(|(s, d, _)| spread < s || (spread == s && r < d)) {
+                best = Some((spread, r, (x0, hs[hs.len() / 2], z0)));
+            }
+        }
+    }
+    let (spread, _, (ax, ay, az)) = best.expect("no dry patch for the track yard");
+    eprintln!("LOOKSCOUT track yard anchor {:?} spread {spread}", (ax, ay, az));
+    // Level: dirt under grass at `ay`, air above; a gravel strip under the run.
+    let mut cells = Vec::new();
+    for x in ax - 2..ax + SIDE + 2 {
+        for z in az - 2..az + SIDE + 2 {
+            for y in ay - 3..=ay + 16 {
+                let (lx, lz) = (x - ax, z - az);
+                let want = if y < ay {
+                    block::DIRT
+                } else if y == ay {
+                    if (2..=4).contains(&lz) && (1..=22).contains(&lx) { block::GRAVEL } else { block::GRASS }
+                } else {
+                    block::AIR
+                };
+                cells.push(((x, y, z), want));
+            }
+        }
+    }
+    let t = ay + 1;
+    let mut track = |lx: i32, y: i32, lz: i32| cells.push(((ax + lx, y, az + lz), crate::rail::TRACK));
+    // A straight run along x on the gravel; both ends are line ends.
+    for lx in 2..=21 {
+        track(lx, t, 3);
+    }
+    // A loop of four bends (a 3 x 3 ring: bends at the corners).
+    for (lx, lz) in [(3, 8), (4, 8), (5, 8), (3, 9), (5, 9), (3, 10), (4, 10), (5, 10)] {
+        track(lx, t, lz);
+    }
+    // A T: a line along x at z 14, its branch running north from x 12.
+    for lx in 9..=15 {
+        track(lx, t, 14);
+    }
+    for lz in 11..=13 {
+        track(12, t, lz);
+    }
+    // A crossroads at (18, 10): a N-S line (z 6 to 16) and a W-E line (x 15 to 21).
+    for lz in 6..=16 {
+        track(18, t, lz);
+    }
+    for lx in 15..=21 {
+        track(lx, t, 10);
+    }
+    // A line that ends at x 16 and climbs west up a one-block ramp at x 8 onto
+    // raised cobblestone (x 2 to 7), where it runs on to its other end.
+    for lx in 8..=16 {
+        track(lx, t, 17);
+    }
+    for lx in 2..=7 {
+        cells.push(((ax + lx, t, az + 17), block::COBBLESTONE));
+        cells.push(((ax + lx, t + 1, az + 17), crate::rail::TRACK));
+    }
+    lay(hg, &cells);
+    let at = |x: f32, y: f32, z: f32| Vec3::new(ax as f32 + x, t as f32 + y, az as f32 + z);
+    // From the south-east, so the ramp climbs away from the camera.
+    let target = at(10.5, 0.0, 10.0);
+    let high = View { name: "track-yard", eye: target + Vec3::new(8.5, 12.0, 8.5), target, time: MORNING };
+    let close = View { name: "track-yard-close", eye: at(18.5, 2.5, 19.0), target: at(18.5, 0.0, 9.5), time: MORNING };
+    (high, close)
 }
 
 /// World A: the Millrace start, a river, a forest edge.
@@ -445,8 +585,9 @@ fn world_a(hg: &mut HeadlessGame) -> Vec<View> {
     ]
 }
 
-/// World B: a cave by torchlight, the village at dusk, the station.
-fn world_b(hg: &mut HeadlessGame) -> Vec<View> {
+/// World B: a cave by torchlight, the village at dusk, the station. Also returns
+/// the station's footprint, which the track yard keeps clear of.
+fn world_b(hg: &mut HeadlessGame) -> (Vec<View>, Rect) {
     let spawn = hg.state.players[0].player.pos;
     let seed = hg.state.biome_gen.seed;
     let village = crate::spawn_pref::nearest_village_anchor(seed, &hg.state.biome_gen, spawn, 6)
@@ -467,8 +608,8 @@ fn world_b(hg: &mut HeadlessGame) -> Vec<View> {
     let (cell, d) = find_cave(hg, spawn);
     let (ce, ct) = light_cave(hg, cell, d);
     let cave = View { name: "cave", eye: ce, target: ct, time: NOON };
-    let (station, platform) = build_station(hg, spawn);
-    vec![cave, village_view, station, platform]
+    let (station, platform, footprint) = build_station(hg, spawn);
+    (vec![cave, village_view, station, platform], footprint)
 }
 
 #[test]
@@ -478,17 +619,39 @@ fn game_harness_look_shots() {
     let Ok(dir) = std::env::var("LOOK_SHOTS_OUT") else { return };
     std::fs::create_dir_all(&dir).unwrap();
     let (w, h) = size();
+    // LOOK_VIEWS: only the named views (all when unset).
+    let only: Option<Vec<String>> =
+        std::env::var("LOOK_VIEWS").ok().map(|s| s.split(',').map(|v| v.trim().to_string()).collect());
+    let wanted = |v: &View| only.as_ref().is_none_or(|o| o.iter().any(|n| n == v.name));
+    let shoot_all = |hg: &mut HeadlessGame, views: &[View]| {
+        for preset in presets() {
+            use_preset(hg, preset);
+            for v in views.iter().filter(|v| wanted(v)) {
+                shoot(hg, &dir, tag(preset), v);
+            }
+        }
+    };
     for (world, millrace) in [("look-a-millrace", true), ("look-b-seed42", false)] {
+        if millrace && only.as_ref().is_some_and(|o| !o.iter().any(|n| ["start", "river", "forest"].contains(&n.as_str()))) {
+            continue;
+        }
         let _ = crate::save::delete_world(world);
         let mut hg = boot(world, millrace, w, h);
         use_preset(&mut hg, GraphicsPreset::High);
         stream_in(&mut hg);
-        let views = if millrace { world_a(&mut hg) } else { world_b(&mut hg) };
-        for preset in presets() {
-            use_preset(&mut hg, preset);
-            for v in &views {
-                shoot(&mut hg, &dir, tag(preset), v);
-            }
+        if millrace {
+            let views = world_a(&mut hg);
+            shoot_all(&mut hg, &views);
+        } else {
+            let spawn = hg.state.players[0].player.pos;
+            let (views, station) = world_b(&mut hg);
+            shoot_all(&mut hg, &views);
+            // The yard goes down after the other views are shot, so none shows it.
+            use_preset(&mut hg, GraphicsPreset::High);
+            go(&mut hg, spawn + Vec3::Y * 2.0, spawn + Vec3::new(0.0, 0.0, -10.0));
+            stream_in(&mut hg);
+            let (yard, close) = build_track_yard(&mut hg, spawn, station);
+            shoot_all(&mut hg, &[yard, close]);
         }
     }
 }

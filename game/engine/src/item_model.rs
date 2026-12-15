@@ -869,8 +869,8 @@ mod tests {
     }
 
     /// Whether the mesher draws one `id` at (5, 5, 5) as something an item
-    /// shows as a sprite: a cross billboard, a flat rail or cable (every face
-    /// up), or the torch's emissive pole.
+    /// shows as a sprite: a cross billboard, a flat cable (every face up), track
+    /// (rails on sleepers, nothing else), or the torch's emissive pole.
     fn meshed_as_sprite(id: BlockId, reg: &BlockRegistry) -> bool {
         let mut w = World::new();
         w.set_block(0, 0, 0, block::AIR);
@@ -879,6 +879,7 @@ mod tests {
         let o = &m.opaque.vertices;
         !m.plants.is_empty()
             || (!o.is_empty() && o.iter().all(|v| v.normal == [0.0, 1.0, 0.0]))
+            || (!o.is_empty() && o.iter().all(|v| [block::TEX_RAIL_STEEL, block::TEX_RAIL_SLEEPER].contains(&v.tex_layer)))
             || o.iter().any(|v| v.light > 1.5)
     }
 

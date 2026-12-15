@@ -621,17 +621,18 @@ pub fn generate_textures() -> Vec<Vec<u8>> {
     textures.push(gen_satoshi_head_side());  // 442 TEX_SATOSHI_HEAD_SIDE
     textures.push(gen_satoshi_trim());       // 443 TEX_SATOSHI_TRIM
 
-    // Rail auto-connect (2026-07-02) — east–west rail (gen_track rotated 90°).
-    textures.push(gen_track_ew(5201));       // 444: TEX_TRACK_EW
+    // Track sleepers (2026-12-15; was the east–west rail until track became
+    // rails on sleepers) — plain dark-brown wood.
+    textures.push(gen_rail_sleeper(5201));   // 444: TEX_RAIL_SLEEPER
 
     // Rail/cable connecting-geometry v2 (2026-07-02) — clean solid metal colours
     // (not the pixel rail texture). 445=steel rail, 446=copper cable, 447=lit cable.
     textures.push(gen_solid_colour(150, 152, 158)); // 445: TEX_RAIL_STEEL
     textures.push(gen_solid_colour(176, 110, 66));  // 446: TEX_CABLE_COPPER
     textures.push(gen_solid_colour(255, 196, 120)); // 447: TEX_CABLE_COPPER_LIT
-    // Sleeper/ballast bed under the rails (dark brown), restored after the
-    // clean-geometry rails dropped the old baked-in texture bed.
-    textures.push(gen_solid_colour(82, 64, 46)); // 448: TEX_RAIL_BASE
+    // The old bed under the rails (dark brown). Track no longer draws it (it
+    // is rails on sleepers); the layer keeps later indices in place.
+    textures.push(gen_solid_colour(82, 64, 46)); // 448: blocks/rail_base
 
     // Fire (2026-07-04 gap-fill wave) — licking flames, partly transparent.
     textures.push(gen_fire()); // 449: TEX_FIRE
@@ -1311,25 +1312,23 @@ fn gen_track(seed: u32) -> Vec<u8> {
     px
 }
 
-/// East–west rail: `gen_track` rotated 90° so the two steel rails run along X.
-/// Used for `StraightEW` and the horizontal leg of corner rails.
-fn gen_track_ew(seed: u32) -> Vec<u8> {
-    rotate90(gen_track(seed))
-}
-
-/// Rotate a `SIZE`×`SIZE` RGBA buffer 90° clockwise.
-fn rotate90(src: Vec<u8>) -> Vec<u8> {
-    let mut dst = vec![0u8; PIXELS];
+/// Track sleeper (layer 444, the classic look's): plain dark-brown wood with a
+/// faint grain along the sleeper (u runs along its length). Rows 0-9 are the
+/// top, rows 10-15 the sides, a shade darker (`mesh.rs`, `SLEEPER_UV`).
+fn gen_rail_sleeper(seed: u32) -> Vec<u8> {
+    let mut px = vec![0u8; PIXELS];
+    let wood = [82, 62, 42];
     for y in 0..SIZE {
+        // One grain value per row (the grain runs along x), a little noise per texel.
+        let grain = (px_hash(0, y, seed) % 9) as i32 - 4;
+        let side = if y >= 10 { -12 } else { 0 };
         for x in 0..SIZE {
-            let sx = y;
-            let sy = SIZE - 1 - x;
-            let d = ((y * SIZE + x) * 4) as usize;
-            let s = ((sy * SIZE + sx) * 4) as usize;
-            dst[d..d + 4].copy_from_slice(&src[s..s + 4]);
+            let noise = (px_hash(x, y, seed.wrapping_add(1)) % 5) as i32 - 2;
+            let d = grain + side + noise;
+            set_px(&mut px, x, y, clamp_u8(wood[0] + d), clamp_u8(wood[1] + d), clamp_u8(wood[2] + d), 255);
         }
     }
-    dst
+    px
 }
 
 /// Sail block face — full-face dyed canvas with a cross-hatch weave
@@ -2196,9 +2195,9 @@ pub fn texture_count() -> u32 {
     // + 5 per-species leaf layers (#130, 421..=425)
     // + 15 per-species wood layers (#132, 426..=440: log_side/top + planks × 5).
     // + 3 Satoshi founder-sage layers (441..=443: hood front/side + glow trim).
-    // + 1 rail auto-connect east-west track layer (444: TEX_TRACK_EW, gen_track rotated 90°).
+    // + 1 track sleeper layer (444: TEX_RAIL_SLEEPER; was the east-west track).
     // + 3 rail/cable v2 solid metal layers (445 steel, 446 copper, 447 copper-lit).
-    // + 1 rail sleeper/ballast bed layer (448 TEX_RAIL_BASE).
+    // + 1 old track bed layer (448 blocks/rail_base, no longer drawn).
     // + 1 fire layer (449 TEX_FIRE, 2026-07-04 gap-fill wave).
     // + 2 dispenser/dropper muzzle faces (450..=451, 2026-07-04).
     // + 1 shared sapling sprout (452, 2026-07-04).
@@ -6542,13 +6541,21 @@ mod tests {
         );
     }
 
-    /// Rotating the EW texture back 90° (i.e. 270° CW) reproduces the NS track.
+    /// Layer 444 is the classic look's sleeper: opaque dark-brown wood, its
+    /// side rows (10-15) a shade darker than its top rows (0-9), and no longer
+    /// the track icon (373) turned.
     #[test]
-    fn ew_track_is_a_rotation_of_the_ns_track() {
-        let ns = super::gen_track(5200);
-        let ew = super::gen_track_ew(5200);
-        assert_ne!(ns, ew, "EW rail must differ from NS rail");
-        assert_eq!(ew.len(), ns.len());
+    fn sleeper_layer_is_plain_dark_brown_wood() {
+        let texs = generate_textures();
+        let sleeper = &texs[crate::block::TEX_RAIL_SLEEPER as usize];
+        assert_ne!(sleeper, &texs[crate::block::TEX_TRACK as usize], "the sleeper is not the track icon");
+        let rows = |r: std::ops::Range<usize>| {
+            let px: Vec<&[u8]> = r.flat_map(|y| (0..16).map(move |x| (y * 16 + x) * 4)).map(|i| &sleeper[i..i + 4]).collect();
+            assert!(px.iter().all(|p| p[3] == 255), "every sleeper texel is opaque");
+            assert!(px.iter().all(|p| p[0] > p[1] && p[1] > p[2] && p[0] < 120), "every sleeper texel is dark brown");
+            px.iter().map(|p| p[0] as u32 + p[1] as u32 + p[2] as u32).sum::<u32>() / px.len() as u32
+        };
+        assert!(rows(10..16) < rows(0..10), "the sides are darker than the top");
     }
 }
 
