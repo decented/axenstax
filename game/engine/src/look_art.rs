@@ -72,7 +72,7 @@ impl Classic {
             Classic::Blight => [0.85; 3],
         };
         let mut out = source.to_vec();
-        for px in out.chunks_exact_mut(4) {
+        for px in out.as_chunks_mut::<4>().0 {
             let lin = [0, 1, 2].map(|c| srgb_to_linear(px[c]));
             let rgb = match self {
                 Classic::Blight => [0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]; 3],
