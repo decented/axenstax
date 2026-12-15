@@ -72,9 +72,11 @@ fn the_built_in_look_replaces_every_tile_and_classic_none() {
 #[test]
 fn ore_overlays_are_the_named_keys_and_the_shader_agrees() {
     let src = include_str!("../shader.wgsl");
-    for (&(ore, first), name) in ORE_OVERLAYS.iter().zip(["coal", "iron", "copper", "diamond"]) {
+    let names = ["coal_ore", "iron_ore", "copper_ore", "diamond_ore", "nitre_ore", "magnesium_ore", "brimstone"];
+    assert_eq!(ORE_OVERLAYS.len(), names.len());
+    for (&(ore, first), name) in ORE_OVERLAYS.iter().zip(names) {
         for i in 0..ORE_OVERLAY_COUNT {
-            let key = format!("blocks/{name}_ore_overlay_{}", i + 1);
+            let key = format!("blocks/{name}_overlay_{}", i + 1);
             assert_eq!(texture_index(&key), Some(first + i), "{key}");
         }
         let line = format!("case {ore}: {{ return {first}; }}");

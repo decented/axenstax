@@ -131,7 +131,8 @@ static TEXTURE_KEYS: &[&str] = &[
     // 86-88 — ores
     "blocks/coal_ore", "blocks/iron_ore", "blocks/diamond_ore",
     // 89-92 — retired fillers
-    "_retired/89", "_retired/90", "_retired/91", "_retired/92",
+    "blocks/nitre_ore_overlay_1", "blocks/nitre_ore_overlay_2", "blocks/nitre_ore_overlay_3",
+    "blocks/nitre_ore_overlay_4",
     // 93 — glass
     "blocks/glass",
     // 94-96 — storage blocks
@@ -166,7 +167,8 @@ static TEXTURE_KEYS: &[&str] = &[
     // 146-157 — villager + wandering villager (150-153 retired)
     "entity/villager/head_front", "entity/villager/head_side", "entity/villager/body",
     "entity/villager/leg",
-    "_retired/150", "_retired/151", "_retired/152", "_retired/153",
+    "blocks/magnesium_ore_overlay_1", "blocks/magnesium_ore_overlay_2",
+    "blocks/magnesium_ore_overlay_3", "blocks/magnesium_ore_overlay_4",
     "entity/wandering_villager/head_front", "entity/wandering_villager/head_side",
     "entity/wandering_villager/body", "entity/wandering_villager/leg",
     // 158-159 — drying rack
@@ -196,7 +198,8 @@ static TEXTURE_KEYS: &[&str] = &[
     "blocks/bounty_board", "blocks/tip_jar", "blocks/repair_bench", "blocks/plot_marker",
     "blocks/market_bell", "blocks/auction_block", "blocks/bazaar_block",
     // 201-206 — retired player skin fillers
-    "_retired/201", "_retired/202", "_retired/203", "_retired/204", "_retired/205", "_retired/206",
+    "blocks/brimstone_overlay_1", "blocks/brimstone_overlay_2", "blocks/brimstone_overlay_3",
+    "blocks/brimstone_overlay_4", "_retired/205", "_retired/206",
     // 207-216 — block-break crack overlay (stages 0-9)
     "overlay/crack_0", "overlay/crack_1", "overlay/crack_2", "overlay/crack_3", "overlay/crack_4",
     "overlay/crack_5", "overlay/crack_6", "overlay/crack_7", "overlay/crack_8", "overlay/crack_9",

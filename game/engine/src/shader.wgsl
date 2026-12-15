@@ -794,6 +794,9 @@ fn ore_overlay_first(layer: i32) -> i32 {
         case 87: { return 52; }
         case 508: { return 56; }
         case 88: { return 60; }
+        case 401: { return 89; }
+        case 231: { return 150; }
+        case 400: { return 201; }
         default: { return -1; }
     }
 }

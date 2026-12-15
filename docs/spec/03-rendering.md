@@ -555,6 +555,16 @@ The style bible (palettes, drawing rules) is kept with the art sources in the pr
   quads stay whole (no mesh or triangle cost). `look_art::VARIANTS` is the CPU mirror; a
   test holds the shader to it. Procedurally (classic look) each variant layer is a copy of its
   base tile, so nothing varies.
+- **Ores as overlays** (owner, 2026-12-15: "the ore has the same pattern"): coal, iron,
+  copper, diamond, nitre, magnesium and brimstone are drawn as the cell's own stone variant
+  plus one of four transparent nugget overlays, turned by quarter turns, both picked from the
+  cell hash (`sample_block`, `ore_overlay_first` in `shader.wgsl`; `look_art::ORE_OVERLAYS`).
+  Overlay layers: 48-63 (coal, iron, copper, diamond), 89-92 (nitre), 150-153 (magnesium),
+  201-204 (brimstone), all former retired fillers; keys `blocks/<ore>_overlay_1..4`. The
+  ore's own layer stays a whole tile for items, icons and the map. Procedurally (classic)
+  each overlay is a copy of the opaque ore tile, so the classic look shows its plain ore.
+  Deepslate ores use their drawn whole tiles without turning (no free layers for their own
+  overlays; sharing the stone ores' overlays would break the classic look).
 - **Classic look:** a graphics setting (`classic_look`, personal, off, not part of any
   preset; `AXENSTAX_CLASSIC_LOOK=1` for tools) keeps the procedural tiles. Switching rebuilds
   the atlas in place (`Renderer::rebuild_block_textures`); no chunk is re-meshed. BRIDGE:
