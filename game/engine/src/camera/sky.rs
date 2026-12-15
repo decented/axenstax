@@ -47,11 +47,69 @@ impl Sky {
         camera.cam_right[3] = self.sun.x;
         camera.cam_up[3] = if self.sun.y < 0.0 { -clarity } else { clarity };
     }
+
+    /// The Clouds setting (Spec 03 §6.3) rides in the clarity's magnitude, so it
+    /// needs no new binding: on adds [`CLOUDS_ON`], keeping the sign (day or
+    /// night). Call after [`Sky::apply`]. The shader takes it back off.
+    pub(crate) fn clouds(camera: &mut CameraUniform, on: bool) {
+        if on {
+            let w = camera.cam_up[3];
+            camera.cam_up[3] = CLOUDS_ON.copysign(w) + w;
+        }
+    }
+}
+
+/// Added to the magnitude of `cam_up.w` while the cloud layer is on. Clarity
+/// is 0..=1, so a magnitude of 1.5 or more means clouds.
+pub(crate) const CLOUDS_ON: f32 = 2.0;
+
+/// The cloud layer (Spec 03 §6.3). The shader draws it; these are its CPU
+/// twins, kept here so the cover is tested.
+pub(crate) mod cloud {
+    #![cfg_attr(not(test), allow(dead_code))]
+
+    /// World height of the clouds' underside...
+    pub(crate) const CLOUD_BASE: f32 = 160.0;
+    /// ...but never nearer than this above the eye, so a flyer never reaches them.
+    pub(crate) const CLOUD_CLEARANCE: f32 = 40.0;
+    /// Blocks a cloud cell spans in x and z.
+    pub(crate) const CLOUD_CELL: f32 = 12.0;
+    /// Share of cells filled in fair weather, and in full rain.
+    pub(crate) const CLOUD_COVER: f32 = 0.34;
+    pub(crate) const CLOUD_COVER_WET: f32 = 0.8;
+
+    /// The cell hash, as `shader.wgsl` `cloud_hash`: 0..1 from the cell's integer coordinates.
+    pub(crate) fn cloud_hash(x: i32, z: i32) -> f32 {
+        let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77);
+        h = (h ^ (h >> 16)).wrapping_mul(0x7feb_352d);
+        h = (h ^ (h >> 15)).wrapping_mul(0x846c_a68b);
+        h ^= h >> 16;
+        (h & 0xFFFF) as f32 / 65536.0
+    }
+
+    /// The sum the cover is judged on (`cloud_value`): the cell's own hash plus
+    /// the hash of its 3 x 3 block of cells, so clouds gather into banks.
+    pub(crate) fn cloud_value(x: i32, z: i32) -> f32 {
+        cloud_hash(x, z) + cloud_hash(x.div_euclid(3) + 7919, z.div_euclid(3) - 7919)
+    }
+
+    /// The threshold on [`cloud_value`] that fills `cover` of the cells: the
+    /// inverse of the sum of two uniforms (`cloud_threshold`).
+    pub(crate) fn cloud_threshold(cover: f32) -> f32 {
+        let p = cover.clamp(0.0, 1.0);
+        if p <= 0.5 { (2.0 * p).sqrt() } else { 2.0 - (2.0 * (1.0 - p)).sqrt() }
+    }
+
+    /// Is the cloud cell `(x, z)` filled at this cover?
+    pub(crate) fn cloud_filled(x: i32, z: i32, cover: f32) -> bool {
+        cloud_value(x, z) < cloud_threshold(cover)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::cloud::*;
     use crate::camera::{Camera, CameraMode, compute_sun};
 
     #[test]
@@ -87,6 +145,61 @@ mod tests {
         }
         let shader = include_str!("../shader.wgsl");
         assert!(shader.contains(&format!("const SKY_LEAN: f32 = {LEAN};")));
+    }
+
+    #[test]
+    fn the_clouds_setting_rides_in_the_clarity_and_keeps_its_sign() {
+        let mut uniform = CameraUniform::from_camera(&Camera::new(Vec3::ZERO, 1.0));
+        for (time, clarity) in [(12000, 1.0), (12000, 0.4), (0, 0.75), (0, 0.0), (12000, 0.0)] {
+            let sky = Sky::at(time);
+            sky.apply(&mut uniform, sky.brightness, clarity);
+            let plain = uniform.cam_up[3];
+            Sky::clouds(&mut uniform, false);
+            assert_eq!(uniform.cam_up[3].to_bits(), plain.to_bits(), "off changes nothing");
+            Sky::clouds(&mut uniform, true);
+            let w = uniform.cam_up[3];
+            // The shader's decode: magnitude past 1.5 is clouds, the rest is clarity.
+            assert!(w.abs() >= 1.5, "{time} {clarity}");
+            assert!((w.abs() - CLOUDS_ON - clarity).abs() < 1e-6, "{time} {clarity}");
+            assert_eq!(w.is_sign_negative(), plain.is_sign_negative(), "day or night is kept");
+        }
+        let shader = include_str!("../shader.wgsl");
+        for line in [
+            format!("const CLOUDS_ON: f32 = {CLOUDS_ON:?};"),
+            format!("const CLOUD_BASE: f32 = {CLOUD_BASE:?};"),
+            format!("const CLOUD_CLEARANCE: f32 = {CLOUD_CLEARANCE:?};"),
+            format!("const CLOUD_CELL: f32 = {CLOUD_CELL:?};"),
+            format!("const CLOUD_COVER: f32 = {CLOUD_COVER:?};"),
+            format!("const CLOUD_COVER_WET: f32 = {CLOUD_COVER_WET:?};"),
+        ] {
+            assert!(shader.contains(&line), "shader.wgsl is missing `{line}`");
+        }
+    }
+
+    #[test]
+    fn about_a_third_of_cloud_cells_fill_in_fair_weather_and_most_in_rain() {
+        for cover in [CLOUD_COVER, CLOUD_COVER_WET, 0.1, 0.5] {
+            let n = 256;
+            let filled = (-n / 2..n / 2)
+                .flat_map(|x| (-n / 2..n / 2).map(move |z| (x, z)))
+                .filter(|&(x, z)| cloud_filled(x, z, cover))
+                .count();
+            let share = filled as f32 / (n * n) as f32;
+            assert!((share - cover).abs() < 0.03, "cover {cover}: {share}");
+        }
+        assert!(!cloud_filled(5, -9, 0.0) && cloud_filled(5, -9, 1.0));
+        // Cells next to each other agree more often than chance: clouds gather.
+        let (mut same, mut pairs) = (0, 0);
+        for x in -100..100 {
+            for z in -100..100 {
+                pairs += 1;
+                if cloud_filled(x, z, CLOUD_COVER) == cloud_filled(x + 1, z, CLOUD_COVER) {
+                    same += 1;
+                }
+            }
+        }
+        let chance = CLOUD_COVER * CLOUD_COVER + (1.0 - CLOUD_COVER) * (1.0 - CLOUD_COVER);
+        assert!(same as f32 / pairs as f32 > chance + 0.03, "{same}/{pairs} vs {chance}");
     }
 
     #[test]

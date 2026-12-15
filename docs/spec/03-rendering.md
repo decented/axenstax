@@ -849,14 +849,32 @@ cutout: entities, the first-person held item, framed sprites; §7.5a), `fs_plant
 (`Vertex.light`) and `sky` (`Vertex.sky_light`), each 0..1:
 
 ```text
-sky_shade(n) = (0.12, 0.13, 0.18) + (0.28, 0.29, 0.32)·b + (1.0, 0.98, 0.9)·b·max(n·sun, 0)·0.6
+sky_shade(n) = (0.12, 0.13, 0.18) + (0.29, 0.29, 0.30)·b + (1.0, 0.98, 0.9)·b·max(n·sun, 0)·0.6
 sky_term     = sky_shade(n) · clamp(sky·b, 0.08, 1)
 block_term   = (1.0, 0.9, 0.7) · min(block, 1) · face(n)
 face(n)      = top 1.0, bottom 0.5, north/south 0.8, east/west 0.6 (Minecraft's fixed shade);
                other normals mix these by the squares of their components; a zero normal is 1.0
 light        = max(sky_term, block_term), per colour channel, branch-free
-colour       = texture · light · contact → emissive mix → bloom grade → fog → user brightness
+dominance    = clamp((luma(block_term) − luma(sky_shade(n))·clamp(sky·b, 0, 1)) / max(luma(block_term), 0.0001), 0, 1)
+tone(t)      = mix(t, luma(t), 0.35 · dominance)                      (torch tone, below)
+colour       = tone(texture) · light · contact → emissive mix → bloom grade → fog → user brightness
 ```
+
+- **Torch tone (The Look, 2026-12-15).** Under a torch or lantern at dusk or night, saturated
+  textures went acid green: the block term is a warm colour times a saturated green. Real
+  firelight is warm and low in saturation, so where the block term outshines the sky's own
+  light the texture colour is pulled towards its own luminance (`LUMA` = 0.2126, 0.7152,
+  0.0722) before lighting: 35% (`TORCH_DESATURATE`) where block light is all there is, falling
+  linearly to 0 where the sky's light is as bright, and 0 with no block light at all. Torchlit
+  grass now reads warm olive-gold. The sky side leaves out the 0.08 cave floor, so a covered
+  torchlit room has the same tone at noon and midnight, and every face with no block light
+  (daylight, moonlight, a dark cave) is exactly as before. `fs_main`/`fs_main_cutout`
+  (`shade_block`), `fs_plant`, `fs_decal` and `fs_transparent` take it; `fs_water` (a fixed
+  tint, §4.7b) and `fs_avatar` (skins) do not. Each call passes the same `carried_block(...)`
+  as the rule (a pure call; its loop is empty unless someone carries a light).
+- **Shade turned from the sun** read cold and blue, leaf sides most of all. The daytime
+  ambient gain was (0.28, 0.29, 0.32) until 2026-12-15 and is now (0.29, 0.29, 0.30): about the
+  same brightness, cool but not blue. The night ambient is unchanged.
 
 - **Contact.** `shade_block` multiplies by the interpolated corner factor (§4.4).
   The factor is 1 on all other surfaces and when the option is off.
@@ -879,7 +897,11 @@ colour       = texture · light · contact → emissive mix → bloom grade → 
 - **Tests** (`world_light`): block light gives the same colour at noon and midnight on all six
   faces at level 14; with no block light the rule equals the old one at 12000, 19000 and 0;
   a floor beside a torch shows at least 0.7 linear luma of its texture at midnight; the avatar
-  bits round-trip; a drift guard checks that `shader.wgsl` carries the same constants and
+  bits round-trip; torchlit grass at dusk and midnight loses saturation, gains red on green and
+  keeps its luma; the tone leaves every face with no block light, and a noon top face by a
+  torch, untouched; a covered torchlit room has one tone at noon and midnight; shade turned
+  from the sun is less blue than before at the same luma; a drift guard checks that
+  `shader.wgsl` carries the same constants and tone, that four fragment paths call it, and
   that no fragment function keeps the old merged form.
 
 **As built: carried light, the point lights and the light rule's one added input (off-hand
@@ -1382,7 +1404,8 @@ checks are unchanged.
 
 Billboard XYZ remain intact. `cam_right.w` carries the solar X component
 and `cam_up.w` the clarity, positive by day and negative by night. Its
-magnitude is zero for plain preview skies or full cover. The vertex shader
+magnitude is zero for plain preview skies or full cover, plus 2.0 while
+the cloud layer is on (§6.3). The vertex shader
 recovers the signed height from the light's Y component. The two-degree
 solar radius, soft gold halo and directional twilight glow share the same
 ray. The faceted moon has a pale lit edge and a darker face, so the two
@@ -1392,9 +1415,55 @@ screen position, clock or camera translation enters the star pattern.
 
 ### 6.3 Cloud and cover
 
+**The cloud layer (The Look, 2026-12-15).** With the **Clouds** setting on
+(`GraphicsSettings::clouds`: Potato off, Low and up on, a file with no key
+loads on, not part of preset equality) `fs_sky` draws blocky clouds. The
+setting needs no new binding: `Sky::clouds` adds `CLOUDS_ON` (2.0) to the
+magnitude of `cam_up.w`, keeping its day or night sign, and the shader
+takes it back off (a magnitude of 1.5 or more means clouds). The game loop
+sets it every frame from the live settings, so it changes with no reload.
+
+- **Where.** A slab 4 blocks thick (`CLOUD_DEPTH`) whose underside is at
+  world y 160 (`CLOUD_BASE`), or 40 blocks above the eye (`CLOUD_CLEARANCE`)
+  if that is higher. A fixed height gives a walker and a climber real
+  parallax and keeps the clouds about 100 blocks over sea-level ground; the
+  clearance means a flyer never reaches them, so the sky pass only ever sees
+  them from below. It is the sky pass, so clouds are always behind terrain.
+- **Pattern.** Cells of 12 blocks (`CLOUD_CELL`). A cell is filled when the
+  sum of its own hash and the hash of its 3 x 3 block of cells is under the
+  threshold that fills the cover (the inverse of the sum of two uniforms),
+  so about 34% of cells fill (`CLOUD_COVER`) and they gather into banks. The
+  pattern drifts along +x at 0.6 blocks a second (`CLOUD_DRIFT`) by the
+  shader clock (`bloom_origin.w`), which Reduce motion holds still.
+- **Shape.** The ray walks up to 6 cells through the slab (a 2D cell walk
+  from where it meets the underside to where it leaves the top), so a cloud
+  shows its underside or a side face. Flat-shaded: sides the bright cream of
+  a cloud top (#FAF5E6, a sunward side brightest, z sides a touch darker),
+  undersides slightly darker (#E3E4DD); at dawn and dusk (the twilight
+  weight) peach undersides (#F2B48C) and warm sides (#FBD9B5); dim and cool
+  at night (down to about 0.06 to 0.1 of the day colour). Distance hazes a
+  cloud into the horizon colour.
+- **Far field.** A cell's projected height on screen is about
+  `12 · ray.y² / height`; the layer fades out between 6 and 2 pixels of it
+  (the pixel footprint `fs_sky` already takes), so far cells never alias,
+  whatever the zoom, split or render scale.
+- **Rain.** The weather value already in the uniform is the clarity
+  (`Rain::sky_clarity`). As the cover rolls in, the cover rises towards
+  80% (`CLOUD_COVER_WET`) and the faces turn grey; at full cover the layer
+  fades into the overcast sky (clarity 0 draws the plain graded gradient, as
+  before). The clouds are drawn after the cover fade, over the sun, moon and
+  stars.
+- **The banks.** The small still stepped banks below stay as the sky with
+  Clouds off (Potato): the cloud layer replaces them when it is on.
+- **Tests** (`camera::sky`): the setting rides in the clarity and keeps its
+  sign; the shader carries the same constants; about a third of cells fill
+  in fair weather and 80% in rain, and neighbouring cells agree more often
+  than chance. `graphics_settings`: Clouds is off on Potato, on elsewhere and
+  on for older files, and toggling it keeps the preset label.
+
 Small stepped banks stand clear of one another in a low band of fair
-daylight. These and the stars are still, including with Reduce motion.
-The sun and moon continue to follow the clock. The first frame uses the
+daylight (with Clouds off). These and the stars are still, including with
+Reduce motion. The sun and moon continue to follow the clock. The first frame uses the
 world's actual rain window. Changes in cover fade the detail over two
 seconds of presentation time, independently of shelter, audio and particle
 settings. Full cover leaves the graded gradient under the existing weather
@@ -3793,6 +3862,12 @@ Filled per player viewport each frame by `bloom::present::fill_uniform` from `Bl
 cell) and applies: level 0.45 to 0.75 unchanged; below 0.45 desaturate toward luminance (15% saturation at 0) with a cool cast;
 above 0.75 up to +15% saturation with a warm lift. It runs on the lit colour before the fog mix in `fs_main`, `fs_plant`,
 `fs_water` and `fs_transparent`; `sky_horizon()` (shared by sky and fog) is graded once by the camera's own cell. Avatars,
-paintings and particles are not graded. `vs_plant` leans each plant's tip by `bloom_sway_amplitude(level)` (0 at 0.3 and below,
-0.035 blocks at 0.6, 0.06 at 1.0) using the clock; solid terrain uses `vs_main` and never moves. CPU twins of `grade`,
+paintings and particles are not graded. `vs_plant` leans each plant's tip by `bloom_sway_amplitude(level)` using the clock;
+solid terrain uses `vs_main` and never moves. **Sway from day one (The Look, 2026-12-15):** the amplitude is
+`SWAY_BASE + (0.035 − SWAY_BASE)·smoothstep(0.3, 0.6, level) + 0.025·smoothstep(0.6, 1.0, level)` with `SWAY_BASE` = 0.012
+blocks, so every plant sways a little from day one (0.012 at 0.3 and below), 0.035 at 0.6 and 0.06 at 1.0 as before, and
+bloom still reads as more alive. It is no longer gated on the grid: with no grid bound `vs_plant` passes level 0 (the
+baseline alone). Reduce motion still stops all sway: `BloomPresent::sway_clock` holds the clock at 0 and the plants stand
+at one phase. (Until 2026-12-15 the amplitude was 0 at 0.3 and below and the sway ran only with a grid bound, so a new world
+was still.) CPU twins of `grade`,
 `sample_level` and `sway_amplitude` live in `bloom/present.rs` with tests. Visual check: `--screenshot out.png --bloom <level>`.

@@ -23,6 +23,16 @@
 //! `carried_block`; the sources and the 8-light cap are in `carried_light.rs`).
 //! Presentation only: no remesh, no simulation effect, no occlusion.
 //!
+//! **Torch tone (The Look, 2026-12-15).** Where the block term outshines the sky's
+//! light, the texture colour is pulled part way towards its own luminance before
+//! it is lit ([`torch_tone`], the twin of `shader.wgsl`'s `torch_tone`): up to
+//! [`TORCH_DESATURATE`] (35%) where block light is all there is, none where the
+//! sky's light is at least as bright. Firelight is warm and low in saturation, so
+//! torchlit grass reads olive-gold rather than neon. The sky side of the test is
+//! the sky's real light (`sky_shade · sky · sun.w`, without the cave floor), so a
+//! covered torchlit room has the same tone at noon and midnight, and a face with
+//! no block light is untouched. Water and avatars keep the plain rule.
+//!
 //! Avatars use the same rule. Their `light` channel is the fade alpha, so the
 //! block level rides in bits 20..23 of `tex_layer` ([`avatar_block_bits`]) and
 //! `sky_light` carries sky already scaled by the day's brightness.
@@ -36,7 +46,8 @@ use glam::Vec3;
 /// The shade's ambient part at night (`sun.w` = 0).
 pub const SKY_AMBIENT_NIGHT: [f32; 3] = [0.12, 0.13, 0.18];
 /// What the ambient part gains per unit of `sun.w`.
-pub const SKY_AMBIENT_DAY: [f32; 3] = [0.28, 0.29, 0.32];
+/// (0.28, 0.29, 0.32) until 2026-12-15: shade turned from the sun read blue.
+pub const SKY_AMBIENT_DAY: [f32; 3] = [0.29, 0.29, 0.30];
 /// The sun's colour at full brightness.
 pub const SUN_COLOUR: [f32; 3] = [1.0, 0.98, 0.9];
 /// How much the direct sun adds on a face turned to it.
@@ -50,6 +61,12 @@ pub const FACE_SHADE_TOP: f32 = 1.0;
 pub const FACE_SHADE_BOTTOM: f32 = 0.5;
 pub const FACE_SHADE_Z: f32 = 0.8;
 pub const FACE_SHADE_X: f32 = 0.6;
+
+/// How far a texture colour moves towards its own luminance where block light
+/// is all that lights it ([`torch_tone`]).
+pub const TORCH_DESATURATE: f32 = 0.35;
+/// Linear luminance weights (`shader.wgsl` `LUMA`).
+pub const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
 
 /// Avatar vertices: the skin layer is the low 16 bits of `tex_layer`...
 pub const AVATAR_LAYER_MASK: u32 = 0xFFFF;
@@ -113,6 +130,29 @@ pub fn block_term(n: Vec3, block_level: f32) -> Vec3 {
 /// `(block_level, sky_level)` multiplies its texture colour by.
 pub fn world_light(n: Vec3, block_level: f32, sky_level: f32, sun_dir: Vec3, brightness: f32) -> Vec3 {
     sky_term(n, sky_level * brightness, sun_dir, brightness).max(block_term(n, block_level))
+}
+
+/// How much the block term outshines the sky's light on a face, 0..=1: 0 where
+/// the sky's light (`sky_shade · clamp(sky · sun.w, 0, 1)`, no cave floor) is at
+/// least as bright as the block term or there is no block light, 1 where block
+/// light is all there is.
+pub fn block_dominance(n: Vec3, block_level: f32, sky_level: f32, sun_dir: Vec3, brightness: f32) -> f32 {
+    let luma = v3(LUMA);
+    let sky = sky_shade(n, sun_dir, brightness).dot(luma) * (sky_level * brightness).clamp(0.0, 1.0);
+    let block = block_term(n, block_level).dot(luma);
+    ((block - sky) / block.max(1e-4)).clamp(0.0, 1.0)
+}
+
+/// The texture colour `c` as the light rule takes it: pulled towards its own
+/// luminance by [`TORCH_DESATURATE`] times the block term's dominance.
+pub fn torch_tone(c: Vec3, n: Vec3, block_level: f32, sky_level: f32, sun_dir: Vec3, brightness: f32) -> Vec3 {
+    let k = TORCH_DESATURATE * block_dominance(n, block_level, sky_level, sun_dir, brightness);
+    c.lerp(Vec3::splat(c.dot(v3(LUMA))), k)
+}
+
+/// A lit surface: the toned texture colour times the one light rule.
+pub fn lit_colour(c: Vec3, n: Vec3, block_level: f32, sky_level: f32, sun_dir: Vec3, brightness: f32) -> Vec3 {
+    torch_tone(c, n, block_level, sky_level, sun_dir, brightness) * world_light(n, block_level, sky_level, sun_dir, brightness)
 }
 
 /// The rule before 2026-11-12, kept for the tests that pin the change: the
@@ -300,6 +340,97 @@ mod tests {
         }
     }
 
+
+    /// Linear grass green, about the Cider Hill grass top.
+    const GRASS: Vec3 = Vec3::new(0.20, 0.45, 0.08);
+
+    fn saturation(c: Vec3) -> f32 {
+        let (hi, lo) = (c.max_element(), c.min_element());
+        if hi <= 0.0 { 0.0 } else { (hi - lo) / hi }
+    }
+
+    #[test]
+    fn torchlit_grass_reads_warm_not_neon() {
+        let level = 13.0 / 15.0;
+        for t in [DUSK, MIDNIGHT] {
+            let (dir, b) = compute_sun(t);
+            for sky in [0.0, 1.0] {
+                let plain = GRASS * world_light(Vec3::Y, level, sky, dir, b);
+                let toned = lit_colour(GRASS, Vec3::Y, level, sky, dir, b);
+                assert!(
+                    saturation(toned) < saturation(plain) * 0.85,
+                    "time {t} sky {sky}: {} vs {}",
+                    saturation(toned),
+                    saturation(plain)
+                );
+                // Warmer: red gains on green.
+                assert!(toned.x / toned.y > plain.x / plain.y, "time {t} sky {sky}");
+                // The tone keeps the colour's own brightness.
+                assert!((luma(toned) - luma(plain)).abs() < 0.05 * luma(plain), "time {t} sky {sky}");
+            }
+        }
+        // Under cover the pull is the full 35%.
+        let (dir, b) = compute_sun(MIDNIGHT);
+        assert_eq!(block_dominance(Vec3::Y, level, 0.0, dir, b), 1.0);
+        let lum = GRASS.dot(Vec3::from_array(LUMA));
+        let want = GRASS.lerp(Vec3::splat(lum), TORCH_DESATURATE);
+        assert!((torch_tone(GRASS, Vec3::Y, level, 0.0, dir, b) - want).abs().max_element() < 1e-6);
+    }
+
+    #[test]
+    fn the_torch_tone_leaves_daylight_and_unlit_faces_alone() {
+        for t in [NOON, DUSK, MIDNIGHT] {
+            let (dir, b) = compute_sun(t);
+            for n in normals() {
+                for sky in [0.0, 7.0 / 15.0, 1.0] {
+                    // No block light: exactly the plain rule, the cave floor included.
+                    assert_eq!(lit_colour(GRASS, n, 0.0, sky, dir, b), GRASS * world_light(n, 0.0, sky, dir, b));
+                }
+            }
+        }
+        // Noon in the open: the sky outshines a torch on a top face, so nothing moves.
+        let (dir, b) = compute_sun(NOON);
+        let level = 13.0 / 15.0;
+        assert_eq!(block_dominance(Vec3::Y, level, 1.0, dir, b), 0.0);
+        assert_eq!(lit_colour(GRASS, Vec3::Y, level, 1.0, dir, b), GRASS * world_light(Vec3::Y, level, 1.0, dir, b));
+        // Between the two the pull rises smoothly with the block light.
+        let (dir, b) = compute_sun(DUSK);
+        let mut last = 0.0;
+        for step in 0..=15 {
+            let d = block_dominance(Vec3::Y, step as f32 / 15.0, 1.0, dir, b);
+            assert!((0.0..=1.0).contains(&d) && d >= last - 1e-6, "level {step}: {d} after {last}");
+            last = d;
+        }
+    }
+
+    #[test]
+    fn a_covered_torchlit_room_has_the_same_tone_at_noon_and_midnight() {
+        let level = 14.0 / 15.0;
+        let (noon_dir, noon_b) = compute_sun(NOON);
+        let (night_dir, night_b) = compute_sun(MIDNIGHT);
+        for n in normals() {
+            assert_eq!(
+                lit_colour(GRASS, n, level, 0.0, noon_dir, noon_b),
+                lit_colour(GRASS, n, level, 0.0, night_dir, night_b),
+                "normal {n}"
+            );
+        }
+    }
+
+    #[test]
+    fn shade_turned_from_the_sun_is_cool_but_not_blue() {
+        let (dir, b) = compute_sun(NOON);
+        // A face turned away from the sun takes the ambient alone.
+        let shade = sky_shade(-dir, dir, b);
+        let old = v3(SKY_AMBIENT_NIGHT) + Vec3::new(0.28, 0.29, 0.32) * b;
+        let (blue, old_blue) = (shade.z / shade.x, old.z / old.x);
+        assert!(blue < old_blue - 0.05 && blue < 1.2, "blue over red {blue} (was {old_blue})");
+        assert!(shade.z > shade.y && shade.y > shade.x, "still a touch cool: {shade}");
+        assert!((luma(shade) - luma(old)).abs() < 0.01, "no brighter or darker: {shade} vs {old}");
+        // Night is as it was.
+        assert_eq!(SKY_AMBIENT_NIGHT, [0.12, 0.13, 0.18]);
+    }
+
     #[test]
     fn shader_carries_the_same_constants() {
         let src = include_str!("shader.wgsl");
@@ -320,6 +451,12 @@ mod tests {
             format!("const AVATAR_BLOCK_MASK: u32 = 0x{AVATAR_BLOCK_MASK:X}u;"),
             format!("const CARRIED_MAX: u32 = {CARRIED_MAX}u;"),
             format!("const CARRIED_LEVELS: f32 = {CARRIED_LEVELS:?};"),
+            format!("const TORCH_DESATURATE: f32 = {TORCH_DESATURATE:?};"),
+            format!("const LUMA: vec3<f32> = {};", vec3(LUMA)),
+            // The torch tone, as `block_dominance` and `torch_tone` do it.
+            "let sky = dot(sky_shade(n), LUMA) * clamp(sky_level * camera.sun_dir.w, 0.0, 1.0);".to_string(),
+            "let dominance = clamp((block - sky) / max(block, 0.0001), 0.0, 1.0);".to_string(),
+            "return mix(c, vec3<f32>(dot(c, LUMA)), TORCH_DESATURATE * dominance);".to_string(),
             // The carried-light fall-off: one level per block, as `carried_block` does.
             "level = max(level, max(l.w - distance(p, l.xyz), 0.0) / CARRIED_LEVELS);".to_string(),
         ];
@@ -336,6 +473,9 @@ mod tests {
         }
         // Every fragment function that lights a world surface goes through the rule.
         assert!(src.matches("world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light)").count() >= 4);
+        // Terrain, plants, decals and transparent solids take the torch tone first,
+        // with the same block channel; water and avatars do not.
+        assert_eq!(src.matches(", in.normal, carried_block(in.world_pos, in.light), in.sky_light) * world_light(").count(), 4);
         // ...and so does the water's block term and the avatar's block level.
         assert!(
             src.contains("WATER_COLOUR * ripple * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light)"),

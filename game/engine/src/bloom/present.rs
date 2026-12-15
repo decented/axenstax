@@ -118,11 +118,16 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Every plant's sway from day one, in blocks at the tip: what a grey place
+/// (0.3 and below) and a world with no bloom grid bound both show (The Look,
+/// 2026-12-15; until then a new world stood still).
+pub const SWAY_BASE: f32 = 0.012;
+
 /// CPU twin of the shader's `bloom_sway_amplitude`: how far a plant's tip
-/// leans, in blocks. None at or below 0.3, gentle (0.035) at 0.6, a bit more
-/// (0.06) at 1.0.
+/// leans, in blocks. [`SWAY_BASE`] at or below 0.3, gentle (0.035) at 0.6, a
+/// bit more (0.06) at 1.0. `vs_plant` passes level 0 when no grid is bound.
 pub fn sway_amplitude(level: f32) -> f32 {
-    0.035 * smoothstep(0.3, 0.6, level) + 0.025 * smoothstep(0.6, 1.0, level)
+    SWAY_BASE + (0.035 - SWAY_BASE) * smoothstep(0.3, 0.6, level) + 0.025 * smoothstep(0.6, 1.0, level)
 }
 
 // ── Time of day ──────────────────────────────────────────────────────
@@ -191,6 +196,7 @@ impl BloomPresent {
         *self = Self::default();
     }
 
+    /// The shader clock as drawn: plant sway and cloud drift (Spec 03 §6.3) read it.
     /// Hold the plant sway at one phase without pausing the clock,
     /// birdsong, the levels in the grid or the colour of a place.
     pub fn sway_clock(&self, reduce_motion: bool) -> f32 {
@@ -512,13 +518,29 @@ mod tests {
     }
 
     #[test]
-    fn grass_sways_not_at_all_when_grey_and_more_when_vivid() {
-        assert_eq!(sway_amplitude(0.0), 0.0);
-        assert_eq!(sway_amplitude(0.3), 0.0);
+    fn grass_sways_a_little_from_day_one_and_more_when_vivid() {
+        assert!(close(sway_amplitude(0.0), 0.012), "a new world is not still");
+        assert!(close(sway_amplitude(0.3), 0.012));
         assert!(close(sway_amplitude(0.6), 0.035));
         assert!(close(sway_amplitude(1.0), 0.06));
-        assert!(sway_amplitude(0.45) > 0.0 && sway_amplitude(0.45) < sway_amplitude(0.6));
+        assert!(sway_amplitude(0.45) > SWAY_BASE && sway_amplitude(0.45) < sway_amplitude(0.6));
         assert!(sway_amplitude(1.0) < 0.1, "subtle");
+        // It only ever grows with the level, so bloom still reads as more alive.
+        let mut last = 0.0;
+        for i in 0..=100 {
+            let a = sway_amplitude(i as f32 / 100.0);
+            assert!(a >= last, "level {i}%: {a} after {last}");
+            last = a;
+        }
+        // The shader carries the same curve, and runs it with or without a grid.
+        let src = include_str!("../shader.wgsl");
+        for line in [
+            format!("const SWAY_BASE: f32 = {SWAY_BASE:?};"),
+            "return SWAY_BASE + (0.035 - SWAY_BASE) * smoothstep(0.3, 0.6, level) + 0.025 * smoothstep(0.6, 1.0, level);".to_string(),
+            "let level = select(0.0, bloom_level_at(in.inst_pos.xz), camera.bloom_origin.z > 0.0);".to_string(),
+        ] {
+            assert!(src.contains(line.as_str()), "shader.wgsl is missing `{line}`");
+        }
     }
 
     #[test]

@@ -20324,6 +20324,7 @@ impl super::GameState {
             );
             camera_uniform.camera_pos[3] = if underwater { 1.0 } else { 0.0 };
             sky.apply(&mut camera_uniform, sky_brightness, clarity);
+            crate::camera::Sky::clouds(&mut camera_uniform, self.graphics.clouds);
             // Spec 39 — fog derived from the live render distance (fixes pop-in
             // when the render-distance dial moves); off pushes fog far away.
             camera_uniform.fog = if self.graphics.fog {

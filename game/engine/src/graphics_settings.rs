@@ -433,6 +433,12 @@ pub struct GraphicsSettings {
     /// with it on.
     #[serde(default = "default_smooth_light")]
     pub smooth_light: bool,
+    /// Spec 03 §6.3. The blocky cloud layer in the sky. Set when a preset is
+    /// applied (Potato off, Low and up on) but NOT part of preset equality; a
+    /// file with no key loads with it on. Read by the sky every frame, so it
+    /// changes with no reload.
+    #[serde(default = "default_clouds")]
+    pub clouds: bool,
     /// The Look: keep the classic procedural block tiles instead of the built-in
     /// look (`look_art`). A personal choice, not part of any preset. Off by default.
     /// BRIDGE: drop one release after the new look ships.
@@ -598,6 +604,10 @@ fn default_smooth_light() -> bool {
     true
 }
 
+fn default_clouds() -> bool {
+    true
+}
+
 fn default_online_port() -> u16 {
     DEFAULT_ONLINE_PORT
 }
@@ -709,6 +719,7 @@ impl GraphicsSettings {
             leaves_fast,
             contact_shading: !matches!(preset, GraphicsPreset::Potato | GraphicsPreset::Low),
             smooth_light: true,
+            clouds: !matches!(preset, GraphicsPreset::Potato),
             classic_look: false,
             auto_quality: false,
             // Comfort toggle — on for every preset (Phase-6 panel flips it).
@@ -770,6 +781,7 @@ impl GraphicsSettings {
         self.leaves_fast = p.leaves_fast;
         self.contact_shading = p.contact_shading;
         self.smooth_light = p.smooth_light;
+        self.clouds = p.clouds;
     }
 
     /// Choose how the window is shown. A windowed choice is also remembered as
@@ -794,7 +806,7 @@ impl GraphicsSettings {
     }
 
     /// Compare only the quality-load fields (everything except FOV + sensitivity).
-    /// Pixel budget, fast leaves, contact shading and smooth light are omitted. They are
+    /// Pixel budget, fast leaves, contact shading, smooth light and clouds are omitted. They are
     /// set when a preset is applied (first run, or the player picking it in
     /// settings) but are not what makes a profile that preset. So a file written
     /// before they existed keeps its label, and toggling Leaves: Fast on Low
@@ -1872,6 +1884,27 @@ mod tests {
         }
         // The dead `smooth_lighting` key of older files does not reach it.
         assert!(load_json(r#"{"smooth_lighting":false}"#).smooth_light);
+    }
+
+    #[test]
+    fn clouds_are_off_on_potato_on_elsewhere_and_on_for_older_profiles() {
+        for p in GraphicsPreset::ALL {
+            let mut s = GraphicsSettings::from_preset(p);
+            assert_eq!(s.clouds, p != GraphicsPreset::Potato, "{p:?}");
+            // A file written before the setting existed loads with clouds on.
+            let mut old = serde_json::to_value(&s).unwrap();
+            old.as_object_mut().unwrap().remove("clouds");
+            assert!(load_json(&old.to_string()).clouds, "{p:?}");
+            // Toggling keeps the preset label and survives a save; a preset puts it back.
+            s.clouds = !s.clouds;
+            let mut restored = load_json(&serde_json::to_string(&s).unwrap());
+            assert_eq!(restored.preset(), p, "{p:?}");
+            assert_eq!(restored.clouds, p == GraphicsPreset::Potato, "{p:?}");
+            restored.apply_preset(p);
+            assert_eq!(restored.clouds, p != GraphicsPreset::Potato, "{p:?}");
+        }
+        assert!(GraphicsSettings::default().clouds);
+        assert!(load_json("{}").clouds);
     }
 
     #[test]

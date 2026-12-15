@@ -5494,6 +5494,18 @@ pub fn draw_settings_panel(
             {
                 changed = true;
             }
+            // Spec 03 §6.3: the blocky cloud layer. The sky reads it every frame,
+            // so it changes with no reload.
+            if ui
+                .checkbox(&mut gfx.clouds, "Clouds")
+                .on_hover_text(
+                    "Draws drifting blocky clouds across the sky. Turn it off to help slower devices. \
+                     Every preset but Potato turns it on.",
+                )
+                .changed()
+            {
+                changed = true;
+            }
             if ui
                 .checkbox(&mut gfx.classic_look, "Classic look")
                 .on_hover_text("Shows the game's earlier block textures instead of the new ones.")

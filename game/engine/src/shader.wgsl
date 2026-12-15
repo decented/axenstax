@@ -117,10 +117,12 @@ fn bloom_grade_camera(c: vec3<f32>) -> vec3<f32> {
     return bloom_grade_level(c, bloom_camera_level());
 }
 
-// Grass sway amplitude (blocks at the plant's tip) by local level: none at or
-// below 0.3, gentle (0.035) at 0.6, a bit more (0.06) at 1.0.
+// Grass sway amplitude (blocks at the plant's tip) by local level: a small
+// baseline from day one (SWAY_BASE at 0.3 and below), gentle (0.035) at 0.6, a
+// bit more (0.06) at 1.0, so bloom still reads as more alive.
+const SWAY_BASE: f32 = 0.012;
 fn bloom_sway_amplitude(level: f32) -> f32 {
-    return 0.035 * smoothstep(0.3, 0.6, level) + 0.025 * smoothstep(0.6, 1.0, level);
+    return SWAY_BASE + (0.035 - SWAY_BASE) * smoothstep(0.3, 0.6, level) + 0.025 * smoothstep(0.6, 1.0, level);
 }
 
 // The renderer supplies the live horizon colour, including weather/lightning.
@@ -139,11 +141,12 @@ fn sky_horizon() -> vec3<f32> {
 //   sky term   = sky_shade(n) * clamp(sky * sun.w, LIGHT_FLOOR, 1)
 //   block term = BLOCK_LIGHT_COLOUR * min(block, 1) * face_shade(n)
 //   light      = per-channel max of the two
+//   colour     = torch_tone(texture) * light (torch_tone below)
 // The block term has no time input: a torch lights a room the same at noon and
 // midnight. (Until 2026-11-12 the channels were merged first and the merged
 // value scaled by sky_shade, so torchlight dimmed with the sun.) Branch-free.
 const SKY_AMBIENT_NIGHT: vec3<f32> = vec3<f32>(0.12, 0.13, 0.18);
-const SKY_AMBIENT_DAY: vec3<f32> = vec3<f32>(0.28, 0.29, 0.32);
+const SKY_AMBIENT_DAY: vec3<f32> = vec3<f32>(0.29, 0.29, 0.3);
 const SUN_COLOUR: vec3<f32> = vec3<f32>(1.0, 0.98, 0.9);
 const SUN_WEIGHT: f32 = 0.6;
 const LIGHT_FLOOR: f32 = 0.08;
@@ -202,6 +205,19 @@ fn carried_block(p: vec3<f32>, block_level: f32) -> f32 {
 
 fn block_term(n: vec3<f32>, block_level: f32) -> vec3<f32> {
     return BLOCK_LIGHT_COLOUR * (min(block_level, 1.0) * face_shade(n));
+}
+
+// Torch tone (CPU twin `world_light::torch_tone`): where the block term outshines
+// the sky's own light (no cave floor), pull the texture colour towards its
+// luminance, up to TORCH_DESATURATE where block light is all there is, so
+// torchlit grass reads warm olive-gold, not neon. 0 with no block light, so
+// daylight and unlit faces are untouched; no time input under cover.
+const TORCH_DESATURATE: f32 = 0.35;
+fn torch_tone(c: vec3<f32>, n: vec3<f32>, block_level: f32, sky_level: f32) -> vec3<f32> {
+    let sky = dot(sky_shade(n), LUMA) * clamp(sky_level * camera.sun_dir.w, 0.0, 1.0);
+    let block = dot(block_term(n, block_level), LUMA);
+    let dominance = clamp((block - sky) / max(block, 0.0001), 0.0, 1.0);
+    return mix(c, vec3<f32>(dot(c, LUMA)), TORCH_DESATURATE * dominance);
 }
 
 // The rule for a surface carrying the two raw channels (`light` = block,
@@ -294,6 +310,115 @@ fn sky_bank(ray: vec3<f32>, pixel: f32) -> f32 {
     return (1.0 - smoothstep(-pixel, pixel, edge)) * mix(0.23, 0.50, smoothstep(0.0, 0.038, p.y));
 }
 
+// ── The cloud layer (Spec 03 §6.3) ───────────────────────────────────────────
+// CPU twins and tests: `camera/sky.rs` (`cloud` module, `Sky::clouds`). The
+// Clouds setting rides in |cam_up.w|: CLOUDS_ON is added to the clarity there.
+// The layer is a slab CLOUD_DEPTH thick whose underside is at world y
+// CLOUD_BASE, or CLOUD_CLEARANCE above the eye if that is higher, so it never
+// comes down on a flyer and still gives a walker parallax. It is cut into
+// CLOUD_CELL-block cells, a hash of each cell and its 3 x 3 block deciding which
+// are filled, and drifts along +x by the shader clock (held by Reduce motion).
+// Sky pass only, so it is always behind terrain.
+const CLOUDS_ON: f32 = 2.0;
+const CLOUD_BASE: f32 = 160.0;
+const CLOUD_CLEARANCE: f32 = 40.0;
+const CLOUD_DEPTH: f32 = 4.0;
+const CLOUD_CELL: f32 = 12.0;
+const CLOUD_DRIFT: f32 = 0.6;
+const CLOUD_COVER: f32 = 0.34;
+const CLOUD_COVER_WET: f32 = 0.8;
+const CLOUD_STEPS: i32 = 6;
+
+fn cloud_hash(c: vec2<i32>) -> f32 {
+    var h = (bitcast<u32>(c.x) * 0x9E3779B1u) ^ (bitcast<u32>(c.y) * 0x85EBCA77u);
+    h = (h ^ (h >> 16u)) * 0x7feb352du;
+    h = (h ^ (h >> 15u)) * 0x846ca68bu;
+    h = h ^ (h >> 16u);
+    return f32(h & 0xFFFFu) / 65536.0;
+}
+
+// The cell's own hash plus its 3 x 3 block's, so clouds gather into banks.
+// Floor division in integers (a float divide may round a multiple of 3 down).
+fn cloud_filled(cell: vec2<f32>, threshold: f32) -> bool {
+    let i = vec2<i32>(cell);
+    let coarse = select(i / 3, (i - 2) / 3, i < vec2<i32>(0)) + vec2<i32>(7919, -7919);
+    return cloud_hash(i) + cloud_hash(coarse) < threshold;
+}
+
+// The threshold on that sum (two uniforms) that fills `cover` of the cells.
+fn cloud_threshold(cover: f32) -> f32 {
+    let p = clamp(cover, 0.0, 1.0);
+    return select(2.0 - sqrt(2.0 * (1.0 - p)), sqrt(2.0 * p), p <= 0.5);
+}
+
+// What an upward ray meets in the slab: x = 0 nothing, 1 an underside, 2 or 3 a
+// side facing x or z; yz = that side's normal (x, z); w = distance along the ray.
+fn cloud_hit(ray: vec3<f32>, threshold: f32) -> vec4<f32> {
+    let eye = camera.camera_pos.xyz;
+    let floor_y = max(CLOUD_BASE, eye.y + CLOUD_CLEARANCE);
+    let origin = eye.xz - vec2<f32>(camera.bloom_origin.w * CLOUD_DRIFT, 0.0);
+    let t0 = (floor_y - eye.y) / ray.y;
+    let t1 = (floor_y + CLOUD_DEPTH - eye.y) / ray.y;
+    let a = (origin + ray.xz * t0) / CLOUD_CELL;
+    let d = ray.xz * (t1 - t0) / CLOUD_CELL;
+    var cell = floor(a);
+    if (cloud_filled(cell, threshold)) {
+        return vec4<f32>(1.0, 0.0, 0.0, t0);
+    }
+    // Walk the cells the ray crosses on its way up through the slab.
+    let forward = d > vec2<f32>(0.0);
+    let dir = select(vec2<f32>(-1.0), vec2<f32>(1.0), forward);
+    let inv = 1.0 / max(abs(d), vec2<f32>(0.000001));
+    var next = select(a - cell, cell + 1.0 - a, forward) * inv;
+    for (var i = 0; i < CLOUD_STEPS; i = i + 1) {
+        let across_x = next.x < next.y;
+        let s = min(next.x, next.y);
+        if (s >= 1.0) {
+            break;
+        }
+        if (across_x) {
+            cell.x += dir.x;
+            next.x += inv.x;
+        } else {
+            cell.y += dir.y;
+            next.y += inv.y;
+        }
+        if (cloud_filled(cell, threshold)) {
+            let normal = select(vec2<f32>(0.0, -dir.y), vec2<f32>(-dir.x, 0.0), across_x);
+            return vec4<f32>(select(3.0, 2.0, across_x), normal, mix(t0, t1, s));
+        }
+    }
+    return vec4<f32>(0.0);
+}
+
+// Flat-shaded clouds over `colour`: sides the bright cream of a cloud top (a
+// sunward side brightest), undersides slightly darker; peach undersides and
+// warm sides at dawn and dusk, dim and cool at night; rain (low clarity) fills
+// more cells and greys them. Cells too small on screen to draw cleanly fade
+// out by their own projected size, and distance hazes them into the horizon.
+fn cloud_layer(colour: vec3<f32>, ray: vec3<f32>, clarity: f32, dusk: f32, horizon: vec3<f32>, pixel: f32) -> vec3<f32> {
+    let wet = 1.0 - clarity;
+    let hit = cloud_hit(ray, cloud_threshold(mix(CLOUD_COVER, CLOUD_COVER_WET, wet)));
+    if (hit.x == 0.0) {
+        return colour;
+    }
+    let height = max(CLOUD_BASE, camera.camera_pos.y + CLOUD_CLEARANCE) - camera.camera_pos.y;
+    let size = CLOUD_CELL * ray.y * ray.y / height;
+    let alpha = smoothstep(2.0 * pixel, 6.0 * pixel, size) * smoothstep(0.0, 0.25, clarity);
+    let sunward = max(dot(vec3<f32>(hit.y, 0.0, hit.z), normalize(camera.sun_dir.xyz)), 0.0);
+    // Cream #FAF5E6 and a darker underside #E3E4DD; peach #FBD9B5 and #F2B48C.
+    let side = vec3<f32>(0.955, 0.913, 0.791) * (0.88 + 0.12 * sunward) * select(1.0, 0.95, hit.x == 3.0);
+    let under = vec3<f32>(0.768, 0.776, 0.723);
+    let warm_side = vec3<f32>(0.965, 0.693, 0.462) * (0.88 + 0.12 * sunward);
+    let warm_under = vec3<f32>(0.888, 0.456, 0.262);
+    var face = select(mix(side, warm_side, dusk * 0.8), mix(under, warm_under, dusk), hit.x == 1.0);
+    face = mix(face, vec3<f32>(dot(face, LUMA) * 0.72), wet * 0.8);
+    let day = smoothstep(0.08, 0.6, camera.sun_dir.w);
+    face *= mix(vec3<f32>(0.06, 0.07, 0.1), vec3<f32>(1.0), day);
+    face = mix(face, horizon, 0.6 * (1.0 - smoothstep(0.1, 0.6, ray.y)));
+    return mix(colour, face, alpha);
+}
+
 // A pale cut edge, blue earthshine and two small stepped seas on the
 // illuminated side. The moon never reaches the pole, so north stays up.
 fn moon_colour(sky: vec3<f32>, ray: vec3<f32>, moon: vec3<f32>, pixel: f32) -> vec3<f32> {
@@ -319,7 +444,10 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     }
     let ray = in.ray / max(length(in.ray), 0.0001);
     let base = mix(in.horizon, in.zenith, smoothstep(0.0, 0.85, ray.y));
-    let clarity = abs(camera.cam_up.w);
+    // The Clouds setting rides on the clarity's magnitude (`Sky::clouds`).
+    let magnitude = abs(camera.cam_up.w);
+    let clouds = magnitude >= 1.5;
+    let clarity = select(magnitude, magnitude - CLOUDS_ON, clouds);
     if (clarity == 0.0) {
         return vec4<f32>(apply_user_brightness(base), 1.0);
     }
@@ -357,7 +485,9 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
                 colour = mix(colour, night, in.weights.y);
             }
         }
-        if (in.weights.w > 0.0 && ray.y > 0.12 && ray.y < 0.47) {
+        // The still distant banks are the sky with Clouds off (Potato); the
+        // cloud layer below replaces them when it is on.
+        if (!clouds && in.weights.w > 0.0 && ray.y > 0.12 && ray.y < 0.47) {
             let bank = sky_bank(ray, pixel) * in.weights.w;
             let cloud = mix(vec3<f32>(0.94, 0.96, 1.0), vec3<f32>(1.0, 0.59, 0.33), warmth);
             colour = mix(colour, cloud, bank * mix(0.20, 1.0, in.sun.y));
@@ -365,6 +495,12 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     }
     // Nothing to tint a fogged horizon, or any part of a submerged viewport.
     colour = mix(base, colour, clarity * smoothstep(0.0, 0.09, ray.y));
+    // Over the sun, moon and stars; after the cover fade, so rain greys the
+    // clouds rather than washing them out, until full cover takes the sky.
+    // Below 0.03 a cell is far under a pixel and fully faded anyway.
+    if (clouds && ray.y > 0.03) {
+        colour = cloud_layer(colour, ray, clarity, in.weights.x, in.horizon, pixel);
+    }
     return vec4<f32>(apply_user_brightness(colour), 1.0);
 }
 
@@ -460,16 +596,18 @@ fn vs_plant(in: PlantVertexInput) -> VertexOutput {
     var out: VertexOutput;
     var world = in.inst_pos + in.local * in.inst_size;
     // Living-world grass sway: the tip (local.y = 1) leans, the root stays put.
-    // Off with the grid off (headless / menu paths). Phase from the plant's
-    // own position so a meadow ripples rather than nodding in step.
-    if (camera.bloom_origin.z > 0.0) {
-        let amp = bloom_sway_amplitude(bloom_level_at(in.inst_pos.xz));
-        let t = camera.bloom_origin.w;
-        let ph = in.inst_pos.x * 0.7 + in.inst_pos.z * 0.45;
-        let lean = in.local.y * in.local.y * amp * in.inst_size.y;
-        world.x += lean * sin(t * 1.7 + ph);
-        world.z += lean * sin(t * 1.3 + ph * 1.3 + 1.7);
-    }
+    // Every plant sways a little from day one; the bloom term is added only
+    // where a grid is bound (level 0, the baseline alone, with the grid off).
+    // The clock is held at 0 by Reduce motion and on paths with no grid, so the
+    // plants then stand still. Phase from the plant's own position so a meadow
+    // ripples rather than nodding in step.
+    let level = select(0.0, bloom_level_at(in.inst_pos.xz), camera.bloom_origin.z > 0.0);
+    let amp = bloom_sway_amplitude(level);
+    let t = camera.bloom_origin.w;
+    let ph = in.inst_pos.x * 0.7 + in.inst_pos.z * 0.45;
+    let lean = in.local.y * in.local.y * amp * in.inst_size.y;
+    world.x += lean * sin(t * 1.7 + ph);
+    world.z += lean * sin(t * 1.3 + ph * 1.3 + 1.7);
     out.clip_position = camera.view_proj * vec4<f32>(world, 1.0);
     out.normal = vec3<f32>(0.0, 1.0, 0.0); // up-facing → even, never self-shadowed
     out.world_pos = world;
@@ -534,7 +672,7 @@ fn fs_plant(in: VertexOutput) -> @location(0) vec4<f32> {
     // The one light rule (Spec 03 §4.7), like fs_main. `light` is the block
     // channel and `sky_light` the sky channel; the normal is straight up
     // (vs_plant), so the block term is unshaded.
-    var lit = tex_color.rgb * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light);
+    var lit = torch_tone(tex_color.rgb, in.normal, carried_block(in.world_pos, in.light), in.sky_light) * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light);
     // The Blighted Crop (GREY_FLAG): ash grey, the lit colour's luminance
     // darkened a little, so it reads grey beside healthy crops by day and by
     // torchlight alike (greyed before the light, a torch would tint it warm).
@@ -721,7 +859,9 @@ fn shade_block(in: VertexOutput, tex_sample: vec4<f32>) -> vec4<f32> {
     // channel. Sky light dims with the day (sun.w) and is shaded by the sun;
     // block light keeps its warm colour and a fixed per-face shade at any hour.
     // A sealed cave with neither drops to the LIGHT_FLOOR, not to black.
-    let lit_normal = tex_color.rgb * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light) * in.contact;
+    // The torch tone reads the same block channel (the repeated carried_block is
+    // the same pure call; its loop is empty unless someone carries a light).
+    let lit_normal = torch_tone(tex_color.rgb, in.normal, carried_block(in.world_pos, in.light), in.sky_light) * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light) * in.contact;
     // Emissive sentinel: a vertex `light` > 1.5 marks a self-glowing part (a
     // torch's own faces, Satoshi's amulet, the GlowSquid; `Vertex::EMISSIVE`).
     // Render it mostly unlit so it glows even in a dim hut. All other geometry
@@ -854,7 +994,7 @@ fn fs_decal(in: VertexOutput) -> @location(0) vec4<f32> {
     // The one light rule (Spec 03 §4.7), the same as the wall under it. Since
     // 2026-11-12 the paper also takes the sun-and-ambient face shade, so in
     // daylight it darkens to match its wall instead of reading brighter.
-    return vec4<f32>(c.rgb * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light), c.a);
+    return vec4<f32>(torch_tone(c.rgb, in.normal, carried_block(in.world_pos, in.light), in.sky_light) * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light), c.a);
 }
 
 // The Gallery — hung painting. Samples the dedicated hi-res texture and lights
@@ -953,7 +1093,7 @@ fn fs_transparent(in: VertexOutput) -> @location(0) vec4<f32> {
     // Solid transparent surfaces receive the same two channels as terrain and
     // the same light rule (Spec 03 §4.7).
     let leaves = canopy_colour(in, tex_color.rgb);
-    let lit = bloom_grade(leaves * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light), in.world_pos.xz);
+    let lit = bloom_grade(torch_tone(leaves, in.normal, carried_block(in.world_pos, in.light), in.sky_light) * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light), in.world_pos.xz);
     let final_color = world_fog(lit, in.world_pos);
     return vec4<f32>(apply_user_brightness(final_color), tex_color.a);
 }
