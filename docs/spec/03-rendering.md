@@ -574,7 +574,7 @@ The style bible (palettes, drawing rules) is kept with the art sources in the pr
 - **Shading on top of the tiles** (second pass, 2026-12-15; in both looks, as it is shading):
   a slow colour drift over world x/z on plants, leaves, ground and rock (§4.7d), a warm sun
   and cool shade at the same noon luminance, golden at dawn and dusk (§4.7), and a height
-  haze that fades far low ground sooner than far peaks (§5.5).
+  haze that fades far low ground sooner than far peaks, outdoors only (§5.5).
 - **Judging changes:** the fixed picture set (`game_harness_look_shots`: Millrace start, a
   gorge stream, a forest edge, a torch-lit cave, a village at dusk, the Railway Station, at
   Potato and High) is shot before and after every look change.
@@ -863,8 +863,8 @@ cutout: entities, the first-person held item, framed sprites; §7.5a), `fs_plant
 (`Vertex.light`) and `sky` (`Vertex.sky_light`), each 0..1:
 
 ```text
-sky_shade(n) = (0.12, 0.13, 0.18) + (0.2716, 0.2917, 0.337)·b + key(sun)·b·max(n·sun, 0)·0.6
-key(sun)     = mix((1.0396, 0.9772, 0.8109), (1.2077, 0.942, 0.6642), 1 − smoothstep(0.05, 0.35, sun.y))
+sky_shade(n) = (0.12, 0.13, 0.18) + (0.2845, 0.2905, 0.3111)·b + key(sun)·b·max(n·sun, 0)·0.6
+key(sun)     = mix((1.0508, 0.9773, 0.7776), (1.2077, 0.942, 0.6642), 1 − smoothstep(0.05, 0.35, sun.y))
                while the sun is the light; the moon's (1.0, 0.98, 0.9) at night (warm sun, below)
 sky_term     = sky_shade(n) · clamp(sky·b, 0.08, 1)
 block_term   = (1.0, 0.9, 0.7) · min(block, 1) · face(n)
@@ -890,31 +890,33 @@ colour       = tone(texture) · light · contact → emissive mix → bloom grad
   (`shade_block`), `fs_plant`, `fs_decal` and `fs_transparent` take it; `fs_water` (a fixed
   tint, §4.7b) and `fs_avatar` (skins) do not. Each call passes the same `carried_block(...)`
   as the rule (a pure call; its loop is empty unless someone carries a light).
-- **Warm sun, cool shade (The Look, 2026-12-15, second pass).** Sunlit faces lean warm and
-  shaded faces lean cool, so form reads from colour as well as brightness, with noon no
-  brighter or darker. The sun's colour went from (1.0, 0.98, 0.9) to (1.0, 0.94, 0.78) and the
-  daytime ambient gain from (0.29, 0.29, 0.30) to (0.27, 0.29, 0.335), each then scaled so its
-  luminance is the old one's (0.9785 and 0.2907): `SUN_COLOUR` = (1.0396, 0.9772, 0.8109),
-  `SKY_AMBIENT_DAY` = (0.2716, 0.2917, 0.337). (The sun was first set at (1.0, 0.94, 0.80); with
-  the night ambient's blue always under the day's, a face turned straight to the noon sun
-  then came out a hair bluer than red, so its blue was taken down to 0.78.) Only the hue of the ambient term moves, so leaf
-  sides, which the ambient lights most, get no darker. A low sun turns golden: its colour mixes
-  towards `SUN_LOW` = (1.0, 0.78, 0.55) scaled to the sun's luminance, (1.2077, 0.942, 0.6642), by
-  `1 − smoothstep(0.05, 0.35, y)` of the unit light direction, so dawn and dusk faces glow
-  without brightening. Night is untouched: while the moon is the light (the sign bit of the
-  clarity in `cam_up.w`, `camera::Sky::apply`; the bit, so a clarity of −0 still counts) the
-  key light is `MOON_COLOUR` (1.0, 0.98, 0.9), the old sun colour, never golden. The night
-  ambient is unchanged. History: the ambient gain was (0.28, 0.29, 0.32) until earlier on
-  2026-12-15, when shade read blue, then the neutral (0.29, 0.29, 0.30).
-  **Leaves take half the shift.** In the forest-edge shots the whole cool shift read leaf
-  sides bluer than the Cider Hill tile (blue over red up 5 to 17% on side faces at the same
-  luminance), so leaves light with `SKY_AMBIENT_DAY_LEAF` = (0.2808, 0.2909, 0.3185), half way
-  between the neutral ambient and `SKY_AMBIENT_DAY`, at the same luminance. `ambient_day(tex_layer)`
-  picks it for the leaves layers (oak 8, rubber 192, birch to dark oak 421 to 425) in
-  `shade_block` and `fs_transparent`, through `world_light_with` / `sky_term_with` /
-  `sky_shade_with` (the plain `world_light`, `sky_term` and `sky_shade` pass
-  `SKY_AMBIENT_DAY`). The torch tone keeps `sky_shade`: it reads only luminance, which the two
-  share. CPU twin: `world_light::ambient_day`, `sky_shade_with`, `LEAF_LAYERS`.
+- **Warm sun, cool shade (The Look, 2026-12-15, second pass, revised after blind look
+  round 4).** Sunlit faces lean warm and shaded faces lean gently cool, so form reads from
+  colour as well as brightness, with noon no brighter or darker. `SUN_COLOUR` is (1.0, 0.93,
+  0.74) scaled to the luminance of the old (1.0, 0.98, 0.9) (0.9785): (1.0508, 0.9773, 0.7776).
+  `SKY_AMBIENT_DAY` is the neutral (0.29, 0.29, 0.30) moved three tenths of the way to
+  (0.27, 0.29, 0.335), (0.284, 0.29, 0.3105), scaled to the neutral's luminance (0.2907):
+  (0.2845, 0.2905, 0.3111). Every face takes the same ambient, leaves included. Only the hue of
+  the two terms moves, so nothing gets darker. **The measured target** (CPU twin test
+  `sunlit_grass_reads_warmer_than_before_and_shade_only_gently_cooler`), against the rule at
+  a58ee336 (ambient (0.29, 0.29, 0.30), sun (1.0, 0.98, 0.9)), on grass in the open (sky 1)
+  at the look harness's morning (9000) and noon (12000): the top face and the side face turned
+  most to the sun are at least 4% redder over blue (measured: top +5.7% and +8.2%, sun side
+  +6.6% and +5.0%), the luminance of each within 1% (it is unchanged); a face turned from
+  the sun is at most 4% bluer over red (+3.3% and +3.7%). A low sun turns golden: its colour
+  mixes towards `SUN_LOW` = (1.0, 0.78, 0.55) scaled to the sun's luminance, (1.2077, 0.942,
+  0.6642), by `1 − smoothstep(0.05, 0.35, y)` of the unit light direction, so dawn and dusk
+  faces glow without brightening. Night is untouched: while the moon is the light (the sign
+  bit of the clarity in `cam_up.w`, `camera::Sky::apply`; the bit, so a clarity of −0 still
+  counts) the key light is `MOON_COLOUR` (1.0, 0.98, 0.9), the old sun colour, never golden.
+  The night ambient is unchanged. History: the ambient gain was (0.28, 0.29, 0.32) until
+  earlier on 2026-12-15, when shade read blue, then the neutral (0.29, 0.29, 0.30). The first
+  version of this pass set the sun at (1.0, 0.94, 0.78) and the ambient at the whole shift,
+  (0.2716, 0.2917, 0.337), with leaves on a half-shift ambient of their own
+  (`SKY_AMBIENT_DAY_LEAF`, `ambient_day`); a blind look round read it cooler than before,
+  not warmer (lit grass less yellow, shaded stone and earth bluer), so the sun was warmed and
+  the ambient shift cut for every face. (Even half the whole shift lets a face turned from the
+  noon sun go 6% bluer over red, past the 4% allowed, hence three tenths.)
 
 - **Contact.** `shade_block` multiplies by the interpolated corner factor (§4.4).
   The factor is 1 on all other surfaces and when the option is off.
@@ -941,10 +943,10 @@ colour       = tone(texture) · light · contact → emissive mix → bloom grad
   keeps its luma; the tone leaves every face with no block light, and a noon top face by a
   torch, untouched; a covered torchlit room has one tone at noon and midnight; noon luminance of
   `sky_shade` on all six faces is within 1% of the rule before the warm sun; at noon a face turned to
-  the sun has red over blue and a shaded face blue over red, both further than before; a low sun's
-  colour turns golden at constant luminance and the moon's never changes; leaves' ambient is
-  half way between the old and new at the same luminance, and every atlas leaves layer takes
-  it; a drift guard checks that
+  the sun has red over blue and a shaded face blue over red, both further than before; lit
+  grass at morning and noon is at least 4% redder over blue than at a58ee336 on the top and
+  sun-facing side at the same luminance, and shade at most 4% bluer over red; a low sun's
+  colour turns golden at constant luminance and the moon's never changes; a drift guard checks that
   `shader.wgsl` carries the same constants and tone, that four fragment paths call it, and
   that no fragment function keeps the old merged form.
 
@@ -1117,10 +1119,16 @@ checks the shader's lines word for word.
   (`drift_hash`, the cell-hash multipliers on a 2-D lattice, -1..1 from the low 16 bits) on a
   48-block lattice (`DRIFT_CELL`), smoothstep bilinear, plus a second octave on 19 blocks
   (`DRIFT_CELL_FINE`, its own salt) at half weight, the sum divided by 1.5, so -1..1. It is read
-  at the fragment's world x/z, so it never moves with the camera.
+  at the fragment's world x/z, so it never moves with the camera. **Zero-mean** (revised after
+  blind look round 4, where the plain value noise averaged a little negative over the views
+  and the field read cooler on the whole): a lattice point's value (`drift_value`) is the
+  hash of its 2 x 2 block, negated on the block's odd diagonal (`(x ^ z) & 1`), so every row
+  pair and column pair of a block cancels and a 512-block patch averages to zero within a
+  hundredth of the field's range in both octaves.
 - **Plants and leaves** (grass top and its variants, grass side, tall grass and its two tufts,
   every leaves layer: oak, rubber, birch, spruce, jungle, acacia, dark oak) gain
-  `d · DRIFT_GREEN · texel.g`, `DRIFT_GREEN` = (0.045, 0.02, -0.035): +d a warmer yellow-green,
+  `d · DRIFT_GREEN · texel.g`, `DRIFT_GREEN` = (0.045, 0.02, -0.02) (blue -0.035 until the
+  round-4 revision): +d a warmer yellow-green,
   −d a cooler blue-green. Weighting by the texel's own green (as `canopy_colour` weights its
   season shift) keeps browns, the grass side's earth and flowers almost still. It goes on
   before the canopy season shift.
@@ -1139,6 +1147,9 @@ checks the shader's lines word for word.
   below 32 (`DRIFT_PLANT_LOW` 0x0380010C, `DRIFT_ROCK_LOW` 0x3C007023) and five compares for
   the plant layers above. No texture reads, layers or uniforms.
 - **Tests** (`world_light::drift`): the hash averages to about 0 and the field stays in -1..1;
+  each 2 x 2 block of lattice points sums to zero; the mean blue (and every channel) of a
+  512-block grass patch, every block sampled, moves under 0.2% at six places from the origin
+  to 40,000 blocks out;
   the mean colour of a 2048-block patch of grass, leaves and stone moves under 0.5% per
   channel; neighbouring blocks differ by under 0.5% in luminance and under 0.005 in any linear
   channel; blocks 48 apart can differ by more than 1.2 in drift (most of its -1..1 range); rock
@@ -1416,23 +1427,35 @@ brightness for seamless horizon blending.
 **Height haze (The Look, 2026-12-15).** Distance fog alone fades a far valley and a far peak
 alike. Aerial haze fades far, low ground into the fog colour sooner, so valleys read deep and
 mountains stand out. In `world_fog`, on land only (never under water; the water surface keeps
-its own `fog.zw` fog):
+its own `fog.zw` fog), and outdoors only (`sky` is the surface's own sky channel, 0..1):
 
 ```text
-haze  = 0.35 · smoothstep(fog_start · 0.35, fog_end, d) · (1 − smoothstep(SEA + 4, SEA + 56, y))
+haze  = 0.22 · smoothstep(fog_start · 0.35, fog_end, d) · (1 − smoothstep(SEA + 4, SEA + 56, y))
+             · smoothstep(0.3, 0.8, sky)
 fog   = max(clamp((d − fog_start) / (fog_end − fog_start)), haze)
 ```
 
-`HAZE_MAX` 0.35, `HAZE_START` 0.35, `HAZE_LOW` 4, `HAZE_HIGH` 56, and `HAZE_SEA` 62, which is
+**Outdoors only** (revised after blind look round 4): in the first version (`HAZE_MAX` 0.35,
+no sky factor) a cave's far end glowed pale blue-grey and competed with its torches, so the
+haze now scales with `smoothstep(HAZE_SKY_FROM 0.3, HAZE_SKY_TO 0.8, sky)` and caves, rooms
+and overhangs take none; `HAZE_MAX` fell to 0.22 at the same time. `world_fog(lit, pos, sky)`
+takes the raw channel: `shade_block`, `fs_plant` and `fs_transparent` pass `in.sky_light`;
+`fs_avatar`'s is scaled by the day on the CPU, so it passes
+`min(sky_light / max(sun.w, 0.05), 1)`. The haze has no time input and the fog distances come
+from the render distance alone, so it is the same share by day and at dusk (a dusk view can
+still read hazier, because the horizon colour it mixes into is then bright against darker land).
+
+`HAZE_MAX` 0.22, `HAZE_START` 0.35, `HAZE_LOW` 4, `HAZE_HIGH` 56, and `HAZE_SEA` 62, which is
 `biome::SEA_LEVEL` (a test holds the two equal). It mixes into the same sky-graded
 `sky_horizon()` as the land fog, so the haze matches the horizon. Its span is fog-based, so
 fog off (both ends near 1e9) turns it off too. Every surface that fogs through `world_fog`
 takes it: `fs_main`/`fs_main_cutout` (`shade_block`), `fs_plant`, `fs_transparent` and
 `fs_avatar`; the clouds keep their own distance fade. At the High preset (128/160) the haze
-starts 45 blocks out and reaches 0.35 at 160 on ground at or below y 66, and none above
+starts 45 blocks out and reaches 0.22 at 160 on open ground at or below y 66, and none above
 y 118. CPU twin and tests: `world_light/haze.rs` (low far ground fades sooner than a peak, near
-and high ground take none, fog off leaves it off, the shader lines match and the underwater
-fog returns first).
+and high ground take none, a sky channel at or below 0.3 takes none and the haze rises with
+it, the haze line reads no time, fog off leaves it off, the shader lines match and the
+underwater fog returns first).
 
 ### 5.5a Frame pacing & FPS cap (Spec 39 Phase 6, A3)
 

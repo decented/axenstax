@@ -40,8 +40,11 @@
 //! height of [`SUN_LOW_TO`]); the moon keeps the old neutral [`MOON_COLOUR`]. The
 //! shader tells the two apart by the sign bit of the sky clarity it carries in
 //! `cam_up.w` (`camera::Sky::apply`); here it is the `sun_up` argument.
-//! Leaves take half the ambient's cool shift ([`SKY_AMBIENT_DAY_LEAF`],
-//! [`ambient_day`]), so leaf sides don't read bluer than their tile.
+//! Revised the same day after a blind look round read the first pick cooler,
+//! not warmer: the ambient keeps only three tenths of its first cool shift, on
+//! every face (leaves included), and the sun leans further warm, so a sunlit top
+//! or side face is at least 4% redder over blue than before the pass and a face
+//! turned from the sun at most 4% bluer over red.
 //!
 //! The colour drift and the height haze, the other two parts of that pass, are
 //! in [`drift`] and [`haze`].
@@ -61,16 +64,19 @@ pub mod haze;
 
 /// The shade's ambient part at night (`sun.w` = 0).
 pub const SKY_AMBIENT_NIGHT: [f32; 3] = [0.12, 0.13, 0.18];
-/// What the ambient part gains per unit of `sun.w`: (0.27, 0.29, 0.335) scaled
-/// to the luminance of the neutral (0.29, 0.29, 0.30) it replaced (0.2907), so
-/// shade leans cool without getting darker. Earlier on 2026-12-15 it was the
-/// neutral one; before that (0.28, 0.29, 0.32).
-pub const SKY_AMBIENT_DAY: [f32; 3] = [0.2716, 0.2917, 0.337];
-/// The sun's colour at full brightness: (1.0, 0.94, 0.78) scaled to the luminance
-/// of the (1.0, 0.98, 0.9) it replaced (0.9785). (The first pick, (1.0, 0.94, 0.80),
-/// left a face turned straight to the noon sun a hair bluer than red, because the
-/// night ambient's blue is always under the day's.)
-pub const SUN_COLOUR: [f32; 3] = [1.0396, 0.9772, 0.8109];
+/// What the ambient part gains per unit of `sun.w`: the neutral (0.29, 0.29,
+/// 0.30) moved three tenths of the way to (0.27, 0.29, 0.335), (0.284, 0.29,
+/// 0.3105), scaled to the neutral's luminance (0.2907), so shade leans gently
+/// cool without getting darker. The whole shift, (0.2716, 0.2917, 0.337), read
+/// too blue in a blind look round (2026-12-15), and even half of it lets a face
+/// turned from the noon sun go 6% bluer over red, past the 4% the revision
+/// allows. Before 2026-12-15 the neutral one; before that (0.28, 0.29, 0.32).
+pub const SKY_AMBIENT_DAY: [f32; 3] = [0.2845, 0.2905, 0.3111];
+/// The sun's colour at full brightness: (1.0, 0.93, 0.74) scaled to the luminance
+/// of the (1.0, 0.98, 0.9) it replaced (0.9785). The first revision's
+/// (1.0, 0.94, 0.78) left the lit grass no warmer than before once the ambient
+/// had cooled.
+pub const SUN_COLOUR: [f32; 3] = [1.0508, 0.9773, 0.7776];
 /// The colour a low sun turns towards: (1.0, 0.78, 0.55) scaled to the luminance
 /// of [`SUN_COLOUR`], so dawn and dusk faces go golden, not brighter.
 pub const SUN_LOW: [f32; 3] = [1.2077, 0.942, 0.6642];
@@ -81,21 +87,6 @@ pub const SUN_LOW_FROM: f32 = 0.05;
 pub const SUN_LOW_TO: f32 = 0.35;
 /// The moon's light colour, the sun's before 2026-12-15 (night is untouched).
 pub const MOON_COLOUR: [f32; 3] = [1.0, 0.98, 0.9];
-/// The day ambient for leaves: half way between the neutral (0.29, 0.29, 0.30)
-/// and [`SKY_AMBIENT_DAY`], the same luminance, so leaf sides, which the ambient
-/// lights most, take half the cool shift (the forest-edge shots read them bluer
-/// than their tile with the whole shift).
-pub const SKY_AMBIENT_DAY_LEAF: [f32; 3] = [0.2808, 0.2909, 0.3185];
-/// The leaves layers that take [`SKY_AMBIENT_DAY_LEAF`] (`shader.wgsl` `ambient_day`).
-pub const LEAF_LAYERS: [u32; 7] = [
-    crate::block::TEX_OAK_LEAVES,
-    crate::block::TEX_RUBBER_LEAVES,
-    crate::block::TEX_BIRCH_LEAVES,
-    crate::block::TEX_SPRUCE_LEAVES,
-    crate::block::TEX_JUNGLE_LEAVES,
-    crate::block::TEX_ACACIA_LEAVES,
-    crate::block::TEX_DARK_OAK_LEAVES,
-];
 /// How much the direct sun adds on a face turned to it.
 pub const SUN_WEIGHT: f32 = 0.6;
 /// The lowest sky level a face shows (a sealed cave is not pitch black).
@@ -151,22 +142,11 @@ pub fn key_light_colour(l: Vec3, sun_up: bool) -> Vec3 {
     v3(SUN_COLOUR).lerp(v3(SUN_LOW), low)
 }
 
-/// The day ambient for texture layer `layer` (`shader.wgsl` `ambient_day`; the
-/// shader masks the layer's low 16 bits first).
-pub fn ambient_day(layer: u32) -> [f32; 3] {
-    if LEAF_LAYERS.contains(&layer) { SKY_AMBIENT_DAY_LEAF } else { SKY_AMBIENT_DAY }
-}
-
 /// The sun-and-ambient shade of a face with normal `n` (`shader.wgsl` `sky_shade`).
 /// `sun_dir` need not be normalised; `brightness` is `sun.w`; `sun_up` is false
 /// while the moon is the light (`camera::sun_is_up`).
 pub fn sky_shade(n: Vec3, sun_dir: Vec3, brightness: f32, sun_up: bool) -> Vec3 {
-    sky_shade_with(n, sun_dir, brightness, sun_up, SKY_AMBIENT_DAY)
-}
-
-/// [`sky_shade`] with the day ambient `day` (`shader.wgsl` `sky_shade_with`).
-pub fn sky_shade_with(n: Vec3, sun_dir: Vec3, brightness: f32, sun_up: bool, day: [f32; 3]) -> Vec3 {
-    let ambient = v3(SKY_AMBIENT_NIGHT) + v3(day) * brightness;
+    let ambient = v3(SKY_AMBIENT_NIGHT) + v3(SKY_AMBIENT_DAY) * brightness;
     let l = sun_dir.normalize();
     let ndotl = n.dot(l).max(0.0);
     ambient + key_light_colour(l, sun_up) * brightness * ndotl * SUN_WEIGHT
@@ -500,10 +480,17 @@ mod tests {
         }
     }
 
+    /// The day ambient and the sun before the warm-sun change (a58ee336), the
+    /// "before" the revision is measured against.
+    const BEFORE_AMBIENT_DAY: Vec3 = Vec3::new(0.29, 0.29, 0.30);
+    const BEFORE_SUN: Vec3 = Vec3::new(1.0, 0.98, 0.9);
+    /// The look harness's morning clock (`test_game_harness/tests/look_shots.rs`).
+    const MORNING: u32 = 9000;
+
     /// The shade before the warm-sun change (2026-12-15), for the tests that pin it.
     fn old_shade(n: Vec3, dir: Vec3, b: f32) -> Vec3 {
-        let ambient = v3(SKY_AMBIENT_NIGHT) + Vec3::new(0.29, 0.29, 0.30) * b;
-        ambient + Vec3::new(1.0, 0.98, 0.9) * b * n.dot(dir.normalize()).max(0.0) * SUN_WEIGHT
+        let ambient = v3(SKY_AMBIENT_NIGHT) + BEFORE_AMBIENT_DAY * b;
+        ambient + BEFORE_SUN * b * n.dot(dir.normalize()).max(0.0) * SUN_WEIGHT
     }
 
     #[test]
@@ -514,8 +501,8 @@ mod tests {
             assert!((new - old).abs() < 0.01 * old, "normal {n}: luma {new} vs {old}");
         }
         // Each colour keeps the luminance of the one it replaced.
-        assert!((luma(v3(SUN_COLOUR)) - luma(Vec3::new(1.0, 0.98, 0.9))).abs() < 1e-3);
-        assert!((luma(v3(SKY_AMBIENT_DAY)) - luma(Vec3::new(0.29, 0.29, 0.30))).abs() < 1e-3);
+        assert!((luma(v3(SUN_COLOUR)) - luma(BEFORE_SUN)).abs() < 1e-3);
+        assert!((luma(v3(SKY_AMBIENT_DAY)) - luma(BEFORE_AMBIENT_DAY)).abs() < 1e-3);
         assert!((luma(v3(SUN_LOW)) - luma(v3(SUN_COLOUR))).abs() < 1e-3);
     }
 
@@ -535,31 +522,42 @@ mod tests {
         assert_eq!(SKY_AMBIENT_NIGHT, [0.12, 0.13, 0.18]);
     }
 
+    /// The revision's measured target (look round 4): on lit grass in the open
+    /// (sky 1) at the harness's morning and noon, the top face and the side face
+    /// turned most to the sun are at least 4% redder over blue than before the
+    /// warm-sun change, at the same luminance (within 1%); a face turned from the
+    /// sun is at most 4% bluer over red (cool shade, gently).
     #[test]
-    fn leaf_sides_take_half_the_cool_shift_at_the_same_luminance() {
-        let neutral = Vec3::new(0.29, 0.29, 0.30);
-        let (full, leaf) = (v3(SKY_AMBIENT_DAY), v3(SKY_AMBIENT_DAY_LEAF));
-        assert!((luma(leaf) - luma(neutral)).abs() < 1e-3, "{leaf}");
-        assert!(((leaf - (neutral + full) * 0.5).abs().max_element()) < 1e-3, "half way: {leaf}");
-        let (dir, b, up) = sun(NOON);
-        let shade = sky_shade(-dir, dir, b, up);
-        let leaf_shade = sky_shade_with(-dir, dir, b, up, SKY_AMBIENT_DAY_LEAF);
-        let old = old_shade(-dir, dir, b);
-        let hue = |c: Vec3| c.z / c.x;
-        assert!(hue(old) < hue(leaf_shade) && hue(leaf_shade) < hue(shade), "{old} {leaf_shade} {shade}");
-        assert!((luma(leaf_shade) - luma(old)).abs() < 0.01 * luma(old), "no darker");
-        for layer in LEAF_LAYERS {
-            assert_eq!(ambient_day(layer), SKY_AMBIENT_DAY_LEAF, "layer {layer}");
-        }
-        for layer in [0, 2, 3, 9, 103, 420, 426] {
-            assert_eq!(ambient_day(layer), SKY_AMBIENT_DAY, "layer {layer}");
-        }
-        // Every leaves layer in the atlas is one.
-        for (i, key) in crate::texture_registry::texture_keys().iter().enumerate() {
-            if key.starts_with("blocks/") && key.ends_with("_leaves") {
-                assert!(LEAF_LAYERS.contains(&(i as u32)), "{key}");
+    fn sunlit_grass_reads_warmer_than_before_and_shade_only_gently_cooler() {
+        for t in [MORNING, NOON] {
+            let (dir, b, up) = sun(t);
+            let l = dir.normalize();
+            let sides = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z];
+            let toward = sides.into_iter().max_by(|p, q| p.dot(l).total_cmp(&q.dot(l))).unwrap();
+            let away = -toward;
+            assert!(toward.dot(l) > 0.3 && away.dot(l) < 0.0, "time {t}: {toward} faces the sun");
+            let before = |n: Vec3| GRASS * old_shade(n, dir, b) * b.clamp(LIGHT_FLOOR, 1.0);
+            let now = |n: Vec3| lit_colour(GRASS, n, 0.0, 1.0, dir, b, up);
+            for (name, n) in [("top", Vec3::Y), ("sun side", toward)] {
+                let (new, old) = (now(n), before(n));
+                let warmer = (new.x / new.z) / (old.x / old.z) - 1.0;
+                let lum = luma(new) / luma(old) - 1.0;
+                eprintln!("time {t} {name} {n}: r/b {:+.2}%, luma {:+.3}%", warmer * 100.0, lum * 100.0);
+                assert!(warmer >= 0.04, "time {t} {name}: r/b up only {warmer}");
+                assert!(lum.abs() < 0.01, "time {t} {name}: luma moved {lum}");
             }
+            let (new, old) = (now(away), before(away));
+            let cooler = (new.z / new.x) / (old.z / old.x) - 1.0;
+            let lum = luma(new) / luma(old) - 1.0;
+            eprintln!("time {t} away {away}: b/r {:+.2}%, luma {:+.3}%", cooler * 100.0, lum * 100.0);
+            assert!(cooler > 0.0 && cooler <= 0.04, "time {t} away: b/r moved {cooler}");
+            assert!(lum.abs() < 0.01, "time {t} away: luma moved {lum}");
         }
+        // The ambient is the neutral moved three tenths of the way to the first
+        // revision's (0.27, 0.29, 0.335), at the neutral's luminance.
+        let towards = BEFORE_AMBIENT_DAY.lerp(Vec3::new(0.27, 0.29, 0.335), 0.3);
+        let scaled = towards * (luma(BEFORE_AMBIENT_DAY) / luma(towards));
+        assert!((v3(SKY_AMBIENT_DAY) - scaled).abs().max_element() < 1e-3, "{scaled}");
     }
 
     #[test]
@@ -607,9 +605,6 @@ mod tests {
             format!("const SUN_LOW_FROM: f32 = {SUN_LOW_FROM:?};"),
             format!("const SUN_LOW_TO: f32 = {SUN_LOW_TO:?};"),
             format!("const MOON_COLOUR: vec3<f32> = {};", vec3(MOON_COLOUR)),
-            format!("const SKY_AMBIENT_DAY_LEAF: vec3<f32> = {};", vec3(SKY_AMBIENT_DAY_LEAF)),
-            "let leaf = (layer == 8u) | (layer == 192u) | ((layer - 421u) < 5u);".to_string(),
-            "return select(SKY_AMBIENT_DAY, SKY_AMBIENT_DAY_LEAF, leaf);".to_string(),
             // The key light, as `key_light_colour` and `sky_shade` do it.
             "let night = (bitcast<u32>(camera.cam_up.w) >> 31u) == 1u;".to_string(),
             "let low = 1.0 - smoothstep(SUN_LOW_FROM, SUN_LOW_TO, l.y);".to_string(),
@@ -649,15 +644,13 @@ mod tests {
             assert!(!src.contains(old), "shader.wgsl still merges the channels the old way: `{old}`");
         }
         // Every fragment function that lights a world surface goes through the rule.
-        assert!(src.matches("world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light)").count() >= 3);
-        // Terrain and transparent solids (leaves) take the layer's day ambient.
-        assert_eq!(
-            src.matches("world_light_with(in.normal, carried_block(in.world_pos, in.light), in.sky_light, ambient_day(in.tex_layer))").count(),
-            2
-        );
+        assert!(src.matches("world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light)").count() >= 4);
+        // Every face takes the one day ambient (no separate leaf ambient since the
+        // round-4 revision).
+        assert!(!src.contains("SKY_AMBIENT_DAY_LEAF") && !src.contains("world_light_with("));
         // Terrain, plants, decals and transparent solids take the torch tone first,
         // with the same block channel; water and avatars do not.
-        assert_eq!(src.matches(", in.normal, carried_block(in.world_pos, in.light), in.sky_light) * world_light").count(), 4);
+        assert_eq!(src.matches(", in.normal, carried_block(in.world_pos, in.light), in.sky_light) * world_light(").count(), 4);
         // ...and so does the water's block term and the avatar's block level.
         assert!(
             src.contains("WATER_COLOUR * ripple * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light)"),

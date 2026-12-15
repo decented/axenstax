@@ -169,6 +169,6 @@ mod tests {
         for old in ["vec3<f32>(0.1, 0.3, 0.6)", "vec3<f32>(0.4, 0.6, 0.9)", "fog_start = 16.0;"] {
             assert!(!src.contains(old), "shader.wgsl still has `{old}`");
         }
-        assert!(src.matches("world_fog(lit, in.world_pos)").count() >= 4, "plant, block, avatar, transparent");
+        assert!(src.matches("world_fog(lit, in.world_pos, ").count() >= 4, "plant, block, avatar, transparent");
     }
 }

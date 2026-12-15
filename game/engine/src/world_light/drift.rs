@@ -9,6 +9,12 @@
 //!   [`DRIFT_CELL`]-block lattice, bilinear with smoothstep, plus a second octave
 //!   on [`DRIFT_CELL_FINE`] blocks at half weight, normalised to -1..=1. It is
 //!   read at the world position, so it never moves with the camera.
+//!   Zero-mean by construction (revised after blind look round 4, where the
+//!   plain value noise averaged a little negative over the views, so the field
+//!   read cooler on the whole): each 2 x 2 block of lattice points shares one
+//!   hashed value with alternating signs ([`value`]), so every row pair and
+//!   column pair of a block cancels and a large patch averages to zero in both
+//!   octaves.
 //! - **Plants and leaves** ([`PLANT_LAYERS`]: grass top and side, tall grass and
 //!   its tufts, every leaves layer) gain `d * DRIFT_GREEN` times the texel's own
 //!   green (as `canopy_colour` weights its shift), before the canopy season shift,
@@ -33,8 +39,9 @@ pub const DRIFT_CELL: f32 = 48.0;
 pub const DRIFT_CELL_FINE: f32 = 19.0;
 /// Hash salt of the fine octave, so its lattice values are not the broad one's.
 pub const DRIFT_FINE_SALT: u32 = 0x9E37_79B9;
-/// What a plant texel gains per unit of drift, times its own green.
-pub const DRIFT_GREEN: [f32; 3] = [0.045, 0.02, -0.035];
+/// What a plant texel gains per unit of drift, times its own green. The blue
+/// term was -0.035 until the round-4 revision.
+pub const DRIFT_GREEN: [f32; 3] = [0.045, 0.02, -0.02];
 /// A ground or rock texel's brightness change per unit of drift.
 pub const DRIFT_ROCK: f32 = 0.04;
 /// How far along x the ground and rock read the field.
@@ -108,16 +115,23 @@ pub fn hash(c: IVec2, salt: u32) -> f32 {
     (h & 0xFFFF) as f32 * (2.0 / 65535.0) - 1.0
 }
 
+/// A lattice point's value (`shader.wgsl` `drift_value`): the hash of its 2 x 2
+/// block, negated on the block's odd diagonal, so each block sums to zero.
+pub fn value(c: IVec2, salt: u32) -> f32 {
+    let sign = 1 - 2 * ((c.x ^ c.y) & 1);
+    hash(IVec2::new(c.x >> 1, c.y >> 1), salt) * sign as f32
+}
+
 /// One octave: smoothstep-bilinear value noise on a `cell`-block lattice.
 pub fn octave(xz: Vec2, cell: f32, salt: u32) -> f32 {
     let p = xz / cell;
     let i = p.floor().as_ivec2();
     let f = p - p.floor();
     let s = f * f * (Vec2::splat(3.0) - 2.0 * f);
-    let a = hash(i, salt);
-    let b = hash(i + IVec2::new(1, 0), salt);
-    let c = hash(i + IVec2::new(0, 1), salt);
-    let d = hash(i + IVec2::new(1, 1), salt);
+    let a = value(i, salt);
+    let b = value(i + IVec2::new(1, 0), salt);
+    let c = value(i + IVec2::new(0, 1), salt);
+    let d = value(i + IVec2::new(1, 1), salt);
     let lerp = |p: f32, q: f32, t: f32| p + (q - p) * t;
     lerp(lerp(a, b, s.x), lerp(c, d, s.x), s.y)
 }
@@ -168,6 +182,47 @@ mod tests {
             let d = drift(p + Vec2::splat(0.37));
             assert!((-1.0..=1.0).contains(&d), "{p}: {d}");
         }
+    }
+
+    #[test]
+    fn each_block_of_lattice_points_sums_to_zero() {
+        for salt in [0, DRIFT_FINE_SALT] {
+            for bx in -40..40 {
+                for bz in -40..40 {
+                    let c = IVec2::new(2 * bx, 2 * bz);
+                    let v = [c, c + IVec2::X, c + IVec2::Y, c + IVec2::ONE].map(|p| value(p, salt));
+                    assert_eq!(v[0], v[3], "{c}");
+                    assert_eq!(v[1], v[2], "{c}");
+                    assert_eq!(v[0], -v[1], "{c}");
+                    assert_eq!(v[0], hash(IVec2::new(bx, bz), salt), "{c}");
+                }
+            }
+        }
+    }
+
+    /// The revision's check (look round 4): drift must not cool a field on
+    /// average, so the mean blue of a grass top or leaf patch 512 blocks square,
+    /// every block sampled, is unchanged within 0.2%, wherever the patch lies.
+    #[test]
+    fn a_512_block_patch_keeps_its_mean_blue() {
+        let mut worst: f32 = 0.0;
+        for (ox, oz) in [(-256, -256), (0, 0), (-1700, 900), (3000, -2500), (-9000, -7000), (40_000, 12_345)] {
+            let (mut sum, mut field) = (Vec3::ZERO, 0.0);
+            for x in ox..ox + 512 {
+                for z in oz..oz + 512 {
+                    let p = Vec2::new(x as f32 + 0.5, z as f32 + 0.5);
+                    sum += tint(GRASS, block::TEX_GRASS_TOP, p);
+                    field += drift(p);
+                }
+            }
+            let n = 512.0 * 512.0;
+            let mean = sum / n;
+            let blue = (mean.z - GRASS.z).abs() / GRASS.z;
+            worst = worst.max(blue);
+            assert!(blue < 0.002, "patch at ({ox}, {oz}): mean blue {} against {} ({blue}), field mean {}", mean.z, GRASS.z, field / n);
+            assert!(((mean - GRASS) / GRASS).abs().max_element() < 0.002, "patch at ({ox}, {oz}): {mean}");
+        }
+        eprintln!("worst 512-block patch: mean blue moved {:.3}%", worst * 100.0);
     }
 
     #[test]
@@ -265,6 +320,9 @@ mod tests {
             // The hash, the octave and the field, as `hash`, `octave` and `drift` do them.
             "var h = (u32(c.x) * 73856093u) ^ (u32(c.y) * 83492791u) ^ salt;".to_string(),
             "return f32(h & 0xFFFFu) * (2.0 / 65535.0) - 1.0;".to_string(),
+            "return drift_hash(c >> vec2<u32>(1u), salt) * f32(1 - 2 * ((c.x ^ c.y) & 1));".to_string(),
+            "let a = drift_value(i, salt);".to_string(),
+            "let d = drift_value(i + vec2<i32>(1, 1), salt);".to_string(),
             "let s = f * f * (3.0 - 2.0 * f);".to_string(),
             "return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);".to_string(),
             "return (drift_octave(xz, DRIFT_CELL, 0u) + 0.5 * drift_octave(xz, DRIFT_CELL_FINE, DRIFT_FINE_SALT)) / 1.5;".to_string(),
