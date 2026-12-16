@@ -93,12 +93,15 @@ def test_apk_route_serves_the_stored_file_with_android_headers(tmp_path):
         assert head.headers["content-type"] == "application/vnd.android.package-archive"
 
 
-def test_apk_route_redirects_to_the_public_host_until_the_file_is_stored(tmp_path):
+def test_apk_route_answers_503_until_a_verified_file_is_stored(tmp_path):
+    """2026-12 security review, D9: no redirect to the unchecked public host."""
     cat, _ = _catalogue_with_files(tmp_path, store=False)
     with patch.object(appmod, "catalogue", cat):
         r = client.get("/more-games/stampede.apk", follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"] == cat.view()[0]["url"]
+    assert r.status_code == 503
+    assert "location" not in r.headers
+    assert r.headers["retry-after"] == "60"
+    assert "being checked" in r.text and "Stampede" in r.text
 
 
 def test_apk_route_unknown_slug_is_404(tmp_path):
@@ -131,12 +134,12 @@ def test_a_symlink_or_wrong_hash_file_is_never_served_and_a_vanished_one_falls_b
     path = cat.apk_dir / f"{stampede['sha256']}.apk"
     with patch.object(appmod, "catalogue", cat):
         assert client.get("/more-games/stampede.apk").status_code == 200
-        path.unlink()  # vanished: a redirect, not a 500
-        assert client.get("/more-games/stampede.apk", follow_redirects=False).status_code == 302
+        path.unlink()  # vanished: a 503, not a 500
+        assert client.get("/more-games/stampede.apk", follow_redirects=False).status_code == 503
         target = tmp_path / "elsewhere.apk"
         target.write_bytes(bodies["Stampede"])
         path.symlink_to(target)  # same bytes, but a link
-        assert client.get("/more-games/stampede.apk", follow_redirects=False).status_code == 302
+        assert client.get("/more-games/stampede.apk", follow_redirects=False).status_code == 503
         path.unlink()
         path.write_bytes(b"X" * len(bodies["Stampede"]))  # right size, wrong bytes, never verified
-        assert client.get("/more-games/stampede.apk", follow_redirects=False).status_code == 302
+        assert client.get("/more-games/stampede.apk", follow_redirects=False).status_code == 503
