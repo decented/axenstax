@@ -14,6 +14,7 @@ v1 API: base https://api.printful.com/, `Authorization: Bearer <private token>`.
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 
 import requests
@@ -21,6 +22,7 @@ import requests
 log = logging.getLogger(__name__)
 
 API_BASE = "https://api.printful.com"
+_REASON = re.compile(r"[A-Za-z_]{1,40}")  # Printful's error "reason" token, e.g. BadRequest
 TIMEOUT = 20
 
 
@@ -39,7 +41,10 @@ def configured() -> bool:
 
 
 class PrintfulError(Exception):
-    pass
+    """A failed Printful call. Its text is safe to log: an HTTP status, Printful's
+    short error reason, or the kind of network failure. Never Printful's message or
+    body, which can echo the buyer's name and address back (2026-12 security review,
+    D19)."""
 
 
 def _headers() -> dict:
@@ -58,14 +63,16 @@ def _request(method: str, path: str, *, json_body=None):
             method, f"{API_BASE}{path}", headers=_headers(), json=json_body, timeout=TIMEOUT
         )
     except requests.RequestException as e:
-        raise PrintfulError(f"Network error talking to Printful: {e}") from e
+        raise PrintfulError(f"Network error talking to Printful ({type(e).__name__})") from None
     try:
         data = r.json()
     except ValueError:
-        raise PrintfulError(f"Printful returned non-JSON ({r.status_code})")
+        raise PrintfulError(f"Printful returned non-JSON ({r.status_code})") from None
     if not r.ok:
-        err = data.get("error") or {}
-        raise PrintfulError(f"Printful {r.status_code}: {err.get('message') or r.text[:200]}")
+        err = (data.get("error") if isinstance(data, dict) else None) or {}
+        reason = err.get("reason") if isinstance(err, dict) else None
+        reason = reason if isinstance(reason, str) and _REASON.fullmatch(reason) else ""
+        raise PrintfulError(f"Printful {r.status_code}" + (f" {reason}" if reason else ""))
     return data.get("result")
 
 

@@ -41,10 +41,22 @@ def _load() -> dict:
 
 
 def _save(data: dict) -> None:
+    """Replace codes.json whole, readable by this user only: an unused code is as
+    good as a paid order (2026-12 security review, D19)."""
     d = _data_dir()
     d.mkdir(parents=True, exist_ok=True)
     tmp = _codes_file().with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)  # an old .tmp left by a crash keeps its mode otherwise
+        with os.fdopen(fd, "w") as f:
+            fd = None
+            f.write(json.dumps(data, indent=2, sort_keys=True))
+            f.flush()
+            os.fsync(f.fileno())
+    finally:
+        if fd is not None:
+            os.close(fd)
     tmp.replace(_codes_file())  # atomic on POSIX
 
 

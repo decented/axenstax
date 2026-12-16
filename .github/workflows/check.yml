@@ -87,12 +87,12 @@ jobs:
           rm -f cargo-deny.tar.gz
           cargo deny --version
 
-      - name: Site venvs (console, game, marketing)
+      - name: Site venvs (console, game, marketing, claim)
         # The exact fix lines check.sh prints when a venv is missing. The runner's
         # system python3 (3.12) is used on purpose: no other workflow adds a
         # setup-python action. docs needs no venv — its tests run on bare python3.
         run: |
-          for site in console game marketing; do
+          for site in console game marketing claim; do
             (
               cd "tools/sites/$site"
               python3 -m venv .venv
