@@ -15,10 +15,13 @@ this service). See README.md + docs/operators/operator-console.md.
 """
 
 import asyncio
+import base64
+import binascii
 import hashlib
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 
@@ -26,6 +29,7 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadF
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.datastructures import UploadFile as FormFile
 
 import identity
 import studio
@@ -33,11 +37,15 @@ import wizard
 import worlds
 from auth import (
     COOKIE_NAME,
+    allowed_origins,
+    claim_publish_event,
     configure as configure_auth,
+    publish_event_used,
     router as auth_router,
     verify_publish_authorization,
     verify_session_cookie,
 )
+from body_limits import BodyLimitMiddleware, cookie_from_scope
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("console")
@@ -58,8 +66,47 @@ app = FastAPI(title="Axe'n'Stax Operator Console")
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
-configure_auth(templates, DATA_DIR)
+configure_auth(templates, DATA_DIR, public_hosts=wizard.public_hosts)
 app.include_router(auth_router)
+
+
+# ─────────────────────────────── body limits (D2) ───────────────────────────────
+# Every request body is capped before anything parses it, and the cookie API refuses
+# a caller with no operator session before reading theirs (see body_limits.py).
+
+PUBLISH_AUTHZ_HEADER = "X-Axenstax-Publish-Authz"
+_PUBLISH_PATH = re.compile(r"^/api/world/[^/]+/publish$")
+_MULTIPART_SLACK = 64 * 1024  # boundaries + part headers around the one file
+SMALL_BODY_CAP = 64 * 1024     # every JSON/form route: the wizard, lists, settings, sign-in
+
+
+def _body_cap(method: str, path: str) -> int:
+    if _PUBLISH_PATH.match(path):
+        return worlds.MAX_PUBLISH_UPLOAD_BYTES + _MULTIPART_SLACK
+    if path == "/api/studio/upload":
+        return studio._MAX_BYTES + _MULTIPART_SLACK
+    return SMALL_BODY_CAP
+
+
+def _body_gate(scope) -> tuple[int, str] | None:
+    """Refuse, before its body is read, a write to the cookie API from a browser
+    with no operator session, and a publish that carries no authorization header
+    (the publish route verifies that header's signature before it reads the upload)."""
+    method = scope.get("method", "GET").upper()
+    path = scope.get("path", "")
+    if method in ("GET", "HEAD", "OPTIONS") or not path.startswith("/api/"):
+        return None
+    if _PUBLISH_PATH.match(path):
+        has_authz = any(k.lower() == PUBLISH_AUTHZ_HEADER.lower().encode("ascii")
+                        for k, _ in scope.get("headers") or [])
+        return None if has_authz else (403, "publish-unauthorized:missing-authz")
+    verified = verify_session_cookie(cookie_from_scope(scope, COOKIE_NAME))
+    if verified is None or verified[0].lower() not in identity.operator_pubkeys_hex():
+        return (403, "not-operator")
+    return None
+
+
+app.add_middleware(BodyLimitMiddleware, cap_for=_body_cap, gate=_body_gate)
 
 
 # ─────────────────────────────── operator gate ───────────────────────────────
@@ -143,6 +190,7 @@ async def index(request: Request):
             "operator_npub": summary.get("operator_npub"),
             "unprovisioned": False,
             "base_href": BASE_HREF,
+            "sign_in_origins": sorted(allowed_origins()),
         },
     )
 
@@ -285,7 +333,7 @@ async def world_export(request: Request, world_id: str):
     publish gate. The signed-event variant (§3) lands with P3's game-driven
     publish path."""
     _require_cap(request, "settings")
-    if not worlds.is_valid_world_id(world_id):
+    if not worlds.is_valid_world_id(world_id) or not worlds.is_served_world(world_id):
         raise HTTPException(400, "bad world id")
     try:
         data = await asyncio.to_thread(worlds.pack_world_dir, world_id)
@@ -300,52 +348,76 @@ async def world_export(request: Request, world_id: str):
     )
 
 
+def _decode_publish_authz(value: str | None) -> dict:
+    """The publish-authorization event from its header: JSON, or base64url of it."""
+    if not value:
+        raise HTTPException(403, "publish-unauthorized:missing-authz")
+    text = value.strip()
+    try:
+        if not text.startswith("{"):
+            text = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)).decode("utf-8")
+        event = json.loads(text)
+    except (ValueError, binascii.Error, UnicodeDecodeError):
+        raise HTTPException(400, "authz must be a JSON event") from None
+    if not isinstance(event, dict):
+        raise HTTPException(400, "authz must be a JSON event")
+    return event
+
+
 @app.post("/api/world/{world_id}/publish")
-async def world_publish(
-    request: Request,
-    world_id: str,
-    archive: UploadFile = File(...),
-    authz: str = Form(...),
-):
+async def world_publish(request: Request, world_id: str):
     """Update publish — the core publish-from-game path (build spec §3, §4).
 
-    The game uploads the packed `.axeworld` + an operator-signed authorization
-    event (NOT a cookie — the game isn't the console browser, so it carries its
-    own proof). The console verifies the event (sig + operator-membership + world
-    + archive-hash + freshness), unpacks the world into the slot, records it, and
+    The game uploads the packed `.axeworld` (multipart, field `archive`) with an
+    operator-signed authorization event in the `X-Axenstax-Publish-Authz` header
+    (JSON or base64url JSON; NOT a cookie — the game isn't the console browser, so it
+    carries its own proof). Everything in the event but the archive hash is checked
+    BEFORE the upload is read (2026-12 security review, D2): signature, signer holds
+    `settings`, this world, this server (`server` tag), freshness, and not already
+    used. The upload is then read up to the cap, hashed, and checked against the
+    event's `x` tag. The console unpacks the world into the slot, records it, and
     drops the restart sentinel so the engine reloads onto the new content."""
-    if not worlds.is_valid_world_id(world_id):
+    if not worlds.is_valid_world_id(world_id) or not worlds.is_served_world(world_id):
         raise HTTPException(400, "bad world id")
-    # Early reject an honestly-declared oversized body before buffering it. A
-    # liar can omit/forge Content-Length, so the post-read check below is the real
-    # guard; for a hard cap on the bytes arriving, also set a request_body limit in
-    # Caddy (the reverse proxy) — see docs/operators.
-    declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > worlds.MAX_PUBLISH_UPLOAD_BYTES:
-        raise HTTPException(413, "archive too large")
-    data = await archive.read()
-    if not data:
-        raise HTTPException(400, "empty archive")
-    if len(data) > worlds.MAX_PUBLISH_UPLOAD_BYTES:
-        raise HTTPException(413, "archive too large")
-    archive_sha = hashlib.sha256(data).hexdigest()
-
-    try:
-        event = json.loads(authz)
-    except Exception:
-        raise HTTPException(400, "authz must be a JSON event")
+    event = _decode_publish_authz(request.headers.get(PUBLISH_AUTHZ_HEADER))
 
     # Trusted-signer set = holders of the `settings` capability (owner/admin),
     # NOT every operator: a moderator holds only `access`, and the console's own
     # content routes (`world_create`, `setup_apply`) gate on `settings`. Publish
     # replaces world content, so it must match — otherwise a moderator key could
     # sign an authz for something the web console forbids them.
-    operator, err = verify_publish_authorization(
-        event, world_id, archive_sha, identity.pubkeys_with_cap("settings")
+    signers = identity.pubkeys_with_cap("settings")
+    server = identity.runtime_pubkey_hex()
+    _operator, err = verify_publish_authorization(
+        event, world_id, None, signers, server_pubkey_hex=server
     )
+    if not err and publish_event_used(event):
+        err = "replayed"
     if err:
         # One 403 for every authz failure — don't leak which check failed beyond
         # a short token (mirrors auth.py's verify error tokens).
+        raise HTTPException(403, f"publish-unauthorized:{err}")
+
+    # Only now is the body read. The middleware caps the bytes that arrive whatever
+    # the headers say; the read below is capped again on the one file part.
+    form = await request.form(max_files=1, max_fields=1)
+    archive = form.get("archive")
+    if not isinstance(archive, FormFile):
+        raise HTTPException(400, "no archive")
+    data = await archive.read(worlds.MAX_PUBLISH_UPLOAD_BYTES + 1)
+    await form.close()
+    if not data:
+        raise HTTPException(400, "empty archive")
+    if len(data) > worlds.MAX_PUBLISH_UPLOAD_BYTES:
+        raise HTTPException(413, "archive too large")
+    archive_sha = hashlib.sha256(data).hexdigest()
+
+    operator, err = verify_publish_authorization(
+        event, world_id, archive_sha, signers, server_pubkey_hex=server
+    )
+    if not err and not claim_publish_event(event):
+        err = "replayed"
+    if err:
         raise HTTPException(403, f"publish-unauthorized:{err}")
 
     ok, install_err = await asyncio.to_thread(worlds.install_published_world, world_id, data)
@@ -529,8 +601,12 @@ async def forget(
 ):
     _require_fetch(x_requested_with)
     _require_cap(request, "privacy")
-    identity.forget_player(npub)
-    return JSONResponse({"ok": True, "telemetry": identity.telemetry()})
+    try:
+        identity.forget_player(npub)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return JSONResponse({"ok": True, "erasure_pending": identity.erasure_pending(),
+                         "telemetry": identity.telemetry()})
 
 
 @app.post("/api/purge-history")
@@ -541,7 +617,8 @@ async def purge_history(
     _require_fetch(x_requested_with)
     _require_cap(request, "privacy")
     identity.purge_history()
-    return JSONResponse({"ok": True, "telemetry": identity.telemetry()})
+    return JSONResponse({"ok": True, "erasure_pending": identity.erasure_pending(),
+                         "telemetry": identity.telemetry()})
 
 
 # ─────────────────────────────── team / roles (owner + admin) ───────────────────────────────
@@ -559,7 +636,17 @@ async def team_edit(
     if role not in identity.ROLE_FILES or action not in ("add", "remove"):
         raise HTTPException(400, "bad request")
     # You need the matching manage_<role>s capability (owner: all; admin: moderators).
-    _require_cap(request, f"manage_{role}s")
+    caller = _require_cap(request, f"manage_{role}s")
+    # A key holds one role, so adding it to `role` takes it out of the one it has.
+    # Moving a key out of a role needs that role's capability too: an admin may not
+    # demote an owner or another admin (2026-12 security review, D6).
+    target = identity.npub_decode(npub.strip())
+    if target is None:
+        raise HTTPException(400, "not a valid npub")
+    current = identity.role_of(target)
+    if (action == "add" and current is not None and current != role
+            and f"manage_{current}s" not in identity.caps_for(caller)):
+        raise HTTPException(403, f"missing-capability:manage_{current}s")
     try:
         if action == "add":
             identity.add_role_member(role, npub)

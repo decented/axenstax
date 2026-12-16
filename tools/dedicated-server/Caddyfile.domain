@@ -27,6 +27,22 @@
 	# so its links resolve. Only the operator npub can sign in (see tools/sites/console).
 	redir /admin /admin/
 	handle_path /admin/* {
+		# Body limits before the console sees a byte (2026-12 security review, D2):
+		# a world publish may carry up to the engine's 64 MiB world bound, a studio
+		# image 12 MiB; nothing else under /admin needs more than a small form. The
+		# console enforces the same caps (and finer ones) itself.
+		@publish path_regexp ^/api/world/[^/]+/publish$
+		@studio_upload path /api/studio/upload
+		@other_admin not path_regexp ^/api/(world/[^/]+/publish|studio/upload)$
+		request_body @publish {
+			max_size 65MiB
+		}
+		request_body @studio_upload {
+			max_size 13MiB
+		}
+		request_body @other_admin {
+			max_size 64KiB
+		}
 		reverse_proxy axenstax-console:8101
 	}
 

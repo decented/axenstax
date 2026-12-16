@@ -30,10 +30,14 @@ import hashlib
 import hmac as _hmac
 import json
 import logging
+import os
 import re
 import secrets
+import threading
 import time
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Header
 from fastapi.responses import JSONResponse
@@ -111,10 +115,13 @@ def _schnorr_verify_raw(pubkey_hex: str, signature_hex: str, msg32: bytes) -> bo
 def verify_signet_auth_event(
     auth_event: dict,
     expected_challenge: str,
-    expected_origin: str,
+    expected_origin: str | Iterable[str],
     expected_app: str | None = AUTH_EVENT_APP_NAME,
 ) -> tuple[str | None, str | None]:
     """Verify a Signet kind-21236 auth event delivered by signet-login.
+
+    `expected_origin` is one origin or a collection of them: the console's
+    configured sign-in origins (`allowed_origins`), never one read off the request.
 
     Returns (pubkey_hex_lower, None) on success or (None, error_token) on failure.
 
@@ -126,7 +133,7 @@ def verify_signet_auth_event(
       3. Event ID is SHA-256 of NIP-01 canonical serialisation
       4. BIP-340 Schnorr signature verifies the event ID
       5. `challenge` tag matches the one we issued
-      6. `origin` tag matches our origin
+      6. `origin` tag is one of our configured origins
       7. `app` tag matches AUTH_EVENT_APP_NAME (optional but enforced when set)
       8. Freshness — created_at within ±skew of now
     """
@@ -197,7 +204,9 @@ def verify_signet_auth_event(
 
     if not challenge_tag or challenge_tag.lower() != expected_challenge.lower():
         return None, "challenge-mismatch"
-    if origin_tag != expected_origin:
+    expected = {expected_origin} if isinstance(expected_origin, str) else set(expected_origin)
+    expected = {normalise_origin(o) or o for o in expected}
+    if origin_tag is None or (normalise_origin(origin_tag) or origin_tag) not in expected:
         return None, "origin-mismatch"
     if expected_app is not None and app_tag != expected_app:
         return None, "app-mismatch"
@@ -215,9 +224,11 @@ def verify_signet_auth_event(
 def verify_publish_authorization(
     event: dict,
     expected_world_id: str,
-    expected_archive_sha256: str,
+    expected_archive_sha256: str | None,
     operator_pubkeys_hex,
     now: float | None = None,
+    *,
+    server_pubkey_hex: str | None,
 ) -> tuple[str | None, str | None]:
     """Verify an operator-signed publish-authorization event (build spec §3).
 
@@ -232,6 +243,14 @@ def verify_publish_authorization(
       5. the `world` tag == the target world id (no cross-world publish)
       6. the `x` (hash) tag == SHA-256 of the uploaded bytes (anti-swap)
       7. created_at within ±PUBLISH_AUTHZ_SKEW of now (anti-replay)
+      8. the `server` tag names THIS server's runtime key (npub or hex), so an
+         event signed for one server cannot be replayed at another the same
+         operator runs (2026-12 security review, D13)
+
+    `expected_archive_sha256=None` checks everything but the hash: the console
+    runs that before it reads the upload, then again with the hash once it has
+    it. Replays of one event at this server are refused separately
+    (`claim_publish_event`).
 
     Returns (operator_pubkey_hex_lower, None) on success, else (None, error_token).
     The signature is checked BEFORE the bound-field checks so a forged event can
@@ -294,6 +313,7 @@ def verify_publish_authorization(
     # Bound fields (first matching tag wins; tag shape is [name, value, ...]).
     world_tag: str | None = None
     hash_tag: str | None = None
+    server_tag: str | None = None
     for tag in tags:
         if not isinstance(tag, list) or len(tag) < 2:
             continue
@@ -303,10 +323,16 @@ def verify_publish_authorization(
             world_tag = tag[1]
         elif tag[0] == "x" and hash_tag is None:
             hash_tag = tag[1]
+        elif tag[0] == "server" and server_tag is None:
+            server_tag = tag[1]
 
+    if not server_pubkey_hex or _server_tag_hex(server_tag) != server_pubkey_hex.lower():
+        return None, "audience-mismatch"
     if world_tag != expected_world_id:
         return None, "world-mismatch"
-    if not hash_tag or hash_tag.lower() != expected_archive_sha256.lower():
+    if not hash_tag or not _is_hex(hash_tag, 64):
+        return None, "hash-mismatch"
+    if expected_archive_sha256 is not None and hash_tag.lower() != expected_archive_sha256.lower():
         return None, "hash-mismatch"
 
     age = now - created_at
@@ -318,19 +344,129 @@ def verify_publish_authorization(
     return pubkey, None
 
 
+def _server_tag_hex(value: str | None) -> str | None:
+    """A `server` tag's pubkey as lower-case hex: it may be 64 hex or an npub."""
+    if not isinstance(value, str):
+        return None
+    if _is_hex(value, 64):
+        return value.lower()
+    if value.startswith("npub1"):
+        import identity  # the console's bech32; imported here so auth stays importable alone
+
+        return identity.npub_decode(value)
+    return None
+
+
+# Publish events already accepted, kept until they could no longer pass the
+# freshness window (D13): the same signed event posted twice is refused the
+# second time, across a console restart too (`publish-seen.json` in the data dir).
+_seen_publish: dict[str, int] = {}
+_seen_publish_path: Path | None = None
+_seen_publish_lock = threading.Lock()
+
+
+def _load_seen_publish() -> None:
+    _seen_publish.clear()
+    if _seen_publish_path is None:
+        return
+    try:
+        doc = json.loads(_seen_publish_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    now = int(time.time())
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            if _is_hex(k, 64) and isinstance(v, int) and v >= now:
+                _seen_publish[k.lower()] = v
+
+
+def _save_seen_publish() -> None:
+    if _seen_publish_path is None:
+        return
+    try:
+        _seen_publish_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _seen_publish_path.with_name(_seen_publish_path.name + ".tmp")
+        tmp.write_text(json.dumps(_seen_publish), encoding="utf-8")
+        tmp.replace(_seen_publish_path)
+    except OSError as e:
+        log.warning("couldn't record a publish event as used: %s", e.strerror or type(e).__name__)
+
+
+def publish_event_used(event: dict, now: float | None = None) -> bool:
+    """True if this publish event was already accepted here."""
+    eid = str(event.get("id", "")).lower() if isinstance(event, dict) else ""
+    now = int(time.time() if now is None else now)
+    with _seen_publish_lock:
+        exp = _seen_publish.get(eid)
+        return exp is not None and exp >= now
+
+
+def claim_publish_event(event: dict, now: float | None = None) -> bool:
+    """Record a verified publish event as used. False if it already was."""
+    eid = str(event.get("id", "")).lower()
+    created_at = event.get("created_at")
+    now = int(time.time() if now is None else now)
+    with _seen_publish_lock:
+        for k in [k for k, exp in _seen_publish.items() if exp < now]:
+            del _seen_publish[k]
+        if eid in _seen_publish:
+            return False
+        _seen_publish[eid] = int(created_at) + PUBLISH_AUTHZ_SKEW + 1
+        _save_seen_publish()
+        return True
+
+
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-# Pending challenges we've issued — small dict keyed by challenge hex,
-# value = expiry epoch. The server-issued challenge in `/auth/challenge`
-# is what binds the eventual /auth/verify call to a request we initiated
-# (CSRF protection). Without this binding, the client could mint its own
-# challenge, get Signet to sign it, and post a valid event we never asked for.
-_pending_challenges: dict[str, int] = {}
-_pending_lock = asyncio.Lock()
+# Sign-in challenges are stateless (2026-12 security review, D15). The old pool of
+# issued challenges was capped at 200, and anyone could fill it with unauthenticated
+# POSTs, locking every operator out. A challenge is now
+#     nonce (12 bytes) || issued_at (4 bytes, big-endian) || HMAC(secret, "v1:challenge:" || nonce || issued_at)[:16]
+# as 64 hex, so `/auth/verify` can tell one we issued from one a client made up,
+# and how old it is, without remembering anything. What it does remember is the
+# set of challenges already SPENT, until they expire, so each is still single-use.
+# That set only grows through `/auth/verify` with a challenge whose MAC is good;
+# past its cap the oldest entries go (a replay would still need a signed event
+# for that exact challenge within its five minutes).
+_spent_challenges: dict[str, int] = {}
+_spent_lock = asyncio.Lock()
 
 CHALLENGE_TTL = 300        # 5 minutes — matches Signet's auth event freshness window
-MAX_PENDING_CHALLENGES = 200  # cap to prevent memory exhaustion
+MAX_SPENT_CHALLENGES = 50_000
+_AUD_CHALLENGE = b"v1:challenge:"
+_CHALLENGE_NONCE_BYTES = 12
+_CHALLENGE_MAC_BYTES = 16
+
+
+def _challenge_mac(nonce: bytes, issued_be: bytes) -> bytes:
+    assert _hmac_secret is not None, "auth.configure() must be called at startup"
+    return _hmac.new(_hmac_secret, _AUD_CHALLENGE + nonce + issued_be, hashlib.sha256).digest()[
+        :_CHALLENGE_MAC_BYTES
+    ]
+
+
+def issue_challenge(now: int | None = None) -> tuple[str, int]:
+    """A fresh challenge (64 hex) and its expiry."""
+    issued = int(time.time()) if now is None else int(now)
+    nonce = secrets.token_bytes(_CHALLENGE_NONCE_BYTES)
+    issued_be = issued.to_bytes(4, "big")
+    return (nonce + issued_be + _challenge_mac(nonce, issued_be)).hex(), issued + CHALLENGE_TTL
+
+
+def challenge_is_ours(challenge: str, now: int | None = None) -> bool:
+    """True if `challenge` is one this console issued and it has not expired."""
+    if not _is_hex(challenge, 64):
+        return False
+    raw = bytes.fromhex(challenge)
+    nonce = raw[:_CHALLENGE_NONCE_BYTES]
+    issued_be = raw[_CHALLENGE_NONCE_BYTES:_CHALLENGE_NONCE_BYTES + 4]
+    mac = raw[_CHALLENGE_NONCE_BYTES + 4:]
+    if not _hmac.compare_digest(mac, _challenge_mac(nonce, issued_be)):
+        return False
+    age = (int(time.time()) if now is None else int(now)) - int.from_bytes(issued_be, "big")
+    return -AUTH_EVENT_CLOCK_SKEW_TOLERANCE <= age <= CHALLENGE_TTL
+
 
 COOKIE_NAME = "axenstax_console_session"
 COOKIE_TTL = 90 * 24 * 3600  # 90 days — sliding window, re-minted on each /auth/whoami
@@ -342,12 +478,20 @@ _hmac_secret: bytes | None = None
 _hmac_key_path: Path | None = None
 
 
-def configure(tpl: Jinja2Templates, data_dir: Path):
-    """Called from app.py on startup."""
-    global templates, _hmac_secret, _hmac_key_path
+def configure(
+    tpl: Jinja2Templates,
+    data_dir: Path,
+    public_hosts: Callable[[], Iterable[str]] | None = None,
+):
+    """Called from app.py on startup. `public_hosts` returns the server's public
+    address entries (the wizard's), which become sign-in origins."""
+    global templates, _hmac_secret, _hmac_key_path, _extra_hosts_provider, _seen_publish_path
     templates = tpl
     _hmac_key_path = data_dir / "fragment_hmac.key"  # file is reused — still a 32-byte HMAC secret
     _hmac_secret = _load_or_create_hmac_secret(_hmac_key_path)
+    _extra_hosts_provider = public_hosts
+    _seen_publish_path = data_dir / "publish-seen.json"
+    _load_seen_publish()
 
 
 def _load_or_create_hmac_secret(path: Path) -> bytes:
@@ -383,15 +527,91 @@ def _request_is_https(request: Request) -> bool:
     return request.headers.get("x-forwarded-proto", "").lower() == "https"
 
 
-def _request_origin(request: Request) -> str:
-    """Return the canonical origin for this request, upgrading http→https for
-    non-loopback hosts so the `origin` tag check matches what signet-login
-    sent (signet-login uses `window.location.origin`, which is the https URL
-    served by the dev cert)."""
-    origin = str(request.base_url).rstrip("/")
-    if origin.startswith("http://") and "localhost" not in origin:
-        origin = "https://" + origin[7:]
-    return origin
+# ── Sign-in origins ─────────────────────────────────────────────────────────────
+# The origin a sign-in event must name comes from configuration, never from the
+# request. It used to be `request.base_url`, which follows the Host header: an
+# attacker could post an event signed for a page they control with that page's
+# Host, and the check passed (2026-12 security review, D1). Sources, all set by the
+# operator:
+#   CONSOLE_PUBLIC_ORIGIN   explicit comma list, e.g. https://play.example.com,https://192.168.1.20:8443
+#   AXENSTAX_DOMAIN         the ACME front's name → https://<domain>
+#   the wizard's public address(es) (server.env AXENSTAX_PUBLIC_HOST, via the
+#                           provider app.py installs) → https://<host>:8443 and https://<host>
+#   the local default       http://localhost:<PORT>, http://127.0.0.1:<PORT> (dev) and
+#                           https://localhost:8443, https://127.0.0.1:8443 (the self-signed
+#                           front, from the box itself or through an SSH tunnel)
+
+ORIGINS_ENV = "CONSOLE_PUBLIC_ORIGIN"
+SELF_SIGNED_FRONT_PORT = 8443
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+_extra_hosts_provider: Callable[[], Iterable[str]] | None = None
+
+
+def normalise_origin(value: str) -> str | None:
+    """`scheme://host[:port]` in the form a browser's `location.origin` takes
+    (lower-case scheme and host, no default port, no path), or None if `value`
+    is not an http(s) origin."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip().rstrip("/")
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+    except ValueError:
+        return None
+    scheme = (parts.scheme or "").lower()
+    host = parts.hostname
+    if scheme not in _DEFAULT_PORTS or not host:
+        return None
+    if parts.path or parts.query or parts.fragment or parts.username or parts.password:
+        return None
+    if ":" in host:
+        host = f"[{host}]"
+    if port is None or port == _DEFAULT_PORTS[scheme]:
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
+
+
+def _host_of_public_entry(entry: str) -> str | None:
+    """The host of one wizard `host[:port]` entry (the port there is the game's)."""
+    entry = entry.strip()
+    if not entry:
+        return None
+    if entry.startswith("["):
+        inner, closed, _ = entry[1:].partition("]")
+        return f"[{inner}]" if closed and inner else None
+    if entry.count(":") > 1:
+        return f"[{entry}]"
+    return entry.partition(":")[0] or None
+
+
+def allowed_origins() -> frozenset[str]:
+    """Every origin a sign-in event may name, from configuration only."""
+    out: set[str] = set()
+    port = os.environ.get("PORT", "8101").strip() or "8101"
+    candidates = [
+        f"http://localhost:{port}", f"http://127.0.0.1:{port}",
+        f"https://localhost:{SELF_SIGNED_FRONT_PORT}", f"https://127.0.0.1:{SELF_SIGNED_FRONT_PORT}",
+    ]
+    candidates += os.environ.get(ORIGINS_ENV, "").split(",")
+    domain = os.environ.get("AXENSTAX_DOMAIN", "").strip()
+    if domain:
+        candidates.append(f"https://{domain}")
+    hosts: list[str] = []
+    if _extra_hosts_provider is not None:
+        try:
+            hosts = list(_extra_hosts_provider())
+        except Exception:  # a broken server.env must not stop sign-in at the other origins
+            log.warning("couldn't read the server's public address for sign-in origins")
+    for entry in hosts:
+        host = _host_of_public_entry(entry)
+        if host:
+            candidates += [f"https://{host}:{SELF_SIGNED_FRONT_PORT}", f"https://{host}"]
+    for c in candidates:
+        n = normalise_origin(c)
+        if n:
+            out.add(n)
+    return frozenset(out)
 
 
 def _b64url(b: bytes) -> str:
@@ -518,11 +738,17 @@ def verify_session_cookie(value: str) -> tuple[str, bool, str] | None:
     return pubkey, (np_flag == "1"), handle
 
 
-def _cleanup_expired_challenges():
-    now = int(time.time())
-    expired = [c for c, exp in _pending_challenges.items() if exp < now]
-    for c in expired:
-        del _pending_challenges[c]
+def _spend_challenge(challenge: str, now: int | None = None) -> bool:
+    """Mark `challenge` spent. False if it already was. Caller holds `_spent_lock`."""
+    now = int(time.time()) if now is None else int(now)
+    for c in [c for c, exp in _spent_challenges.items() if exp < now]:
+        del _spent_challenges[c]
+    if challenge in _spent_challenges:
+        return False
+    while len(_spent_challenges) >= MAX_SPENT_CHALLENGES:
+        del _spent_challenges[next(iter(_spent_challenges))]  # oldest first (insertion order)
+    _spent_challenges[challenge] = now + CHALLENGE_TTL + AUTH_EVENT_CLOCK_SKEW_TOLERANCE
+    return True
 
 
 @router.post("/challenge")
@@ -533,16 +759,10 @@ async def create_challenge():
     `Signet.login({ challenge })` so the kind-21236 event we eventually verify
     has a `challenge` tag we issued. Without this binding, an attacker who
     intercepted a signed event could replay it; with it, replay requires a
-    valid unspent server-issued challenge.
+    valid unspent server-issued challenge. Stateless: issuing one stores nothing,
+    so there is no pool for anyone to fill.
     """
-    async with _pending_lock:
-        _cleanup_expired_challenges()
-        if len(_pending_challenges) >= MAX_PENDING_CHALLENGES:
-            raise HTTPException(429, "Too many pending sign-ins — try again in a moment")
-        challenge = secrets.token_hex(32)
-        expires_at = int(time.time()) + CHALLENGE_TTL
-        _pending_challenges[challenge] = expires_at
-    log.info(f"Auth challenge issued: {challenge[:8]}... expires_at={expires_at}")
+    challenge, expires_at = issue_challenge()
     return {"challenge": challenge, "expires_at": expires_at}
 
 
@@ -587,12 +807,12 @@ async def verify(
     pubkey, error = verify_signet_auth_event(
         auth_event,
         expected_challenge="",  # filled in once we extract the challenge tag below
-        expected_origin=_request_origin(request),
+        expected_origin=allowed_origins(),
         expected_app=AUTH_EVENT_APP_NAME,
     )
     # Re-run verification once we know which challenge the client tried to use.
     # Why two passes? We need to peek at the challenge tag to look it up in
-    # `_pending_challenges` (which is what makes this server-bound), but the
+    # the spent set (which is what makes it single-use), but the
     # full verification has to *check* that the tag matches an expected value.
     # First pass discovers the tag, second pass enforces it.
     if pubkey is None and error != "challenge-mismatch":
@@ -612,20 +832,21 @@ async def verify(
     if not claimed_challenge or not _is_hex(claimed_challenge, 64):
         raise HTTPException(status_code=403, detail="auth-event-invalid:challenge-missing")
 
-    # The challenge must be one we issued and have not yet spent.
-    async with _pending_lock:
-        _cleanup_expired_challenges()
-        if claimed_challenge not in _pending_challenges:
-            log.warning(f"verify rejected: unknown-challenge {claimed_challenge[:8]}...")
-            raise HTTPException(status_code=403, detail="auth-event-invalid:unknown-challenge")
+    # The challenge must be one we issued, still fresh, and not yet spent.
+    if not challenge_is_ours(claimed_challenge):
+        log.warning("verify rejected: unknown-challenge")
+        raise HTTPException(status_code=403, detail="auth-event-invalid:unknown-challenge")
+    async with _spent_lock:
         # Spend the challenge — single-use, regardless of verification outcome.
-        del _pending_challenges[claimed_challenge]
+        if not _spend_challenge(claimed_challenge):
+            log.warning("verify rejected: challenge already used")
+            raise HTTPException(status_code=403, detail="auth-event-invalid:unknown-challenge")
 
     # Now run the full verification with the known-expected challenge.
     pubkey, error = verify_signet_auth_event(
         auth_event,
         expected_challenge=claimed_challenge,
-        expected_origin=_request_origin(request),
+        expected_origin=allowed_origins(),
         expected_app=AUTH_EVENT_APP_NAME,
     )
     if pubkey is None:

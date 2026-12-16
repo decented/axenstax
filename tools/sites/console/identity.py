@@ -12,6 +12,8 @@ single source of truth for those files:
       console.json       ConsoleSettings (name/about/region/cap/announce/privacy)
       sessions.jsonl     operator-private session log (npub + timestamps, no IP/geo)
       kick               queued npubs to disconnect (consumed by the engine)
+      forget             queued session-log erasures, one npub per line or `*` for all
+                         (to be consumed by the engine, which owns the log while it runs)
       .policy.lock       advisory flock: held around every read-modify-write of the
                          files above, by this module and by the engine's admin commands
 
@@ -271,6 +273,21 @@ def operator_pubkey_hex() -> str | None:
         return None
     pk = att.get("pubkey")
     return pk.lower() if isinstance(pk, str) and len(pk) == 64 else None
+
+
+def runtime_pubkey_hex() -> str | None:
+    """This server's runtime key (hex): the attestation's `d` tag, or None."""
+    att = attestation()
+    if not att:
+        return None
+    d = _tag_value(att, "d")
+    if isinstance(d, str) and len(d) == 64:
+        try:
+            bytes.fromhex(d)
+        except ValueError:
+            return None
+        return d.lower()
+    return None
 
 
 def _read_pubkey_file(filename: str) -> set[str]:
@@ -586,14 +603,23 @@ def settings() -> dict:
 
 
 def save_settings(updates: dict) -> dict:
-    """Apply a partial update to console.json (engine reads it on reload)."""
+    """Apply a partial update to console.json (engine reads it on reload).
+
+    Turning session history off ("none") erases the history kept so far (Spec C §4:
+    "switching sessions → none purges the existing log immediately"; 2026-12 security
+    review, D5)."""
     s = settings()
+    was_none = (s.get("privacy_level") or "") != "sessions"
     for k in _SETTINGS_DEFAULT:
         if k in updates:
             s[k] = updates[k]
     d = identity_dir()
     d.mkdir(parents=True, exist_ok=True)
     (d / "console.json").write_text(json.dumps(s, indent=2), encoding="utf-8")
+    if "privacy_level" in updates and (s.get("privacy_level") or "") != "sessions" and (
+        not was_none or _sessions()
+    ):
+        purge_history()
     return s
 
 
@@ -644,6 +670,7 @@ def telemetry(now_unix: int | None = None, day_secs: int = 86400) -> dict:
         peak = max(peak, cur)
     recent = sorted(sessions, key=lambda s: int(s.get("connect_unix", 0)), reverse=True)[:50]
     return {
+        "erasure_pending": erasure_pending(),
         "total_sessions": len(sessions),
         "unique_today": len([u for u in unique_today if u]),
         "peak_today": peak,
@@ -651,10 +678,44 @@ def telemetry(now_unix: int | None = None, day_secs: int = 86400) -> dict:
     }
 
 
+# Erasure (2026-12 security review, D4). While the game server runs it holds the
+# session log in memory and saves the whole of it every few seconds, so a rewrite
+# of sessions.jsonl alone comes back within seconds. Each erasure is therefore also
+# queued in `forget` (one npub per line, `*` = everything) for the engine to apply to
+# its own copy, save, and then delete the queue. The direct rewrite still covers a
+# server that is not running. Until the queue is gone the dashboard says the erasure
+# is pending.
+
+FORGET_ALL = "*"
+_FORGET_TOKEN_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+
+
+def forget_queue_path() -> Path:
+    return identity_dir() / "forget"
+
+
+def _queue_forget(token: str) -> None:
+    path = forget_queue_path()
+    with policy_lock():
+        _write_atomic(path, (_read_for_update(path) or "") + token + "\n")
+
+
+def erasure_pending() -> bool:
+    """True while an erasure the console asked for is still queued for the engine."""
+    try:
+        return bool(forget_queue_path().read_text(encoding="utf-8").strip())
+    except OSError:
+        return False
+
+
 def forget_player(npub: str) -> None:
     npub = npub.strip()
+    if not npub or len(npub) > 128 or not set(npub) <= _FORGET_TOKEN_CHARS:
+        raise ValueError("not a player key")
+    _queue_forget(npub)
     _save_sessions([s for s in _sessions() if s.get("npub") != npub])
 
 
 def purge_history() -> None:
+    _queue_forget(FORGET_ALL)
     _save_sessions([])

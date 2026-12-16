@@ -36,7 +36,12 @@ Zero engine change. Design: `docs/superpowers/specs/2026-06-18-operator-console-
 - **Server** — name / about / region / max players / announce (publish a Server Card).
 - **Privacy** — tracking level (`none` default / `sessions:<days>`), retention, and the
   erasure controls (forget one player / purge all history). Identity is *verified*;
-  the privacy posture is *declared* (see the operator docs).
+  the privacy posture is *declared* (see the operator docs). The running engine keeps
+  the session log in memory and saves all of it every few seconds, so each erasure is
+  also queued in `<identity-dir>/forget` (one npub per line, `*` for all) for the
+  engine to apply to its own copy; the dashboard says *Erasure requested* until the
+  engine has done so and removed the queue. Switching the level to `none` erases the
+  history kept so far.
 - **Session history** — operator-private (npub + timestamps only; no IP/geo).
 
 ## How it works
@@ -47,11 +52,24 @@ browser ──HTTPS──> Caddy (/admin*) ──> this sidecar (:8101) ──re
 ```
 
 It reads/writes (`identity.py`): `attestation.json` (→ operator npub), `whitelist.txt`,
-`blocklist.txt`, `require_signin`, `console.json`, `sessions.jsonl`, `kick`.
+`blocklist.txt`, `require_signin`, `console.json`, `sessions.jsonl`, `kick`, `forget`.
 
 **Auth:** you sign in with **your own npub** via the published `signet-login` npm
 package. The anonymous web game has no sign-in flow. Only the npub the server's `attestation.json` chains to may log in — every
 other identity is refused (`app.py::current_operator_npub`). No passwords.
+The signed sign-in event must name one of the console's configured origins
+(`auth.allowed_origins`: `CONSOLE_PUBLIC_ORIGIN`, `https://$AXENSTAX_DOMAIN`, the wizard's
+public addresses at `:8443` and `:443`, and the local defaults); the request's Host
+header plays no part. Sign-in challenges are stateless (an HMAC over a nonce and the
+time), so issuing them stores nothing.
+
+**Publish** (`POST /api/world/<id>/publish`): multipart field `archive` (the
+`.axeworld`, at most 64 MiB) with the operator-signed kind-27490 event in the
+`X-Axenstax-Publish-Authz` header (JSON or base64url JSON). The event carries
+`["world", <id>]`, `["x", <sha256 of the archive>]` and `["server", <this server's
+runtime npub or hex>]`; everything but the hash is checked before the upload is read,
+and each event is accepted once (`<data-dir>/publish-seen.json`). Only a served world
+(in the manifest, or `AXENSTAX_WORLD`) can be published or exported.
 
 ## Published SDK dependency
 
@@ -105,6 +123,8 @@ AXENSTAX_IDENTITY_DIR=/path/to/.identity ./start.sh   # http://localhost:8101
 | `AXENSTAX_IDENTITY_DIR` | `$AXENSTAX_WORLDS_DIR/.identity` | the server's identity dir |
 | `AXENSTAX_WORLDS_DIR` | `/worlds` | worlds root (used if `AXENSTAX_IDENTITY_DIR` unset) |
 | `CONSOLE_DATA_DIR` | `<identity-dir>/console-web` | where the session-HMAC secret lives |
+| `CONSOLE_PUBLIC_ORIGIN` | (none) | comma list of origins a sign-in may name, e.g. `https://192.168.1.20:8443` |
+| `AXENSTAX_DOMAIN` | (none) | the ACME front's name; `https://<it>` is then a sign-in origin |
 
 ## Security
 
@@ -113,6 +133,10 @@ AXENSTAX_IDENTITY_DIR=/path/to/.identity ./start.sh   # http://localhost:8101
 - The console only ever touches the identity-dir policy files; the only player data
   it can read is the operator-private session log (npub + times).
 - Serve it behind Caddy TLS; the `/admin` route is the only exposure.
+- Every request body is capped before it is parsed (`body_limits.py`: 64 KiB, a
+  12 MiB studio image, a 64 MiB publish), and a write to `/api/` without an operator
+  session is refused before its body is read. Both shipped Caddyfiles set the same
+  limits with `request_body`.
 
 ## Files
 
@@ -121,6 +145,7 @@ AXENSTAX_IDENTITY_DIR=/path/to/.identity ./start.sh   # http://localhost:8101
 | `app.py` | FastAPI routes + the operator gate |
 | `identity.py` | read/write the identity-dir files (bech32 + telemetry; the source of truth) |
 | `auth.py` | signet-login challenge/verify + session cookie (from the game site) |
+| `body_limits.py` | request-body caps and the sign-in gate applied before any body is read |
 | `templates/{login,dashboard}.html` | the UI |
 | `static/console{,-login}.{js,css}` | the browser flow + dashboard actions |
 | `Dockerfile` | the console image (used by the dedicated-server compose) |
