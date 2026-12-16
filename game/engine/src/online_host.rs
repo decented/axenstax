@@ -1608,7 +1608,8 @@ pub(crate) mod tests {
             let genuine = seal_offer(&caller.runtime, &host_runtime.public_key(), &offer).await.unwrap();
             let mut broken: serde_json::Value = serde_json::from_str(&nostr::JsonUtil::as_json(&genuine)).unwrap();
             let sig = broken["sig"].as_str().unwrap().to_string();
-            let flipped = if sig.starts_with('0') { format!("1{}", &sig[1..]) } else { format!("0{}", &sig[1..]) };
+            let first = if sig.starts_with('0') { '1' } else { '0' };
+            let flipped = format!("{first}{}", &sig[1..]);
             broken["sig"] = serde_json::Value::String(flipped);
             let broken: nostr::Event = nostr::JsonUtil::from_json(broken.to_string()).unwrap();
             assert_eq!(broken.id, genuine.id);
