@@ -578,6 +578,19 @@ fn bech32_of(pk: &[u8; 32]) -> Option<String> {
     nostr::PublicKey::from_slice(pk).ok().and_then(|p| p.to_bech32().ok())
 }
 
+/// D4 — add `token` (an npub, or `*` for everything) to the erasure queue the running server applies.
+fn queue_forget(dir: &std::path::Path, token: &str) -> Result<(), String> {
+    let path = dir.join(crate::hosted_server::FORGET_QUEUE);
+    let _lock = crate::server_policy::lock(dir)?;
+    let mut q = read_for_update(&path)?.unwrap_or_default();
+    if !q.is_empty() && !q.ends_with('\n') {
+        q.push('\n');
+    }
+    q.push_str(token);
+    q.push('\n');
+    write_policy_file(&path, &q)
+}
+
 /// Apply a verified admin command to the on-disk policy under `dir`. The running
 /// server picks the change up on its periodic policy reload. Returns a status line.
 fn apply_admin_command_to_files(
@@ -651,16 +664,17 @@ fn apply_admin_command_with_env(
             Ok(format!("kick queued: {npub}"))
         }
         // Erasure (Spec C §6) — operator-private session log.
+        // 2026-12 security review (D4): the running server owns `sessions.jsonl` and rewrites
+        // it every few seconds, so an erasure is queued for it (`process_pending_forgets`),
+        // the same queue the console writes, never applied to the file from here.
         AdminCommand::ForgetPlayer(pk) => {
             let npub = bech32_of(pk).ok_or("invalid pubkey")?;
-            let mut log = crate::console_telemetry::SessionLog::load(dir);
-            log.forget_player(&npub);
-            log.save(dir)?;
-            Ok(format!("forgot player {npub}"))
+            queue_forget(dir, &npub)?;
+            Ok(format!("forget queued: {npub}"))
         }
         AdminCommand::PurgeAllHistory => {
-            crate::console_telemetry::SessionLog::default().save(dir)?;
-            Ok("purged all session history".to_string())
+            queue_forget(dir, "*")?;
+            Ok("purge of all session history queued".to_string())
         }
         // Console settings (Spec B §5) → console.json.
         cmd @ (AdminCommand::SetMaxPlayers(_)
@@ -750,7 +764,7 @@ pub fn run_admin(args: &[String]) {
         &dir,
         &event,
         &operator,
-        &identity.runtime_pubkey(),
+        identity.runtime_keys(),
         nostr::Timestamp::now(),
         crate::server_identity::DEFAULT_ADMIN_SKEW_SECS,
     ) {
@@ -1156,7 +1170,8 @@ pub fn run(args: &[String]) {
     // the admin-relay listener (below) can verify operator-signed commands.
     let operator_pubkey = identity.as_ref().and_then(|i| i.attestation().map(|a| a.operator));
     // …and this server's own runtime key: admin commands must name it.
-    let server_pubkey = identity.as_ref().map(|i| i.runtime_pubkey());
+    // D8 — the relay listener opens each sealed admin command with the runtime key.
+    let server_keys = identity.as_ref().map(|i| i.runtime_keys().clone());
 
     // Hand the loaded identity to the server so every JoinAccept carries a
     // server-identity proof (Track 3). Moves `identity` (last use).
@@ -1220,7 +1235,7 @@ pub fn run(args: &[String]) {
     // access). Only a provisioned server has an operator to trust. The listener
     // runs on its own thread and only writes the on-disk policy files; the ~5s
     // reload in the loop below applies them — so there's no shared state.
-    if let (Some(operator), Some(server_pk)) = (operator_pubkey, server_pubkey) {
+    if let (Some(operator), Some(server_keys)) = (operator_pubkey, server_keys) {
         let relay = admin_relay_url(args);
         if !relay.is_empty() {
             log::info!("  admin      : relay listener on {relay}");
@@ -1256,7 +1271,7 @@ pub fn run(args: &[String]) {
                             &dir,
                             &ev,
                             &operator,
-                            &server_pk,
+                            &server_keys,
                             nostr::Timestamp::now(),
                             crate::server_identity::DEFAULT_ADMIN_SKEW_SECS,
                         ) {
@@ -1413,6 +1428,8 @@ pub fn run(args: &[String]) {
             let policy = policy_files.policy().clone();
             hs.set_access_policy(policy.require_signin, policy.allow, policy.blocklist);
             hs.process_pending_kicks(&id_dir());
+            // Erasures queued by the console or an admin command (D4).
+            hs.process_pending_forgets(&id_dir());
             // Refresh the privacy level (a `privacy` admin command may have changed
             // it) then apply retention + persist the session log (Spec C).
             let s = crate::console_settings::ConsoleSettings::load(&id_dir());
@@ -2101,24 +2118,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// 2026-12 security review (D4): `forget` and `purge` queue the erasure for the running server (which
+    /// owns `sessions.jsonl` and would write it back) instead of editing the file.
     #[test]
-    fn admin_forget_player_erases_from_session_log() {
+    fn admin_forget_and_purge_queue_for_the_running_server() {
         use crate::server_identity::AdminCommand;
         let dir = tmp("adminforget");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        // Seed the session log with the target's npub (stored bech32, as a join would).
         let pkb = Keys::generate().public_key().to_bytes();
         let npub = bech32_of(&pkb).unwrap();
         let mut log = crate::console_telemetry::SessionLog::default();
         log.record_connect(&npub, 10);
         log.record_connect("npub1other", 20);
         log.save(&dir).unwrap();
+        let before = std::fs::read(dir.join("sessions.jsonl")).unwrap();
 
         apply_admin_command_to_files(&AdminCommand::ForgetPlayer(pkb), &dir).unwrap();
-        let reloaded = crate::console_telemetry::SessionLog::load(&dir);
-        assert_eq!(reloaded.sessions.len(), 1);
-        assert_eq!(reloaded.sessions[0].npub, "npub1other");
+        apply_admin_command_to_files(&AdminCommand::PurgeAllHistory, &dir).unwrap();
+        assert_eq!(std::fs::read(dir.join("sessions.jsonl")).unwrap(), before, "the log file is left to the server");
+        assert_eq!(std::fs::read_to_string(dir.join("forget")).unwrap(), format!("{npub}\n*\n"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
