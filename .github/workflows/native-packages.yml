@@ -137,51 +137,17 @@ jobs:
           done
           echo "packaging failed after 3 attempts" >&2; exit 1
 
-      - name: AppImage auto-update — embed zsync update-info + emit .zsync (Linux)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Same recipe as tools/packaging/build-local.sh (verified locally) +
-          # docs/superpowers/specs/2026-06-18-appimage-auto-update-design.md §4:
-          # re-stamp the freshly-built AppImage with the auto-update URL, which
-          # writes the .upd_info ELF section AND emits the .zsync delta map. We
-          # publish BOTH the versioned AppImage (user download) and the stable
-          # -latest- copy + its .zsync (the in-place upgrade channel).
-          STAGING=tools/packaging/staging
-          SRC=$(find "$STAGING" -maxdepth 3 -name '*_x86_64.AppImage' ! -name '*-latest-*' | head -1)
-          [ -n "$SRC" ] || { echo "::error::no source AppImage to re-stamp"; exit 1; }
-          UPD='zsync|https://docs.axenstax.org/download/axenstax-engine-latest-x86_64.AppImage.zsync'
-          # Pinned + sha256-verified (2026-09-27 audit fix): AppImageKit only ever
-          # publishes appimagetool under the "continuous" tag, which upstream
-          # moves on every build — an unpinned fetch here would run whatever
-          # content sits behind that tag at deploy time, unverified, to repack
-          # the AppImage every Linux player's in-place updater downloads. Pin to
-          # this specific asset's sha256 (last verified 2026-09-27) so a moved or
-          # compromised tag fails loudly instead of silently shipping.
-          APPIMAGETOOL_SHA256=b90f4a8b18967545fda78a445b27680a1642f1ef9488ced28b65398f2be7add2
-          curl -fsSL https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage -o appimagetool
-          echo "${APPIMAGETOOL_SHA256}  appimagetool" | sha256sum -c -
-          chmod +x appimagetool
-          SRC_ABS=$(readlink -f "$SRC"); AT_ABS=$(readlink -f appimagetool)
-          ( cd "$STAGING"
-            rm -rf squashfs-root
-            "$SRC_ABS" --appimage-extract >/dev/null
-            ARCH=x86_64 "$AT_ABS" --appimage-extract-and-run -u "$UPD" squashfs-root axenstax-engine-latest-x86_64.AppImage
-            rm -rf squashfs-root )
-          GOT=$(readelf -p .upd_info "$STAGING/axenstax-engine-latest-x86_64.AppImage" 2>/dev/null | grep -o 'zsync|.*' | head -1 || true)
-          [ "$GOT" = "$UPD" ] && [ -f "$STAGING/axenstax-engine-latest-x86_64.AppImage.zsync" ] \
-            || { echo "::error::auto-update re-stamp failed (upd_info='$GOT')"; exit 1; }
-          echo "auto-update OK — .upd_info embedded + .zsync emitted"
+      # The AppImage zsync auto-update channel (a `-latest-` AppImage + its .zsync,
+      # fetched by AppImageUpdate with no signature check) is RETIRED (2026-12 security
+      # review, D21). The in-app updater follows the signed kind-30063 release event.
 
       - name: Collect installers (drop the raw binary)
         shell: bash
         run: |
           rm -f tools/packaging/staging/axenstax-engine tools/packaging/staging/axenstax-engine.exe
           mkdir -p dist
-          # *.zsync + the -latest- AppImage ride along for the auto-update channel.
-          find tools/packaging/staging -maxdepth 3 \
-            \( -name '*.AppImage' -o -name '*.deb' -o -name '*.dmg' -o -name '*.exe' -o -name '*.msi' -o -name '*.zsync' \) \
+          find tools/packaging/staging -maxdepth 3 ! -name '*-latest-*' \
+            \( -name '*.AppImage' -o -name '*.deb' -o -name '*.dmg' -o -name '*.exe' -o -name '*.msi' \) \
             -exec cp {} dist/ \;
           ls -la dist
 

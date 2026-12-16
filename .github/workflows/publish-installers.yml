@@ -80,11 +80,11 @@ jobs:
           done
           # Flatten to just the real installer files — the /download route keys
           # on these suffixes (see tools/sites/docs/app.py _INSTALLER_META).
-          # *.zsync rides along: it is the AppImage auto-update delta map, served
-          # next to the -latest- AppImage (both flow through as *.appimage/*.zsync).
-          find staging -type f \
+          # No *.zsync and no -latest- AppImage: the unsigned zsync auto-update
+          # channel is retired (2026-12 security review, D21).
+          find staging -type f ! -name '*-latest-*' \
             \( -iname '*.appimage' -o -iname '*.deb' -o -iname '*.exe' \
-               -o -iname '*.msi' -o -iname '*.dmg' -o -iname '*.zsync' \
+               -o -iname '*.msi' -o -iname '*.dmg' \
                -o -iname '*.apk' \) \
             -print -exec cp -f {} installers/ \;
           echo "=== installers staged for publish ==="

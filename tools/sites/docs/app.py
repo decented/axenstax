@@ -51,16 +51,10 @@ _INSTALLER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.\-]{0,150}$")
 # The published-version derivation lives in versioning.py (pure, no FastAPI) so
 # `check.sh` can unit-test the /download/latest.json contract with a bare python3.
 
-# The AppImage embeds an auto-update URL pointing the updater at /download/<file>
-# (NOT the /installer/ route). The stable "latest" AppImage and its .zsync delta
-# map are the only two files served by that bare /download/{name} route — anything
-# else 404s, so it is not a general file server. The versioned AppImage stays the
-# user-facing download; -latest- is the in-place upgrade channel.
-# See docs/superpowers/specs/2026-06-18-appimage-auto-update-design.md.
-_AUTOUPDATE_NAMES = {
-    "axenstax-engine-latest-x86_64.AppImage",
-    "axenstax-engine-latest-x86_64.AppImage.zsync",
-}
+# The AppImage zsync auto-update channel (a `-latest-` AppImage + .zsync served at a
+# bare /download/<file>, fetched by AppImageUpdate with no signature check) is RETIRED
+# (2026-12 security review, D21): nothing serves it, so an old AppImage's updater gets
+# a 404 rather than unsigned bytes. The in-app updater follows the signed release event.
 _sha256_cache: dict[tuple, str] = {}
 
 PORT = int(os.environ.get("PORT", "8095"))
@@ -336,8 +330,8 @@ def _discover_installers() -> list[dict]:
     for f in sorted(INSTALLERS_DIR.iterdir()):
         if not f.is_file():
             continue
-        # The -latest- AppImage + its .zsync are the auto-update channel, not a
-        # user-facing download — list only the versioned installers.
+        # A -latest- AppImage left over from the retired zsync channel is never
+        # listed — only the versioned installers.
         if "-latest-" in f.name:
             continue
         meta = _INSTALLER_META.get(f.suffix.lower())
@@ -441,24 +435,6 @@ async def download_binary():
     return FileResponse(
         path=str(binary_path),
         filename=BINARY_NAME,
-        media_type="application/octet-stream",
-    )
-
-
-@app.get("/download/{name}")
-async def download_autoupdate(name: str):
-    """Serve the AppImage auto-update channel (the -latest- AppImage + its
-    .zsync delta map) at the bare /download/<file> URL embedded in the AppImage.
-    Scoped to _AUTOUPDATE_NAMES — anything else 404s. Registered AFTER the
-    specific /download/* routes so it never shadows them."""
-    if name not in _AUTOUPDATE_NAMES:
-        raise HTTPException(status_code=404, detail="Not found")
-    candidate = (INSTALLERS_DIR / name).resolve()
-    if not candidate.is_file() or INSTALLERS_DIR.resolve() not in candidate.parents:
-        raise HTTPException(status_code=404, detail="Not built yet")
-    return FileResponse(
-        path=str(candidate),
-        filename=name,
         media_type="application/octet-stream",
     )
 
