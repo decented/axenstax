@@ -1858,8 +1858,11 @@ them up", never "safe for children out of the box", and never ahead of the relea
 - An admin whose signer is set to always allow the permissions pairing has, in effect, switched the asking off.
 - **Restoring an older file (S10a, 2026-11-26).** Someone who can write the game's profile folder can put back
   an older `grants.json`, from before a revoke, and the revoked grant counts again. The game does not defend
-  against files being replaced by an account that owns them. The protection is the whole-computer record in the
-  system folder, which a child's own account cannot write. This is the same kind of limit as the comms policy file.
+  against files being replaced by an account that owns them. The same account can delete rows from `grants.json`
+  (a limits, revoke or chat-copy row), which turns that limit off, brings a revoked grant back or stops the chat copy.
+  The whole-computer record in the system folder, which a child's own account cannot write, protects who the admins
+  are, and only that: `grants.json` is always read from the profile folder, so it protects no grant, approval, limit,
+  revoke or chat copy (2026-12 security review). This is the same kind of limit as the comms policy file.
 - **An edited session file (S10a, 2026-11-26).** The permissions pairing's session file records which kinds the
   signer was asked for, and an edited file can claim that scope. This is the same kind of limit: whoever can write
   the profile folder can edit it. The signer still refuses any kind it was not actually granted when it paired.

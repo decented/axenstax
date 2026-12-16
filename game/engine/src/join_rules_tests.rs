@@ -463,3 +463,37 @@ fn hosting_is_asked_again_for_host_for_others_and_the_owners_sign_in() {
         assert_eq!(hosting_refused(online, false, &here(&mut h.rig, Some(child), Vec::new())), Some(HOSTING_ENDED));
     }
 }
+
+/// 2026-12 security review: the `Other` door (the LAN token proved over a path that is not a
+/// person's own LAN join) takes the book rule, never the LAN switch. With nobody in the book it is
+/// shut, even with LAN play on; control: the person in the book is let in, and the own-LAN door
+/// follows the switch.
+#[test]
+fn the_other_door_with_an_empty_book_is_shut_even_with_lan_play_on() {
+    let stranger = Keys::generate().public_key().to_bytes();
+    for lan_play in [true, false] {
+        assert!(!door_admits(Door::Other, &stranger, &[], &Approvals::NotNeeded, lan_play), "lan_play {lan_play}");
+    }
+    let book = [friend(stranger, Tier::Kith)];
+    assert!(door_admits(Door::Other, &stranger, &book, &Approvals::NotNeeded, true), "control: a contact");
+    assert!(door_admits(Door::Lan, &stranger, &[], &Approvals::NotNeeded, true), "control: the own-LAN door");
+    assert!(!door_admits(Door::Lan, &stranger, &[], &Approvals::NotNeeded, false));
+}
+
+/// 2026-12 security review: the three Fray crates (`fray-net` as `decented-net`, `fray-keep`,
+/// `fray-session`) come from one Fray revision, so a door fix in one is never paired with an older
+/// copy of the others.
+#[test]
+fn the_fray_crates_are_on_one_revision() {
+    let manifest = include_str!("../Cargo.toml");
+    let revs: Vec<&str> = manifest
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#') && l.contains("github.com/forgesworn/fray\""))
+        .map(|l| {
+            let at = l.find("rev = \"").expect("a fray dependency pins a rev") + "rev = \"".len();
+            &l[at..at + l[at..].find('"').unwrap()]
+        })
+        .collect();
+    assert_eq!(revs.len(), 3, "fray-net, fray-keep and fray-session: {revs:?}");
+    assert!(revs.iter().all(|r| *r == revs[0]), "one revision: {revs:?}");
+}
