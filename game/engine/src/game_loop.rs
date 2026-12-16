@@ -6501,7 +6501,7 @@ impl super::GameState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let client = self.remote_client.as_mut()?;
-            let packet = client.take_gate_entered()?;
+            let packet = client.take_gate_entered(web_time::Instant::now())?;
             // S12d fix round 1: the lamp and tag the ride carried; the salt is the connection's (packet 83).
             let told = (packet.dest_tag != [0; 32]).then(|| (client.remote_gates().salt(), packet.dest_tag));
             Some(crate::gates::GateTrigger::Far { keystone: packet.keystone(), lamp: packet.lamp(), told })
@@ -25654,6 +25654,15 @@ impl super::GameState {
             // (`own_riding`, so a forced dismount reaches us too).
             if let Some(slot) = self.players.first_mut() {
                 slot.mirror_mount = if joined { state.own_riding } else { None };
+            }
+            // 2026-12 security review: seen riding a cart, and where, so a far host's word of a ride
+            // (packet 84) is believed only for one this seat made (`gate_travel::FarRideWatch`).
+            #[cfg(not(target_arch = "wasm32"))]
+            if joined
+                && let Some(at) = state.own_riding.and_then(|id| self.remote_mobs.cart_reported_at(id))
+                && let Some(client) = self.remote_client.as_mut()
+            {
+                client.saw_own_cart(at, web_time::Instant::now());
             }
             // Tier 3 S8g-2 (plan §8.2) — an update whose own body is out of range is not
             // reconciled at all (never the position-only path, which an absent body keeps).
