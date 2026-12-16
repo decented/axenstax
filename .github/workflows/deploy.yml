@@ -84,11 +84,14 @@ jobs:
         env:
           HETZNER_SSH_KEY: ${{ secrets.HETZNER_SSH_KEY }}
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          # The box's SSH host key, pinned (never scanned at deploy time). A
+          # repository variable or secret; the step fails clearly without it.
+          DEPLOY_HOST_KEY: ${{ vars.DEPLOY_HOST_KEY || secrets.DEPLOY_HOST_KEY }}
         run: |
           mkdir -p ~/.ssh
           echo "$HETZNER_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          bash tools/sites/deploy/ci-ssh-keyscan.sh "$DEPLOY_HOST"
+          bash tools/sites/deploy/ci-ssh-known-host.sh "$DEPLOY_HOST"
 
       - name: Sync sites + WASM bundle to the box
         env:
