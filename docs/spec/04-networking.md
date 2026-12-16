@@ -219,6 +219,7 @@ The UDP + WebRTC design above is the destination. The **alpha self-hostable dedi
 
 - **Native clients** connect directly to a plain WebSocket: **`ws://host:6767`**.
 - **TLS front (as built, web rule G4b-1/D-G4d-1).** Caddy fronts a single HTTPS origin and reverse-proxies `/ws` to the engine: **`wss://host:8443/ws`** on a no-domain/LAN box (self-signed cert), or **`wss://host/ws`** on 443 when a real domain is configured (`AXENSTAX_DOMAIN` → ACME). It serves one static stub page at `/` (no script, no wasm): a browser at the server's address sees only "Join this server from the Axe'n'Stax desktop app." The web build joins no server, and the image ships no browser client (`index.dedicated.html` and `AXENSTAX_DEDICATED_WS` are gone and are forbidden names).
+- **A pinned certificate (2026-12 security review, D12).** The native WebSocket client (`ws_transport::connect_ws`, every native `ws`/`wss` join) takes a `#cert=<64 hex>` fragment on a `wss://` address: the SHA-256 of the server's own certificate (DER). With it, that certificate and no other is accepted (`PinnedCert`: hostname and issuer are not checked, the handshake signatures are), so a no-domain box's self-signed `wss://host:8443/ws` front is reachable encrypted; a wrong pin, or none on a self-signed server, is refused, and a pin on `ws://` is refused before dialling. The fragment is not sent and does not change the join origin (`ws_url_host` strips it). Write it before any `#op=` pin: `wss://host:8443/ws#cert=<hex>#op=npub1...`.
 - The game socket port is **configurable** via `--port` / `AXENSTAX_WS_PORT`; the default lives in `ws_transport::DEFAULT_WS_PORT`.
 - **An allowlist is a mode, not a list that may be empty** (`access_policy::Allow`, 2026-11-01). `Allow::Open`: any identity the sign-in rule admits. `Allow::Only(set)`: guests refused and identities must be in the set, so an empty set admits nobody. Block always wins. On a dedicated server (`server_policy`) `whitelist.txt` existing or a non-blank `AXENSTAX_WHITELIST` means `Only` (the union of the valid entries; an invalid entry is skipped with a warning and never widens access), and neither means `Open`. Removing the last entry leaves the server closed, and turning the allowlist off means deleting the file (the `whitelist-off` admin command and the Console do that). Every source that can't be read refuses boot, and on the 5-second reload keeps its own last good value with one warning per distinct problem; only a file that doesn't exist counts as absent. Policy writes replace the file whole (`save::write_atomic_unique_tmp`: a temp name of the writer's own, so the engine and the console never share `<file>.tmp`, and the mode of the file replaced is kept), a read-modify-write stops on a failed read, and the engine's admin commands and the console each hold an exclusive `flock` on `<identity-dir>/.policy.lock` around theirs. `whitelist-off` is refused while `AXENSTAX_WHITELIST` is non-blank, because the variable keeps the allowlist on. The kick queue (`<identity-dir>/kick`) is taken by renaming it to `kick.taking`, so a kick written during a read is not lost. The operator snapshot carries `allowlist_on` beside `allowlist_count`, since an open server and one with an empty allowlist both list nobody.
 - **A policy change reaches seated players** (2026-11-01). `HostedServer::set_access_policy` is the one way the policy changes. When it changes (and only then, so the 5-second reload is cheap) `enforce_access_policy` re-runs `decide_access` over every joiner past its handshake and releases those it now refuses with the ordinary teardown and the same reason a refused join gets: a block, a removal from the allowlist, `Only` tightening, or sign-in turning on for a seated guest. Local slots are not subject to it. On a lent world outside the lend window, or during a handover freeze, it waits for the next full tick and decides against the policy as it stands then. So a block made during a handover freeze applies when the freeze is released. It does not stop the handover: if the handover completes, the world passes on as agreed, and the new host starts from its own blocks.
@@ -5443,7 +5444,24 @@ connection ever made appended a permanent `ServerPlayer` + transport. A server f
   reconnect, so the newcomer is refused while the old slot is live instead of evicting it.
 - **Outbound bound:** at most `MAX_OUTBOUND_QUEUE_BYTES = 8 MiB` queued per QUIC client. A joiner
   that stops reading its stream still ACKs, so it is never idle-closed; past the bound the server
-  closes it ("connection too slow") and the reaper frees the slot. Frame bodies are read in chunks
+  closes it ("connection too slow") and the reaper frees the slot. **The WebSocket transport holds
+  the same bound (2026-12 security review, A1):** a send that would take a client's queue past
+  8 MiB closes the connection, and the writer and reader tasks drop the socket at once (a writer
+  blocked on a client that is not reading is not waited for), so every queued frame gives its
+  charge back. After the game side lets go of a connection its writer has 10 s (`FLUSH_GRACE`) to
+  flush before the socket is dropped.
+- **Seats are for players who joined (2026-12 security review, A3).** A connection still joining
+  (from accept until its `JoinAccept`) holds no player seat: it waits in the accept loop's pending
+  pool (`admission::pre_auth`: at most 32 at once, 4 from one address, an IPv6 address counted by
+  its /64), so silent sockets cannot keep a server full. The seat cap is checked as the join
+  completes ("This world is full. Try again later."). Behind a reverse proxy (a loopback or private
+  peer) the WebSocket accept loop counts a connection against the last `X-Forwarded-For` entry. The
+  QUIC accept loop validates a source address with a Retry before it holds anything, so a forged
+  Initial holds nothing. The 60 s pre-join limit (the player's signer) is unchanged.
+- **Bridge inbound bound (2026-12 security review, A7):** each QUIC and WebSocket bridge charges
+  what it hands the game thread (as the inbound queue charges it) and closes a connection that
+  would take it past `MAX_BRIDGE_INBOUND_BYTES` (twice `MAX_INBOUND_BYTES`), so a flood during a
+  host's stall is cut off at the bridge instead of growing memory until the stall ends. Frame bodies are read in chunks
   (no up-front whole-frame allocation off a bare header); a packet over the frame cap closes the
   connection rather than vanishing.
 - **Kick** resolves the npub to every LIVE remote slot at the moment it lands

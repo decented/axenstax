@@ -138,9 +138,15 @@ after any engine change.
 > your own reverse proxy with a public certificate in front, and have players join
 > with `wss://<your-domain>/ws`.
 
-The app expects a `wss://` server to have a certificate from a public authority.
-So on a box with no domain, join with
-`ws://` on the home network and do not offer the server over the internet.
+The app expects a `wss://` server to have a certificate from a public authority,
+unless the address pins the server's own certificate: on a box with no domain, Caddy's
+self-signed front on `:8443` is reached encrypted with
+`wss://BOX:8443/ws#cert=<sha256>`, where `<sha256>` is the 64-hex SHA-256 of that
+certificate (DER), for example
+`openssl s_client -connect BOX:8443 </dev/null 2>/dev/null | openssl x509 -outform der | sha256sum`.
+The app then takes that certificate and no other (a wrong or missing pin is refused).
+Give players the pin through a channel you trust. An `#op=npub…` pin, if you use one,
+goes after it: `wss://BOX:8443/ws#cert=<sha256>#op=npub1…`.
 
 ### Tell the server its public address (required)
 
@@ -376,7 +382,8 @@ from outside your world, and you can refuse marks. Both are your choice about yo
 **Plans from outside.** `AXENSTAX_PLANS_FROM_OUTSIDE` / `--plans-from-outside` takes `host`, `members` or `anyone`.
 On a dedicated server (and on a Keep) the default is **`host`**: only the host's own seat may bring a Plan in. A home
 host's game defaults to `anyone` and changes it on the hosting panel. It governs admission only: opening a Plan file and
-drawing from a folio. It never governs saving a Plan out. The start-up log shows the choice (`plans in   : host may bring Plans in from outside`).
+drawing from a folio, and a joiner's auto-build of a Plan this world does not already keep behind a plaque (a copy taken
+here always builds). It never governs saving a Plan out. The start-up log shows the choice (`plans in   : host may bring Plans in from outside`).
 
 **Refused marks.** The file is `<worlds>/<world>/refused-marks.txt`: in the Docker setup `/worlds/server-world/refused-marks.txt`
 (the `AXENSTAX_WORLD` folder under the volume).

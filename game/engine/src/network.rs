@@ -140,6 +140,18 @@ pub struct QuicServerTransport {
     queued: Arc<AtomicUsize>,
     /// Held so an over-full queue can close the connection from this thread.
     conn: quinn::Connection,
+    /// 2026-12 security review (A3): this connection's place in the accept loop's pool of connections still
+    /// joining; given back when the join completes or the transport is dropped.
+    pre_auth: Option<crate::admission::pre_auth::PreAuthTicket>,
+    /// A7 — what the bridge has handed over and this thread has not read yet.
+    inbound: crate::transport::BridgeInbound,
+}
+
+impl QuicServerTransport {
+    pub fn with_pre_auth(mut self, ticket: crate::admission::pre_auth::PreAuthTicket) -> QuicServerTransport {
+        self.pre_auth = Some(ticket);
+        self
+    }
 }
 
 impl ServerTransport for QuicServerTransport {
@@ -161,7 +173,9 @@ impl ServerTransport for QuicServerTransport {
     }
 
     fn try_recv_from_client(&self) -> Option<Packet> {
-        self.rx.try_recv().ok()
+        let packet = self.rx.try_recv().ok()?;
+        self.inbound.taken(&packet);
+        Some(packet)
     }
 
     fn channel_binding(&self) -> Option<[u8; 32]> {
@@ -175,6 +189,16 @@ impl ServerTransport for QuicServerTransport {
 
     fn queued_bytes(&self) -> Option<usize> {
         Some(self.queued.load(Ordering::Relaxed))
+    }
+
+    fn end_pre_auth(&self) {
+        if let Some(ticket) = &self.pre_auth {
+            ticket.end();
+        }
+    }
+
+    fn holds_pre_auth(&self) -> bool {
+        self.pre_auth.is_some()
     }
 }
 
@@ -434,6 +458,7 @@ async fn bridge_loop(
     closed: Arc<AtomicBool>,
     on_close: Option<Packet>,
     queued: Option<Arc<AtomicUsize>>,
+    inbound: Option<crate::transport::BridgeInbound>,
 ) {
     let reader = async {
         loop {
@@ -442,6 +467,14 @@ async fn bridge_loop(
                 // invisible to the peer until something is written on it).
                 Ok(Some(p)) if p.is_empty() => continue,
                 Ok(Some(p)) => {
+                    // A7 — a flood the game thread is not reading (a host's stall) is cut off here, at
+                    // the bridge, instead of growing the channel until the stall ends.
+                    if let Some(inbound) = &inbound
+                        && !inbound.charge(&p)
+                    {
+                        log::warn!("QUIC: a client sent more than the host could take in; disconnecting it");
+                        break;
+                    }
                     if net_tx.send(p).is_err() {
                         break;
                     }
@@ -520,6 +553,8 @@ pub fn bridge_server_connection(connection: quinn::Connection) -> QuicServerTran
     let closed_net = closed.clone();
     let queued = Arc::new(AtomicUsize::new(0));
     let queued_net = queued.clone();
+    let inbound = crate::transport::BridgeInbound::default();
+    let inbound_net = inbound.clone();
     let conn = connection.clone();
 
     std::thread::spawn(move || {
@@ -544,6 +579,7 @@ pub fn bridge_server_connection(connection: quinn::Connection) -> QuicServerTran
                         closed_net,
                         Some(disconnect),
                         Some(queued_net),
+                        Some(inbound_net),
                     )
                     .await;
                 }
@@ -568,6 +604,8 @@ pub fn bridge_server_connection(connection: quinn::Connection) -> QuicServerTran
         closed,
         queued,
         conn,
+        pre_auth: None,
+        inbound,
     }
 }
 
@@ -633,7 +671,7 @@ pub fn connect_to_server_with(
             };
 
             let closed = Arc::new(AtomicBool::new(false));
-            bridge_loop(conn, send, recv, net_tx, net_rx, closed, None, None).await;
+            bridge_loop(conn, send, recv, net_tx, net_rx, closed, None, None, None).await;
         });
     });
 
@@ -815,7 +853,7 @@ pub fn connect_to_server_on_socket(
                         };
                         let _ = outcome_tx.send(Ok(addr));
                         let closed = Arc::new(AtomicBool::new(false));
-                        bridge_loop(conn, send, recv, net_tx, net_rx, closed, None, None).await;
+                        bridge_loop(conn, send, recv, net_tx, net_rx, closed, None, None, None).await;
                     }
                     (Some(crate::nat::punch::RaceOutcome::TimedOut), _) => {
                         let _ = outcome_tx.send(Err("timed out".to_string()));
@@ -1037,6 +1075,49 @@ mod tests {
         );
         assert!(most + big.len() > MAX_OUTBOUND_QUEUE_BYTES, "the count held what was queued: {most}");
         rt.block_on(async move {
+            drop(server_side);
+            drop(client_conn);
+            drop(client);
+            drop(server);
+        });
+    }
+
+    /// 2026-12 security review (A7): the bridge keeps reading while the game thread is stalled, and used to
+    /// hand everything over into an unbounded channel. A client that floods while nothing reads it is now
+    /// disconnected by the bridge itself, and what the bridge holds never passes its bound.
+    #[test]
+    fn a_flood_during_a_game_thread_stall_is_bounded_at_the_bridge() {
+        use crate::transport::MAX_BRIDGE_INBOUND_BYTES;
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let server = rt.block_on(async { create_server_endpoint("127.0.0.1:0".parse().unwrap()) }).unwrap();
+        let addr = server.local_addr().unwrap();
+        let client = rt.block_on(async { create_client_endpoint() }).unwrap();
+        let (conn, client_conn) = rt.block_on(async {
+            let connecting = client.connect(addr, "axenstax-server").unwrap();
+            let s = server.accept().await.unwrap().await.unwrap();
+            (s, connecting.await.unwrap())
+        });
+        let server_side = bridge_server_connection(conn);
+        // The game thread is "stalled": nothing below reads `server_side`.
+        let (mut send, _recv) = rt.block_on(open_game_stream(&client_conn)).unwrap();
+        let frame = encode_frame(&[5u8; 4096]).unwrap();
+        let mut most = 0;
+        let _ = rt.block_on(async {
+            for _ in 0..(64 * 1024 * 1024 / frame.len()) {
+                if send.write_all(&frame).await.is_err() {
+                    break;
+                }
+                most = most.max(server_side.inbound.bytes());
+            }
+        });
+        assert!(
+            wait_for(|| server_side.is_closed().then_some(())).is_some(),
+            "a flood nobody reads is disconnected at the bridge"
+        );
+        most = most.max(server_side.inbound.bytes());
+        assert!(most <= MAX_BRIDGE_INBOUND_BYTES, "the bridge never holds more than its bound: {most}");
+        rt.block_on(async move {
+            drop(send);
             drop(server_side);
             drop(client_conn);
             drop(client);

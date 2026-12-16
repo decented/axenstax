@@ -44,8 +44,26 @@ pub struct WebSocketServerTransport {
     /// Set by the reader task once the socket is gone.
     closed: Arc<AtomicBool>,
     /// Tier 3 S6b-1 — bytes queued for the writer and not yet taken by it (as QUIC's `queued`): added at
-    /// enqueue, taken off when the writer dequeues the frame. Paces Plan bodies only; closes nothing.
+    /// enqueue, taken off when the writer dequeues the frame. Paces Plan bodies, and (2026-12 security
+    /// review, A1) a send that would take it past [`crate::network::MAX_OUTBOUND_QUEUE_BYTES`] closes the
+    /// connection, as QUIC does.
     queued: Arc<AtomicUsize>,
+    /// Set to `true` to make the writer and reader tasks drop the socket now (the queue went past the
+    /// bound). The writer drops its queue (every frame gives its charge back) without waiting on a socket
+    /// that is not being read.
+    kill: tokio::sync::watch::Sender<bool>,
+    /// 2026-12 security review (A3): this connection's place in the accept loop's pool of connections still
+    /// joining; given back when the join completes or the transport is dropped.
+    pre_auth: Option<crate::admission::pre_auth::PreAuthTicket>,
+    /// A7 — what the reader has handed over and the game thread has not read yet.
+    bridge_in: crate::transport::BridgeInbound,
+}
+
+impl WebSocketServerTransport {
+    fn with_pre_auth(mut self, ticket: crate::admission::pre_auth::PreAuthTicket) -> WebSocketServerTransport {
+        self.pre_auth = Some(ticket);
+        self
+    }
 }
 
 /// Tier 3 S6b-1 fix round (B4-B9 review) — a frame on its way to the writer, holding its charge on the queue
@@ -78,6 +96,19 @@ impl Drop for Charged {
 
 impl ServerTransport for WebSocketServerTransport {
     fn send_to_client(&self, data: &[u8]) {
+        if self.closed.load(Ordering::Relaxed) {
+            return;
+        }
+        // 2026-12 security review (A1): a client that stops reading used to grow this queue without bound.
+        // Only the game thread adds to the count, so the check and the charge below cannot race past it.
+        let queued = self.queued.load(Ordering::Relaxed);
+        if queued + data.len() > crate::network::MAX_OUTBOUND_QUEUE_BYTES {
+            log::warn!("WebSocket: {queued} bytes queued for a client that isn't reading; disconnecting it");
+            // Release: the hosted server reaps a closed slot (it reads with Acquire).
+            self.closed.store(true, Ordering::Release);
+            self.kill.send_replace(true);
+            return;
+        }
         // A refused send hands the frame back, and dropping it gives its charge back.
         let _ = self.outbound.send(Charged::new(data.to_vec(), &self.queued));
     }
@@ -85,10 +116,20 @@ impl ServerTransport for WebSocketServerTransport {
         Some(self.queued.load(Ordering::Relaxed))
     }
     fn try_recv_from_client(&self) -> Option<Packet> {
-        self.inbound.try_recv().ok()
+        let packet = self.inbound.try_recv().ok()?;
+        self.bridge_in.taken(&packet);
+        Some(packet)
     }
     fn is_websocket(&self) -> bool {
         true
+    }
+    fn end_pre_auth(&self) {
+        if let Some(ticket) = &self.pre_auth {
+            ticket.end();
+        }
+    }
+    fn holds_pre_auth(&self) -> bool {
+        self.pre_auth.is_some()
     }
     fn is_closed(&self) -> bool {
         // Acquire pairs with the reader's Release: closed ⇒ its last frame is in `inbound` (FU4a, L3).
@@ -131,25 +172,59 @@ impl ClientTransport for WebSocketClientTransport {
 
 // ─────────────────────────────── bridges ────────────────────────────────────
 
+/// How long the writer keeps trying to flush once the game side has let go of a connection: a client that
+/// is not reading cannot hold the socket (and its task) open for longer than this.
+const FLUSH_GRACE: Duration = Duration::from_secs(10);
+
+/// Resolves when `kill` is set, or [`FLUSH_GRACE`] after the transport (the sender) was dropped.
+async fn killed(kill: &mut tokio::sync::watch::Receiver<bool>) {
+    if kill.wait_for(|k| *k).await.is_err() {
+        tokio::time::sleep(FLUSH_GRACE).await;
+    }
+}
+
 /// The server-side writer: each queued frame onto `sink`, its charge taken off `queued` as it is taken from the
-/// queue. `Some(sink)` once the game side let go (the caller closes it); `None` when the socket failed.
-async fn write_out<S>(mut sink: S, mut out_rx: tokio::sync::mpsc::UnboundedReceiver<Charged>) -> Option<S>
+/// queue. `Some(sink)` once the game side let go (the caller closes it); `None` when the socket failed or the
+/// connection was killed (the queue went past its bound).
+async fn write_out<S>(
+    mut sink: S,
+    mut out_rx: tokio::sync::mpsc::UnboundedReceiver<Charged>,
+    mut kill: tokio::sync::watch::Receiver<bool>,
+) -> Option<S>
 where
     S: futures_util::Sink<Message> + Unpin,
 {
-    while let Some(frame) = out_rx.recv().await {
-        let data = frame.take();
-        // tungstenite 0.26: `Binary` holds `Bytes`; `Vec<u8>` converts losslessly.
-        if sink.send(Message::Binary(data.into())).await.is_err() {
-            // The socket is gone (Codex review of B1 to B3, fix 4): nothing queued will be written. Closing and
-            // dropping the queue drops every frame in it, each giving its charge back; a send that lands after
-            // the close is refused and its frame dropped the same way (fix round, B4-B9 review).
+    loop {
+        let frame = tokio::select! {
+            biased;
+            _ = killed(&mut kill) => None,
+            f = out_rx.recv() => match f {
+                Some(f) => Some(f),
+                None => return Some(sink),
+            },
+        };
+        let sent = match frame {
+            Some(frame) => {
+                let data = frame.take();
+                // tungstenite 0.26: `Binary` holds `Bytes`; `Vec<u8>` converts losslessly.
+                tokio::select! {
+                    biased;
+                    _ = killed(&mut kill) => false,
+                    r = sink.send(Message::Binary(data.into())) => r.is_ok(),
+                }
+            }
+            None => false,
+        };
+        if !sent {
+            // The socket is gone or was killed (review of B1 to B3, fix 4): nothing queued will be
+            // written. Closing and dropping the queue drops every frame in it, each giving its charge back; a
+            // send that lands after the close is refused and its frame dropped the same way (fix round, B4-B9
+            // review).
             out_rx.close();
             while out_rx.try_recv().is_ok() {}
             return None;
         }
     }
-    Some(sink)
 }
 
 /// Bridge an accepted server-side WebSocket into a `ServerTransport`. Spawns a
@@ -166,22 +241,45 @@ where
     let closed = Arc::new(AtomicBool::new(false));
     let closed_reader = closed.clone();
     let queued = Arc::new(AtomicUsize::new(0));
+    let (kill, kill_writer) = tokio::sync::watch::channel(false);
+    let mut kill_reader = kill.subscribe();
+    let bridge_in = crate::transport::BridgeInbound::default();
+    let bridge_in_reader = bridge_in.clone();
 
     // Writer: drain the outbound queue onto the socket. When the game side
     // drops the transport (slot freed), flush and send a Close frame.
     tokio::spawn(async move {
-        if let Some(mut sink) = write_out(sink, out_rx).await {
-            let _ = sink.close().await;
+        if let Some(mut sink) = write_out(sink, out_rx, kill_writer.clone()).await {
+            let mut kill_writer = kill_writer;
+            tokio::select! {
+                biased;
+                _ = killed(&mut kill_writer) => {}
+                _ = sink.close() => {}
+            }
         }
     });
 
     // Reader: socket → inbound queue; synthesize a Disconnect on close.
     tokio::spawn(async move {
-        while let Some(item) = stream.next().await {
+        loop {
+            let item = tokio::select! {
+                biased;
+                _ = killed(&mut kill_reader) => break,
+                item = stream.next() => match item {
+                    Some(item) => item,
+                    None => break,
+                },
+            };
             match item {
                 // `.to_vec()` works for Vec<u8> and Bytes payloads alike.
                 Ok(Message::Binary(b)) => {
-                    if in_tx.send(b.to_vec()).is_err() {
+                    let packet = b.to_vec();
+                    // A7 — a flood the game thread is not reading (a stall) is cut off here.
+                    if !bridge_in_reader.charge(&packet) {
+                        log::warn!("WebSocket: a client sent more than the server could take in; disconnecting it");
+                        break;
+                    }
+                    if in_tx.send(packet).is_err() {
                         break;
                     }
                 }
@@ -196,7 +294,7 @@ where
         let _ = in_tx.send(dc);
     });
 
-    WebSocketServerTransport { outbound: out_tx, inbound: in_rx, closed, queued }
+    WebSocketServerTransport { outbound: out_tx, inbound: in_rx, closed, queued, kill, pre_auth: None, bridge_in }
 }
 
 /// The accept-side WebSocket limits: one message (and one frame) is at most
@@ -232,6 +330,7 @@ pub fn spawn_ws_accept_thread(
                 .expect("tokio runtime for ws accept loop");
 
             rt.block_on(async move {
+                let pre_auth = crate::admission::pre_auth::PreAuthPool::new();
                 let bind_addr: SocketAddr =
                     format!("0.0.0.0:{port}").parse().expect("valid bind address");
                 let listener = match TcpListener::bind(bind_addr).await {
@@ -251,43 +350,78 @@ pub fn spawn_ws_accept_thread(
                             // Admission seam (Spec A §6) — today HardCap; Queue /
                             // OneInOneOut / BitcoinGated plug in here later. Routed
                             // through the seam so the cap isn't a buried `if`.
+                            // 2026-12 security review (A3): the seats are for players who
+                            // finished their join; a connection still joining counts in the
+                            // pending pool instead (its own total and per-address caps).
+                            let joined = current_remote.load(Ordering::Relaxed).saturating_sub(pre_auth.pending());
                             if let crate::admission::Admission::Reject(reason) =
                                 crate::admission::decide(
                                     crate::admission::AdmissionPolicy::HardCap,
-                                    current_remote.load(Ordering::Relaxed),
+                                    joined,
                                     max_remote_players,
                                 )
                             {
-                                log::info!("Rejecting WS connection from {peer} — {reason}");
+                                log::info!("Rejecting a WebSocket connection: {reason}");
                                 continue;
                             }
-                            // Reserve the seat now so a burst of concurrent
+                            let ticket = match pre_auth.admit(peer.ip()) {
+                                Ok(ticket) => ticket,
+                                Err(refusal) => {
+                                    log::info!("Rejecting a WebSocket connection: {refusal}");
+                                    continue;
+                                }
+                            };
+                            // Reserve the connection now so a burst of concurrent
                             // upgrades can't overshoot the cap; handed back if
                             // the upgrade fails or times out.
                             current_remote.fetch_add(1, Ordering::Relaxed);
                             let remote_tx = remote_tx.clone();
                             let current_remote = current_remote.clone();
                             tokio::spawn(async move {
+                                let forwarded = Arc::new(std::sync::Mutex::new(None::<String>));
+                                let note_forwarded = forwarded.clone();
+                                let read_headers = move |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                                                         resp: tokio_tungstenite::tungstenite::handshake::server::Response| {
+                                    if let Some(v) = req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+                                        *note_forwarded.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.to_string());
+                                    }
+                                    Ok(resp)
+                                };
                                 let upgraded = tokio::time::timeout(
                                     WS_HANDSHAKE_TIMEOUT,
-                                    tokio_tungstenite::accept_async_with_config(
+                                    tokio_tungstenite::accept_hdr_async_with_config(
                                         stream,
+                                        read_headers,
                                         Some(server_ws_config()),
                                     ),
                                 )
                                 .await;
                                 let handed_over = match upgraded {
                                     Ok(Ok(ws)) => {
-                                        log::info!("WebSocket player connected from {peer}");
-                                        let transport = bridge_ws_server(ws);
-                                        remote_tx.send(Box::new(transport)).is_ok()
+                                        // Behind the image's TLS front every client arrives from the
+                                        // proxy's address: count it against the one it forwarded.
+                                        let client = crate::admission::pre_auth::is_proxy_peer(peer.ip())
+                                            .then(|| forwarded.lock().unwrap_or_else(|e| e.into_inner()).clone())
+                                            .flatten()
+                                            .and_then(|h| crate::admission::pre_auth::forwarded_client(&h));
+                                        if client.is_some_and(|ip| !ticket.rekey(ip)) {
+                                            log::info!(
+                                                "Rejecting a WebSocket connection: {}",
+                                                crate::admission::pre_auth::Refusal::SourceFull
+                                            );
+                                            false
+                                        } else {
+                                            log::info!("A WebSocket player connected");
+                                            let transport = bridge_ws_server(ws).with_pre_auth(ticket);
+                                            remote_tx.send(Box::new(transport)).is_ok()
+                                        }
                                     }
                                     Ok(Err(e)) => {
-                                        log::warn!("WS handshake failed from {peer}: {e}");
+                                        log::warn!("A WebSocket handshake failed: {e}");
                                         false
                                     }
                                     Err(_) => {
-                                        log::warn!("WS handshake from {peer} timed out");
+                                        log::warn!("A WebSocket handshake timed out");
                                         false
                                     }
                                 };
@@ -315,12 +449,19 @@ pub fn spawn_ws_accept_thread(
 /// `url` must be the address actually dialled (after any `axenstax://` /
 /// relay resolution): its normalised host becomes the join origin the player
 /// signs (v66), so a URL whose host can't be normalised is refused here.
+///
+/// 2026-12 security review (D12): `wss://host:8443/ws#cert=<64 hex>` pins the server's own TLS certificate
+/// (the SHA-256 of its DER), for a box whose TLS front has a self-signed certificate: that certificate and
+/// no other is taken, whatever names or issuer it carries. Without a pin a `wss://` address is checked
+/// against the public roots as before. A pin on a `ws://` address is refused (there is no certificate).
 pub fn connect_ws(url: &str) -> Result<WebSocketClientTransport, String> {
     let ws_host = crate::signet::ws_host::ws_url_host(url)
         .map_err(|e| format!("Can't join '{url}': {e}"))?;
+    let (dial, pin) = split_cert_pin(url)?;
+    let connector = pin.map(|pin| tokio_tungstenite::Connector::Rustls(std::sync::Arc::new(pinned_tls(pin))));
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
     let (in_tx, in_rx) = mpsc::channel::<Packet>();
-    let url = url.to_string();
+    let url = dial;
 
     let handle = thread::Builder::new()
         .name("ws-client".into())
@@ -331,7 +472,7 @@ pub fn connect_ws(url: &str) -> Result<WebSocketClientTransport, String> {
                 .expect("tokio runtime for ws client");
 
             rt.block_on(async move {
-                let (ws, _resp) = match tokio_tungstenite::connect_async(&url).await {
+                let (ws, _resp) = match tokio_tungstenite::connect_async_tls_with_config(&url, None, false, connector).await {
                     Ok(x) => x,
                     Err(e) => {
                         log::error!("WebSocket connect to {url} failed: {e}");
@@ -365,6 +506,81 @@ pub fn connect_ws(url: &str) -> Result<WebSocketClientTransport, String> {
     Ok(WebSocketClientTransport { outbound: out_tx, inbound: in_rx, ws_host, _thread: Some(handle) })
 }
 
+/// D12 — the address to dial and the certificate pin, from `url`'s `#cert=<64 hex>` (the rest of the
+/// fragment is not sent).
+fn split_cert_pin(url: &str) -> Result<(String, Option<[u8; 32]>), String> {
+    let Some((base, fragment)) = url.split_once('#') else { return Ok((url.to_string(), None)) };
+    let Some(at) = fragment.find("cert=") else { return Ok((base.to_string(), None)) };
+    let value: String = fragment[at + 5..].chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+    let pin: [u8; 32] = hex::decode(&value)
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| "A certificate pin is 64 hexadecimal characters (#cert=...).".to_string())?;
+    if !base.trim().to_ascii_lowercase().starts_with("wss://") {
+        return Err("A certificate pin needs a wss:// address.".to_string());
+    }
+    Ok((base.to_string(), Some(pin)))
+}
+
+/// D12 — a TLS client that takes exactly the certificate whose SHA-256 is `pin` (and still checks the
+/// handshake's signatures against it).
+fn pinned_tls(pin: [u8; 32]) -> rustls::ClientConfig {
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .expect("the ring provider supports the default TLS versions")
+        .dangerous()
+        .with_custom_certificate_verifier(std::sync::Arc::new(PinnedCert { pin, provider }))
+        .with_no_client_auth()
+}
+
+#[derive(Debug)]
+struct PinnedCert {
+    pin: [u8; 32],
+    provider: std::sync::Arc<rustls::crypto::CryptoProvider>,
+}
+
+impl rustls::client::danger::ServerCertVerifier for PinnedCert {
+    fn verify_server_cert(
+        &self,
+        end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        use sha2::Digest as _;
+        let got: [u8; 32] = sha2::Sha256::digest(end_entity.as_ref()).into();
+        if got == self.pin {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        } else {
+            Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::hosted_server::{HostedServer, RemoteTransport};
@@ -384,7 +600,8 @@ mod tests {
         }
         assert_eq!(queued.load(Ordering::Relaxed), 3_210);
         let gone = futures_util::sink::unfold((), |(), _m: super::Message| async { Err::<(), &str>("the socket is gone") });
-        let out = rt.block_on(super::write_out(Box::pin(gone), rx));
+        let (_kill, kill_rx) = tokio::sync::watch::channel(false);
+        let out = rt.block_on(super::write_out(Box::pin(gone), rx, kill_rx));
         assert!(out.is_none(), "the writer ended on the failure");
         assert_eq!(queued.load(Ordering::Relaxed), 0, "no charge is left for a frame that will never be written");
         assert!(tx.send(super::Charged::new(vec![1], &queued)).is_err(), "nothing more is taken");
@@ -505,11 +722,13 @@ mod tests {
         drop(rt);
     }
 
-    /// Tier 3 S6b-1 (B2, round 2 fix 1) — a client that stops reading builds up a count the Plan body's pacing
-    /// reads, and the transport does NOT disconnect it on that count (no all-traffic bound on WebSocket).
+    /// 2026-12 security review (A1; replaces the S6b-1 test that pinned the unbounded queue) — a client that
+    /// stops reading is disconnected once its queue would pass the same 8 MiB bound QUIC uses: the count never
+    /// goes past the bound, the transport reports closed, and every queued frame gives its charge back.
     #[test]
-    fn a_websocket_client_that_stops_reading_builds_a_count_and_is_not_disconnected() {
+    fn a_websocket_client_that_stops_reading_is_disconnected_past_the_bound() {
         use crate::transport::ServerTransport;
+        let bound = crate::network::MAX_OUTBOUND_QUEUE_BYTES;
         let rt = rt();
         let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
         let addr = listener.local_addr().unwrap();
@@ -521,15 +740,20 @@ mod tests {
         // Held, never read.
         let _silent = rt.block_on(connect).unwrap();
         let frame = vec![9u8; 10_000];
-        let total = 4 * crate::network::MAX_OUTBOUND_QUEUE_BYTES;
-        for _ in 0..total / frame.len() {
+        let mut most = 0;
+        for _ in 0..2 * bound / frame.len() {
             server.send_to_client(&frame);
+            most = most.max(server.queued_bytes().expect("a WebSocket counts"));
         }
-        std::thread::sleep(Duration::from_millis(500));
-        let queued = server.queued_bytes().expect("a WebSocket counts");
-        assert!(queued > crate::network::MAX_OUTBOUND_QUEUE_BYTES, "most of it waits: {queued}");
-        assert!(queued <= total, "never more than was sent: {queued}");
-        assert!(!server.is_closed(), "the count closes nothing");
+        assert!(most <= bound, "the count never passes the bound: {most}");
+        assert!(server.is_closed(), "a client that stops reading is disconnected");
+        assert!(
+            wait_until(|| server.queued_bytes() == Some(0)),
+            "every frame the writer will never write gave its charge back: {:?}",
+            server.queued_bytes()
+        );
+        server.send_to_client(&frame);
+        assert_eq!(server.queued_bytes(), Some(0), "nothing more is queued once closed");
         drop(server);
         drop(rt);
     }
@@ -545,7 +769,8 @@ mod tests {
         let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
         let (_in_tx, in_rx) = std::sync::mpsc::channel();
         let queued = Arc::new(AtomicUsize::new(0));
-        let t = super::WebSocketServerTransport { outbound: out_tx, inbound: in_rx, closed: Arc::new(AtomicBool::new(false)), queued };
+        let (kill, _) = tokio::sync::watch::channel(false);
+        let t = super::WebSocketServerTransport { outbound: out_tx, inbound: in_rx, closed: Arc::new(AtomicBool::new(false)), queued, kill, pre_auth: None, bridge_in: Default::default() };
         for _ in 0..3 {
             t.send_to_client(&[1; 100]);
         }
@@ -595,5 +820,152 @@ mod tests {
         }
         hs.shutdown();
         assert!(joined, "a real client must join while an idle socket is open");
+    }
+
+    /// Pump until `client` joins or fails: `Ok` when it joined, else what it was told.
+    fn join_within(hs: &mut HostedServer, client: &mut RemoteClient) -> Result<(), String> {
+        for _ in 0..300 {
+            hs.tick();
+            client.poll();
+            match &client.state {
+                ConnectionState::Connected { .. } => return Ok(()),
+                ConnectionState::Failed(why) => return Err(why.clone()),
+                _ => {}
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Err("still waiting".into())
+    }
+
+    /// 2026-12 security review (A3): upgraded connections that never join used to hold every seat until
+    /// their minute ran out, renewable for good. They now wait in their own pool, so with both seats of a
+    /// two-seat server "taken" by silent sockets a real player still joins; and the seat cap still holds,
+    /// checked as each join completes.
+    #[test]
+    fn silent_upgraded_sockets_do_not_fill_the_server() {
+        let _guard = crate::save::WorldsRootGuard::new("ws-silent");
+        let port = 47141; // fixed, unusual; distinct from the tests above.
+        let mut hs = HostedServer::start(0, "ws-silent-world".into(), 7, 2, RemoteTransport::WebSocket { port })
+            .expect("start dedicated WebSocket server");
+        hs.set_ws_public_hosts(crate::signet::ws_host::PublicHosts::parse(&["127.0.0.1"], port).unwrap());
+        std::thread::sleep(Duration::from_millis(400));
+
+        let rt = rt();
+        let _silent: Vec<_> = (0..2)
+            .map(|_| {
+                rt.block_on(tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}")))
+                    .expect("a silent socket upgrades")
+                    .0
+            })
+            .collect();
+        for _ in 0..20 {
+            hs.tick();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let mut first = RemoteClient::connect_websocket(&format!("ws://127.0.0.1:{port}"), "First", None)
+            .expect("connect WebSocket client");
+        let state = join_within(&mut hs, &mut first);
+        assert_eq!(state, Ok(()), "a real player joins past silent sockets");
+        let mut second = RemoteClient::connect_websocket(&format!("ws://127.0.0.1:{port}"), "Second", None)
+            .expect("connect WebSocket client");
+        let state = join_within(&mut hs, &mut second);
+        assert_eq!(state, Ok(()), "and a second fills the other seat");
+        let mut third = RemoteClient::connect_websocket(&format!("ws://127.0.0.1:{port}"), "Third", None)
+            .expect("connect WebSocket client");
+        let state = join_within(&mut hs, &mut third);
+        hs.shutdown();
+        assert!(state.is_err(), "a third player finds the world full");
+    }
+
+    /// 2026-12 security review (D7): the server logs no client address. A source guard over the files that
+    /// accept connections: no log statement formats a peer or remote address. (The server's own listening
+    /// address, and a joiner's log of the host it dialled, are not a client's address.)
+    #[test]
+    fn no_server_log_line_carries_a_client_address() {
+        let files = [
+            ("ws_transport.rs", include_str!("ws_transport.rs")),
+            ("hosted_server.rs", include_str!("hosted_server.rs")),
+            ("network.rs", include_str!("network.rs")),
+            ("online_host.rs", include_str!("online_host.rs")),
+        ];
+        let forbidden = ["{peer", "peer}", "remote_addr", "remote_address"];
+        for (name, text) in files {
+            let lines: Vec<&str> = text.lines().collect();
+            let mut i = 0;
+            while i < lines.len() {
+                let line = lines[i];
+                let is_log = ["log::info!", "log::warn!", "log::error!", "log::debug!", "log::trace!"]
+                    .iter()
+                    .any(|m| line.contains(m));
+                if is_log {
+                    let start = i;
+                    let mut statement = String::from(line);
+                    while !statement.contains(");") && i + 1 < lines.len() {
+                        i += 1;
+                        statement.push_str(lines[i]);
+                    }
+                    for token in forbidden {
+                        assert!(!statement.contains(token), "{name}:{}: a log line carries a client address: {statement}", start + 1);
+                    }
+                }
+                i += 1;
+            }
+        }
+    }
+
+    /// 2026-12 security review (D12): a `wss://` server with a self-signed certificate (the Docker image's TLS
+    /// front on a box with no domain) is reached when the address pins that certificate, and refused with a
+    /// wrong pin or none.
+    #[test]
+    fn a_pinned_self_signed_wss_server_is_reached_and_any_other_is_refused() {
+        use crate::transport::ClientTransport;
+        use sha2::Digest as _;
+        let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_string(), "127.0.0.1".to_string()]).unwrap();
+        let cert_der = certified.cert.der().clone();
+        let key_der = rustls::pki_types::PrivateKeyDer::Pkcs8(certified.key_pair.serialize_der().into());
+        let pin = hex::encode(sha2::Sha256::digest(cert_der.as_ref()));
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let server_cfg = std::sync::Arc::new(
+            rustls::ServerConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![cert_der], key_der)
+                .unwrap(),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(3) {
+                let Ok(stream) = stream else { continue };
+                let cfg = server_cfg.clone();
+                std::thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let Ok(conn) = rustls::ServerConnection::new(cfg) else { return };
+                    let tls = rustls::StreamOwned::new(conn, stream);
+                    if let Ok(mut ws) = tokio_tungstenite::tungstenite::accept(tls) {
+                        let _ = ws.send(tokio_tungstenite::tungstenite::Message::Binary(vec![4, 2].into()));
+                        let _ = ws.flush();
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
+                });
+            }
+        });
+        let reached = |url: String| {
+            let client = super::connect_ws(&url).expect("dialled");
+            let mut got = false;
+            wait_until(|| {
+                got |= client.try_recv_from_server().is_some();
+                got || client.is_closed()
+            });
+            got
+        };
+        assert!(reached(format!("wss://127.0.0.1:{port}/ws#cert={pin}")), "the pinned certificate is taken");
+        let wrong = "00".repeat(32);
+        assert!(!reached(format!("wss://127.0.0.1:{port}/ws#cert={wrong}")), "another pin is refused");
+        assert!(!reached(format!("wss://127.0.0.1:{port}/ws")), "no pin: a self-signed certificate is refused");
+        assert!(super::connect_ws(&format!("ws://127.0.0.1:{port}/ws#cert={pin}")).is_err(), "a pin needs wss");
+        assert!(super::connect_ws(&format!("wss://127.0.0.1:{port}/ws#cert=abc")).is_err(), "a short pin is refused");
     }
 }
