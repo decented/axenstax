@@ -1184,7 +1184,10 @@ mod tests {
 
     /// A relay that stops reading must not stall the worker's one task: a
     /// send to it gives up after `SEND_TIMEOUT`, and a good relay's event
-    /// still reaches the consumer (the 2026-12 security review).
+    /// still reaches the consumer (the 2026-12 security review). On loopback
+    /// the sender's socket buffer grows past what this sends, so this did not
+    /// stall before the bound either: it pins the behaviour, it does not
+    /// reproduce the stall.
     #[test]
     fn a_relay_that_never_reads_does_not_stall_the_others() {
         use crate::test_relays::{MockRelay, event_frame};
