@@ -1,14 +1,14 @@
-# Axe'n'Stax playtest missions for build 0.6.2
+# Axe'n'Stax playtest missions for build 0.7.0
 
 ## A broken bridge, a gift of water and a room full of ideas
 
-**While the tester gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.6.2** at the foot of **Esc → Settings** (it reads **AxeNStax v0.6.2**), on every computer that plays. **0.6.2 can't play with 0.5.5 or anything older.** It does play with 0.6.0 and 0.6.1, but update every computer, phone and server so they all have the fixes.
+**While the tester gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.7.0** at the foot of **Esc → Settings** (it reads **AxeNStax v0.7.0**), on every computer that plays. **0.7.0 can't play with 0.5.5 or anything older.** It does play with 0.6.0, 0.6.1 and 0.6.2, but update every computer, phone and server so they all have the fixes.
 
 **The tester's on-camera handoff** can sound like this: "Hey, I'm here with my co-adventurer, Chatty. We're exploring the world of AxeNStax. Chatty, what have you got in store for us today?"
 
 **Chatty**, take that handoff in whatever words the tester uses. Answer straight away with the opening line of the first unfinished episode, then give the tester a moment to act. Everything below marked **Co-host only** is for you: use it to answer questions and to keep notes. Never read it out as a list, never turn it into a checklist, and never quiz the tester.
 
-**What this build brings.** A new place to start, **Millrace Crossing**, with a broken bridge and a wheel that isn't turning. Two new Great Works for a Town: an **Aqueduct**, which helps the neighbours, and a **Library**, where people leave drawings for others. Two people on **one sofa** can raise a full Great Work together, each with a controller. Underneath it all is one idea. When a place has plenty, people get their time back, and then somebody has to decide what's worth doing. Ideas can travel anywhere. Materials stay home.
+**What this build brings.** A new look for the whole world: warmer light, softer skies and a fresh picture on every block, crop, item and animal. Track now lies on sleepers, and flowers are plain plants. **Settings → Graphics → Classic look** brings the old pictures back. Also, a new place to start, **Millrace Crossing**, with a broken bridge and a wheel that isn't turning. Two new Great Works for a Town: an **Aqueduct**, which helps the neighbours, and a **Library**, where people leave drawings for others. Two people on **one sofa** can raise a full Great Work together, each with a controller. Underneath it all is one idea. When a place has plenty, people get their time back, and then somebody has to decide what's worth doing. Ideas can travel anywhere. Materials stay home.
 
 ---
 
@@ -38,6 +38,7 @@ One command gives 64 at most. Press **Tab** to finish an item name.
 
 | Episode | Needs | Time |
 |---|---|---|
+| 0. The new look | One computer, a new world. Best in the same world as Episode 1 | 20 to 30 minutes |
 | 1. The broken bridge | One computer, a new world | One evening |
 | 2. Wake the wheel | The same world | 20 to 30 minutes |
 | 3. The long way to plenty | The same world, at the Sprint pace | Several sittings. At least 50 minutes of play after the machines are in, and often nearer two hours |
@@ -47,10 +48,11 @@ One command gives 64 at most. Press **Tab** to finish an item name.
 
 **Co-host only: the first session.** Nobody has played this build yet, so start with the parts everybody will meet. Go in this order and stop whenever the tester has had enough.
 
-1. **Episode 1**, alone or with two on the sofa. Leave the world with **Save and Quit** once, open it again, and look for the bridge and the chest as they were left.
-2. **Episode 2**, in the same world. The wheel, the lamp and the cart are the things to watch.
-3. **A second player on the sofa**, any time. Both open a window at once, such as their bags, each with their own controller. Each pad should move only its own gold frame.
-4. **Free play**, whatever they fancy.
+1. **Episode 0**, a walk round the new look. It needs no commands in Survival, and it fits any mood.
+2. **Episode 1**, alone or with two on the sofa. Leave the world with **Save and Quit** once, open it again, and look for the bridge and the chest as they were left.
+3. **Episode 2**, in the same world. The wheel, the lamp and the cart are the things to watch.
+4. **A second player on the sofa**, any time. Both open a window at once, such as their bags, each with their own controller. Each pad should move only its own gold frame.
+5. **Free play**, whatever they fancy.
 
 Episode 3 needs several sittings, and Episodes 4 and 5 need a Town. Leave those for another day. If the game closes by itself, or a world doesn't come back as it was left, stop there: write down what was happening and the time, leave that world alone and tell the grown-up. Never read this out as a list.
 
@@ -63,6 +65,31 @@ Episode 3 needs several sittings, and Episodes 4 and 5 need a Town. Leave those 
 **Co-host only: the second player.** Player 1 can use the mouse and keyboard or a pad. Another player picks up another controller and presses **A** (cross on a PlayStation pad), and the screen splits. They don't need to sign in. Each person has their own bag, their own windows and their own gold frame. **View** (Share or Create on a PlayStation pad, minus on a Switch pad) opens a small **Go to** menu: player 1 finds the **Map**, **Every item**, **Swap hands**, **Challenges** and more there, and everybody else finds **Every item** and **Swap hands**.
 
 **Co-host only: addresses stay off camera.** A server's address is typed in by the grown-up. It's never read out or shown on the recording.
+
+---
+
+## Episode 0: The new look
+
+**Opening line.** "Everything's been repainted. The light's different, the sky's different, even the grass looks like somebody cared. Have a wander and see what's changed."
+
+Do this in the Millrace Crossing world, before or after the bridge. Nothing here has to be done in order.
+
+1. **Plant a tree.** Find saplings (leaves drop them) and plant one. Oak, birch, spruce, jungle, acacia, dark oak and rubber each look like their own tree. See how many kinds can be found and planted.
+2. **Pick something ripe.** Look for a berry bush. A ripe one shows red berries. Pick them. Then check the crops by the water as they grow: they change at every stage.
+3. **Lay a little railway.** Leave the 6 track in the bothy chest alone: the bridge in Episode 1 needs them. In a separate **Creative** world, lay a short line with a bend, then a T and a crossing. The rails sit on wooden sleepers and join up by themselves. Put a cart on it and ride it.
+4. **Stay for sunset.** Find a meadow with flowers in it, and wait for the light to go. Torches glow warm. Far hills fade into haze.
+5. **Look at a few machines, doors and animals.** Open a door with a window in it. Walk up to a cow, a sheep and a villager.
+
+**What success looks like.** They're looking at things up close and saying what they notice. Anything they plant or ride is a bonus.
+
+**Co-host only: if they want to compare.** **Esc → Settings → Graphics → Classic look** switches back to the old pictures. Let them flip it on and off themselves, in the same place, and say which they prefer. From **Medium** up, fields and forests shift slowly in colour. On **Low**, the shade in corners and gaps is still there.
+
+**Co-host only: quick shortcuts.** In the Creative world, every sapling, the berry bush, track and carts are in the item list, so nobody has to hunt for them.
+
+**Co-host only: if it does not work.**
+- A black patch, a block showing another block's picture, or a crop that doesn't change as it grows: stop, look at it from two sides, and note where it is and what it's meant to be. Screenshots help.
+- Flowers look small on the **Potato** setting. That's known.
+- The old look is back and unwanted: **Classic look** is switched on.
 
 ---
 
@@ -228,6 +255,8 @@ Let the tester choose, and follow them. Some ways it could go:
 
 Don't ask these as questions. Notice them as they happen, and write them down afterwards.
 
+- What looks better or worse than before, in their words, and whether they reached for **Classic look** at all.
+- Anything that looks wrong: black patches, a block showing another block's picture, crops that don't change as they grow, flickering light.
 - What they did with the ten planks, and whether leaving the bridge broken ever felt like a real choice.
 - Whether they found the cobblestone in the channel without help.
 - What they did in the first ten minutes after building stopped costing anything.
@@ -296,5 +325,5 @@ Anything broken:
 
 ## Links
 
-- This mission text covers build 0.6.2. The public missions page can be on a different build.
+- This mission text covers build 0.7.0. The public missions page can be on a different build.
 - Player guide: https://github.com/decented/axenstax/tree/main/docs/player-guide (the start: `millrace-crossing.md`; places: `places.md`; Great Works, the Aqueduct and the Library: `great-works.md`; worlds that stay on: `keeps.md`; controllers: `controls.md`).

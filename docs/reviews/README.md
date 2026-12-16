@@ -2,7 +2,7 @@
 
 **12 December 2026 · Review of v0.5.1 (`74080d47`) and changes through 0.5.5**
 
-The [original review](2026-12-12-code-review.md) records the failure scenarios and source locations at that revision. The [design reading](2026-12-12-design-reading.md) links the transition to abundance to the [AAA roadmap](../roadmap.md). This register tracks what changed and where evidence is still needed. The [0.6.0](2026-12-14-release-0.6.0.md), [0.6.1](2026-12-14-release-0.6.1.md) and [0.6.2](2026-12-15-release-0.6.2.md) release notes cover the versions after it. The merged 0.5.5 release uses protocol **120** and save format **89**. Use matching clients and hosts. The two earlier builds that used protocol 119 had different packet layouts. Both are refused at join.
+The [original review](2026-12-12-code-review.md) records the failure scenarios and source locations at that revision. The [design reading](2026-12-12-design-reading.md) links the transition to abundance to the [AAA roadmap](../roadmap.md). This register tracks what changed and where evidence is still needed. The [0.6.0](2026-12-14-release-0.6.0.md), [0.6.1](2026-12-14-release-0.6.1.md), [0.6.2](2026-12-15-release-0.6.2.md) and [0.7.0](2026-12-16-release-0.7.0.md) release notes cover the versions after it. The merged 0.5.5 release uses protocol **120** and save format **89**. Use matching clients and hosts. The two earlier builds that used protocol 119 had different packet layouts. Both are refused at join.
 
 ## Phone and tablet review for 0.5.5
 

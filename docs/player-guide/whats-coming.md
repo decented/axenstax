@@ -3,7 +3,15 @@
 This page is a preview of what's **shipped recently**, what's **partway there**, and
 what's **still to come** — so if you're wondering "is X in the game?", check here first.
 
-The game is in **alpha**. These notes cover version **0.6.2**, 15 December 2026. Older entries below describe the features as they arrived.
+The game is in **alpha**. These notes cover version **0.7.0**, 16 December 2026. Older entries below describe the features as they arrived.
+
+## New in 0.7.0
+
+- **A new look.** Torches glow warm. Corners sit in soft shade, and far hills fade into a gentle haze. From Medium up, fields and forests shift slowly in colour.
+- **A fresh picture on everything.** Blocks, crops at every stage, saplings, doors, machines, items, animals and villagers are all redrawn. Track is steel rails on wooden sleepers, and flowers are plain plants like the grass.
+- **Classic look.** Prefer the old pictures? **Settings → Graphics → Classic look** brings them back.
+
+0.7.0 plays with 0.6.0, 0.6.1 and 0.6.2 and opens the same worlds. Each player sees their own version's look.
 
 ## New in 0.6.2
 

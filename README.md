@@ -80,7 +80,16 @@ There are two ways to play:
 Both come from the same engine and the same codebase — the web build is a
 restricted subset, not a separate product.
 
-## What changes in 0.6.2
+## What changes in 0.7.0
+
+The world has a new look. Torches glow warm, corners sit in soft shade and far
+hills fade into haze. Every block, crop, item, animal and machine is redrawn,
+track lies on sleepers, and flowers are plain plants. **Settings → Graphics →
+Classic look** brings the old pictures back. Worlds and multiplayer work between
+0.6.0, 0.6.1, 0.6.2 and 0.7.0. See the
+[0.7.0 notes](docs/reviews/2026-12-16-release-0.7.0.md).
+
+## What changed in 0.6.2
 
 The automatic save is written in the background, so the game no longer stops
 for it, and neither does a dedicated server. A controller has a menu of its own
