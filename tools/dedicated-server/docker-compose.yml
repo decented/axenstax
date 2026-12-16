@@ -7,7 +7,14 @@
 #   2. Open  https://<this-box-ip>:8443/admin  (accept the cert warning once) and run
 #      the setup wizard. It asks for the address players use, which the game server
 #      won't start without (or set AXENSTAX_PUBLIC_HOST below).
-#   3. Native → Join → ws://<this-box-ip>:6767
+#   3. Native → Join → ws://<this-box-ip>:6767 on a network you trust. Plain ws:// is
+#      unencrypted: sign-in, chat, npubs and every game message can be read and
+#      altered on the way. With a real domain (AXENSTAX_DOMAIN below) join with
+#      wss://<domain>/ws instead and comment out the 6767 line under `ports:`.
+#
+#   Sign-in to /admin works only at an address this file names: set
+#   CONSOLE_PUBLIC_ORIGIN under axenstax-console (e.g. https://192.168.1.20:8443)
+#   before you open it, or sign in from the box itself at https://localhost:8443/admin.
 #
 # Stop + keep the world:  docker compose down
 # Update to the latest:   docker compose pull && docker compose up -d
@@ -21,7 +28,9 @@ services:
     container_name: axenstax-server
     ports:
       - "8443:8443"   # stub page (HTTPS) + game socket (WSS /ws) (no-domain/LAN)
-      - "6767:6767"   # game socket (plain ws) — native clients (ws://box:6767)
+      # Plain ws for native clients (ws://box:6767): unencrypted, trusted LAN only.
+      # With AXENSTAX_DOMAIN set, players join wss://<domain>/ws; remove this line.
+      - "6767:6767"
       # VPS with a real domain (AXENSTAX_DOMAIN below): expose 80+443 for ACME.
       # - "80:80"
       # - "443:443"
@@ -78,6 +87,13 @@ services:
       # AXENSTAX_EXIT_ACTION: "board"    # the exit screen kind (board/CTA)
       # AXENSTAX_AUTO_LOOP_SECS: "0"     # >0 → reset to a fresh session after N seconds (booth)
     restart: unless-stopped
+    # Keep the container log small and short-lived (it holds no player addresses,
+    # but nothing in it needs to be kept for long).
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     # `docker stop` saves the world before the server exits. Docker's default of
     # 10 s can cut a large world's save short, so allow it up to two minutes.
     stop_grace_period: 120s
@@ -98,7 +114,19 @@ services:
       AXENSTAX_WORLD: "server-world"
       CONSOLE_BASE_PATH: "/admin"
       PORT: "8101"
+      # The address(es) you open the console at, as your browser's address bar shows
+      # them: a sign-in is accepted only for one of these (comma list). Without it,
+      # sign-in works from the box itself (https://localhost:8443) and, once the setup
+      # wizard has the address players use, at https://<that address>:8443.
+      # CONSOLE_PUBLIC_ORIGIN: "https://192.168.1.20:8443"
+      # With a real domain, give the console the same name: it accepts https://<domain>.
+      # AXENSTAX_DOMAIN: "play.example.com"
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   axenstax-worlds:

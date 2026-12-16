@@ -21,7 +21,7 @@ services:
     container_name: axenstax-server
     ports:
       - "8443:8443"   # stub page (HTTPS) + game socket (WSS /ws) (no-domain/LAN)
-      - "6767:6767"   # game socket (plain ws) — native clients (ws://box:6767)
+      - "6767:6767"   # game socket (plain ws, unencrypted) — native clients on a trusted LAN
       # - "80:80"
       # - "443:443"
     volumes:
@@ -53,6 +53,8 @@ services:
       AXENSTAX_WORLDS_DIR: "/worlds"
       CONSOLE_BASE_PATH: "/admin"
       PORT: "8101"
+      # Sign-in origins: see docker-compose.yml.
+      # CONSOLE_PUBLIC_ORIGIN: "https://192.168.1.20:8443"
     restart: unless-stopped
 
 volumes:

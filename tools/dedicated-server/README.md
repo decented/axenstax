@@ -26,10 +26,16 @@ One container runs two things behind one HTTPS origin:
                        └───────────────────────────────────────┘
 ```
 
-> **Security note.** The plain `ws://BOX:6767` quick-start socket is unencrypted:
-> the sign-in auth event a player sends when joining travels in clear text unless
-> you front the socket with TLS (the bundled Caddy `wss://` route on `:8443`, or
-> your own reverse proxy). Use `wss://` anywhere beyond a trusted LAN.
+> **Security note.** The plain `ws://BOX:6767` quick-start socket is unencrypted.
+> Everything on it travels in clear text: the sign-in event a player sends when
+> joining, their npub, chat, and every game message. Nothing ties the messages after
+> the signed join to that join, so anyone on the network path can read them, and
+> can also change or inject them for that player's session. Use it only on a network
+> you trust. With a real domain (`AXENSTAX_DOMAIN`, below) players join
+> `wss://<domain>/ws` over the certificate Caddy fetches; then remove the `6767`
+> line from `docker-compose.yml`. (The desktop app checks a `wss` certificate against
+> the public roots, so on a box with only the self-signed certificate it can't use
+> `wss` yet and the plain socket is the way in.)
 
 > **Protocol version.** The published `latest` image predates protocol v64 (the
 > current `PROTOCOL_VERSION`). Build from source (`./build.sh`) until it is
@@ -78,7 +84,10 @@ game engine **waits** until you finish a short setup wizard. This lets your firs
 — *what kind of place is this?* (**Gallery / Creative / Survival / Adventure**) — apply
 to the very first world, with no throwaway default to undo.
 
-1. `docker compose up -d`, then open **`https://<box>:8443/admin`**.
+1. In `docker-compose.yml`, set `CONSOLE_PUBLIC_ORIGIN` under `axenstax-console` to the
+   address you will open the console at (for example `https://192.168.1.20:8443`), or
+   plan to open it from the box itself at `https://localhost:8443/admin`. Then
+   `docker compose up -d` and open **`https://<box>:8443/admin`**.
 2. Sign in with your operator npub (signet-login / mySignet — see *Operator Console
    access* below). The owner npub is the one established when the box was provisioned.
 3. The wizard walks you through a few simple questions (kind of place, name, the address
@@ -231,6 +240,24 @@ makes the client verify the server against that operator. Attestation event kind
 `30420` is provisional (pending registration in `forgesworn/nips`).
 
 ### Operator Console access (`/admin`)
+
+**Where you can sign in.** The sign-in event names the page that asked for it, and the
+console accepts it only for an address it was configured with, never for whatever
+address the request claims (otherwise a page someone else controls could collect a
+sign-in and replay it here). The accepted addresses are:
+
+- `CONSOLE_PUBLIC_ORIGIN` on the console service — a comma list of origins exactly as
+  your browser's address bar shows them, e.g. `https://192.168.1.20:8443,https://box.lan:8443`;
+- `https://<AXENSTAX_DOMAIN>` when the console service is given `AXENSTAX_DOMAIN`;
+- `https://<address>:8443` and `https://<address>` for each address players use, once
+  the setup wizard (or *Public address*) has recorded it;
+- `https://localhost:8443` and `https://127.0.0.1:8443` (the box itself, or an SSH
+  tunnel), and `http://localhost:8101` for local development.
+
+A sign-in from anywhere else is refused with `origin-mismatch`; the sign-in page lists
+the addresses it accepts. Request bodies under `/admin` are capped before the console
+reads them (64 KiB for forms, 12 MiB for a studio image, 64 MiB for a world publish),
+by Caddy and again by the console.
 
 The web Operator Console at `https://<host>/admin` is gated to **operator npubs**.
 You sign in there with **normal signet-login** (mySignet works fine for *this* — it's
@@ -385,12 +412,26 @@ applied once (event ids are remembered for the 5-minute window in
 `admin-seen.json` beside the identity), are rejected. (Delivering commands to the box over a relay — true
 remote, no shell — is a later owner-side step; the verify+apply path is in place.)
 
+> **A command sent over a relay is public.** `--admin-publish` sends the signed
+> command to a public relay as an ordinary event: its tags, including the verb and any
+> npub it names (`whitelist-add npub1…`, `forget npub1…`) and this server's npub, can
+> be read by anyone who subscribes there, not only by the relay. For anything that names
+> a player, use the Operator Console or `--admin` on the box instead.
+
 ## The self-signed certificate
 
 There's no public domain, so the front uses a self-signed cert. A browser shows a
 one-time warning on the stub page — click through (**Advanced → Proceed**). The
-page and the game socket share the one origin, so a `wss` connection from the
-desktop app uses the same certificate (the plain `ws://BOX:6767` socket needs none).
+desktop app does not accept a self-signed certificate for `wss`, so on such a box it
+joins over the plain `ws://BOX:6767` socket (see the security note above).
+
+## Logs
+
+The container log names no player addresses. The entrypoint starts the engine with
+`RUST_LOG=info,axenstax_engine::ws_transport=error`, which keeps the WebSocket
+listener's connection lines (they carry the peer address in older engines) out of it;
+set `RUST_LOG` yourself only knowing that. The compose file rotates the log at 10 MB,
+three files.
 
 ## Deploying on a VPS (real domain — no cert warning)
 

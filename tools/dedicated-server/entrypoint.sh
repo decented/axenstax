@@ -55,6 +55,18 @@ SERVER_PID=""
 CADDY_PID=""
 # An address named in compose stays good alongside whatever the wizard adds.
 COMPOSE_PUBLIC_HOST="${AXENSTAX_PUBLIC_HOST:-}"
+# The Server Card switch is the dashboard's (console.json, re-read live). Only an
+# explicit AXENSTAX_ANNOUNCE in compose (or --announce) may force it on; a value an
+# older console wrote into server.env must not, or turning the card off in the
+# dashboard changes nothing (2026-12 security review, D3).
+COMPOSE_ANNOUNCE="${AXENSTAX_ANNOUNCE:-}"
+
+# No player addresses in the container log (red line: we never collect IPs). The
+# engine's WebSocket listener names the peer address on connect and on a refused or
+# failed handshake; keep that module to errors only unless the operator sets
+# RUST_LOG themselves (2026-12 security review, D7: the engine fix drops the address
+# from those lines; this keeps older engines quiet too).
+export RUST_LOG="${RUST_LOG:-info,axenstax_engine::ws_transport=error}"
 
 shutdown() {
     echo "[entrypoint] shutting down…"
@@ -114,6 +126,11 @@ load_engine_env() {
     if [ -f "$IDDIR/server.env" ]; then
         # shellcheck disable=SC1090
         set -a; . "$IDDIR/server.env"; set +a
+    fi
+    if [ -n "$COMPOSE_ANNOUNCE" ]; then
+        export AXENSTAX_ANNOUNCE="$COMPOSE_ANNOUNCE"
+    else
+        unset AXENSTAX_ANNOUNCE
     fi
     wizard_host="${AXENSTAX_PUBLIC_HOST:-}"
     export AXENSTAX_PUBLIC_HOST="${COMPOSE_PUBLIC_HOST}${COMPOSE_PUBLIC_HOST:+${wizard_host:+,}}${wizard_host}"
