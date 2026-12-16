@@ -648,6 +648,10 @@ pub struct RemoteClient {
     /// Verified operator npub, set once the server's proof checks out against the
     /// pinned operator. `None` = anonymous / unverified. Surfaced in the UI.
     pub verified_operator: Option<String>,
+    /// A join by operator npub's My Servers row, written once this server's proof has checked
+    /// and the join is accepted (2026-12 security review), never before.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub my_server_on_verify: Option<crate::my_servers::PendingJoin>,
     /// A server-suggested resource pack (Spec 03 §11.6), set when a
     /// `ResourcePackSuggest` arrives. Consumed once by the game loop, which
     /// prompts the player + (on accept) fetches/loads it. `None` = none pending.
@@ -1121,6 +1125,8 @@ impl RemoteClient {
             pinned_op_npub,
             client_nonce,
             verified_operator: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            my_server_on_verify: None,
             pending_resource_pack: None,
             pending_grants: Vec::new(),
             pending_life_events: Vec::new(),
@@ -1236,6 +1242,8 @@ impl RemoteClient {
             pinned_op_npub,
             client_nonce,
             verified_operator: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            my_server_on_verify: None,
             pending_resource_pack: None,
             pending_grants: Vec::new(),
             pending_life_events: Vec::new(),
@@ -1365,6 +1373,14 @@ impl RemoteClient {
                                     self.personal_inbox = accept.has_personal_state.then(|| crate::personal_inbox::Inbox::new(accept.action_session, accept.action_life));
                                     self.personal_initial_window_applied = false;
                                     self.initial_window_locks = None;
+                                }
+                                // The proof checked and the join is accepted: only now is a
+                                // join by operator npub remembered in My Servers.
+                                #[cfg(not(target_arch = "wasm32"))]
+                                if self.verified_operator.is_some() {
+                                    if let Some(row) = self.my_server_on_verify.take() {
+                                        row.record();
+                                    }
                                 }
                                 self.actor_respawns = accept.action_life;
                                 self.received_actor_respawns = accept.action_life;
