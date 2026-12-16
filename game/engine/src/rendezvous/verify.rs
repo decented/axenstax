@@ -17,7 +17,8 @@
 //!    another.
 //! 5. **Freshness** — `sent_at` within ±120 s of now, so a captured offer is
 //!    not useful tomorrow.
-//! 6. **Session unseen** — the same session id is admitted once.
+//! 6. **Session unseen** — the same session id is admitted once. Before the
+//!    guard sees it, the id must be exactly 32 lower-case hex characters.
 //!
 //! Any failure is a **silent drop** at the call site: the host never answers a
 //! stranger (spec §3.3). The distinct error variants exist for logs and tests,
@@ -57,6 +58,16 @@ pub enum RendezvousError {
     /// This session id has already been handled (or, for an answer, is not the
     /// session we are waiting on).
     ReplayedSession(String),
+    /// The session id is not exactly 32 lower-case hex characters (what
+    /// `new_session_id` makes). Checked before the replay guard remembers it,
+    /// so a stranger cannot fill the guard with long strings or have them
+    /// sent back out in punch datagrams (the 2026-12 security review).
+    BadSession,
+}
+
+/// A session id as `payload::new_session_id` makes it: 16 bytes, lower-case hex.
+pub fn is_well_formed_session(session: &str) -> bool {
+    session.len() == 32 && session.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Hard cap on remembered sessions, independent of the time window — bounds
@@ -173,6 +184,9 @@ pub fn verify_offer(
         return Err(RendezvousError::BadOuterSignature);
     }
     let offer = open_offer(me, ev).map_err(RendezvousError::Envelope)?;
+    if !is_well_formed_session(&offer.session) {
+        return Err(RendezvousError::BadSession);
+    }
     let persona =
         verify_common(ev, &offer.attestation, &offer.persona, offer.v, offer.sent_at, now)?;
     if !guard.check_and_insert(&offer.session, now) {
@@ -201,6 +215,9 @@ pub fn verify_answer(
         return Err(RendezvousError::RuntimeMismatch);
     }
     let answer = open_answer(me, ev).map_err(RendezvousError::Envelope)?;
+    if !is_well_formed_session(&answer.session) {
+        return Err(RendezvousError::BadSession);
+    }
     let persona =
         verify_common(ev, &answer.attestation, &answer.persona, answer.v, answer.sent_at, now)?;
     if answer.session != expect_session {
@@ -374,6 +391,41 @@ mod tests {
                 verify_offer(&ev, &host_rt, &mut guard, NOW),
                 Err(RendezvousError::ReplayedSession(offer.session.clone()))
             );
+        });
+    }
+
+    /// A session that is not exactly 32 lower-case hex characters is refused
+    /// before the replay guard remembers it (the 2026-12 security review).
+    #[test]
+    fn an_offer_with_a_long_session_is_refused() {
+        rt().block_on(async {
+            let joiner = Peer::new();
+            let host_rt = Keys::generate();
+            let mut guard = SessionGuard::new();
+            for bad in ["a".repeat(33), "a".repeat(5_000), "G".repeat(32), "A".repeat(32), String::new()] {
+                let mut offer = joiner.offer(NOW).await;
+                offer.session = bad.clone();
+                let ev = seal_offer(&joiner.runtime, &host_rt.public_key(), &offer).await.unwrap();
+                assert_eq!(verify_offer(&ev, &host_rt, &mut guard, NOW), Err(RendezvousError::BadSession), "{bad:.40}");
+            }
+            assert!(guard.seen.is_empty(), "nothing reached the guard");
+            let offer = joiner.offer(NOW).await;
+            let ev = seal_offer(&joiner.runtime, &host_rt.public_key(), &offer).await.unwrap();
+            assert!(verify_offer(&ev, &host_rt, &mut guard, NOW).is_ok(), "a real 32-hex session still passes");
+        });
+    }
+
+    /// Sealed content past `MAX_SEALED_CONTENT` is refused before decryption.
+    #[test]
+    fn an_oversized_sealed_offer_is_refused() {
+        rt().block_on(async {
+            let joiner = Peer::new();
+            let host_rt = Keys::generate();
+            let mut offer = joiner.offer(NOW).await;
+            offer.candidates = vec![Candidate { kind: "lan".into(), addr: "x".repeat(20_000) }];
+            let ev = seal_offer(&joiner.runtime, &host_rt.public_key(), &offer).await.unwrap();
+            let mut guard = SessionGuard::new();
+            assert!(matches!(verify_offer(&ev, &host_rt, &mut guard, NOW), Err(RendezvousError::Envelope(_))));
         });
     }
 

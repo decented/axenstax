@@ -80,6 +80,12 @@ pub struct Answer {
     pub handover: Option<HandoverContext>,
 }
 
+/// The largest sealed offer or answer opened (base64 NIP-44 content). A real
+/// one is a few KiB (an attestation, eight candidates at most); anything
+/// longer is refused before it is decrypted, as Fray does (the 2026-12
+/// security review).
+pub const MAX_SEALED_CONTENT: usize = 16 * 1024;
+
 /// A fresh 16-byte session id, lowercase hex.
 pub fn new_session_id() -> String {
     let mut b = [0u8; 16];
@@ -115,6 +121,9 @@ fn open<T: serde::de::DeserializeOwned>(
 ) -> Result<T, String> {
     if ev.kind != Kind::Custom(expect_kind) {
         return Err(format!("wrong kind {} (wanted {expect_kind})", ev.kind.as_u16()));
+    }
+    if ev.content.len() > MAX_SEALED_CONTENT {
+        return Err(format!("sealed content too long ({} bytes)", ev.content.len()));
     }
     let json = nostr::nips::nip44::decrypt(recipient.secret_key(), &ev.pubkey, &ev.content)
         .map_err(|e| format!("nip44 decrypt: {e}"))?;
