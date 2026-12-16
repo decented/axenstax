@@ -109,6 +109,7 @@ impl BridgeInbound {
     }
 
     /// What is charged now.
+    #[cfg(test)]
     pub fn bytes(&self) -> usize {
         self.0.load(Ordering::Acquire)
     }

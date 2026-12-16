@@ -373,6 +373,7 @@ impl ChunkIntake {
     /// conservative: a note earlier in the same frame counts as pending, and
     /// a check that finds nothing to do still counts. Returns the steps to
     /// run now.
+    #[cfg(test)]
     pub fn plan_deltas(
         &mut self,
         chunks: Vec<(usize, StreamItem)>,

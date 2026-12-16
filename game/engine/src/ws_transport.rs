@@ -380,6 +380,7 @@ pub fn spawn_ws_accept_thread(
                             tokio::spawn(async move {
                                 let forwarded = Arc::new(std::sync::Mutex::new(None::<String>));
                                 let note_forwarded = forwarded.clone();
+                                #[allow(clippy::result_large_err)] // the handshake callback's signature, set by tungstenite
                                 let read_headers = move |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
                                                          resp: tokio_tungstenite::tungstenite::handshake::server::Response| {
                                     if let Some(v) = req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()) {

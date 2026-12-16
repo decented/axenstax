@@ -1102,7 +1102,7 @@ mod tests {
         let (mut send, _recv) = rt.block_on(open_game_stream(&client_conn)).unwrap();
         let frame = encode_frame(&[5u8; 4096]).unwrap();
         let mut most = 0;
-        let _ = rt.block_on(async {
+        rt.block_on(async {
             for _ in 0..(64 * 1024 * 1024 / frame.len()) {
                 if send.write_all(&frame).await.is_err() {
                     break;
