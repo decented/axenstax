@@ -9,7 +9,7 @@ use nostr::signer::SignerBackend;
 use nostr::util::BoxedFuture;
 use nostr::{Keys, NostrSigner, SignerError, UnsignedEvent};
 
-use super::test_rig::{fresh_dir, now, Rig};
+use super::test_rig::{fresh_dir, now, sign_with, Rig};
 use super::*;
 use crate::capability::{
     allowed, approval_switch_on, approved, can, grants, guest_level, Capability, GrantScope, GuestLevel, Limit,
@@ -621,4 +621,40 @@ fn a_version_2_grants_file_is_the_restricted_policy() {
     with_version(&mut rig, 3);
     assert!(!rig.store.household().restricted(), "the same rows as version 3 read");
     assert_eq!(grants(rig.store.household()).len(), 1, "the bare revoke withdraws exactly its record");
+}
+
+/// 2026-12 security review: a membership record copied into `grants.json` must not reserve its id
+/// ahead of the whole-computer copy. The real removal of B still counts, so B is no admin and an
+/// approval B made before the removal ends with it.
+#[test]
+fn a_membership_copy_in_grants_cannot_shadow_the_system_record() {
+    let sys = fresh_dir("shadow-sys").join("etc").join("admin.json");
+    let mut rig = Rig::with_system("shadow", Some(sys.clone()));
+    let install = "machine-install";
+    let (a, b) = (Keys::generate(), Keys::generate());
+    let (child_pk, _) = child();
+    let contact = Keys::generate().public_key();
+    let t = now();
+    let ev = |by: &Keys, at: u64, body: Body| sign_with(by, &Request::new(install, at, body));
+    let claim = ev(&a, t, Body::AdminClaim { ask_each_time: false });
+    let add_b = ev(&a, t + 1, Body::AdminAdd { subject: b.public_key(), ask_each_time: false });
+    let remove_b = ev(&a, t + 2, Body::AdminRemove { subject: b.public_key() });
+    let approve = ev(&b, t + 1, Body::Approve { subject: child_pk, contact: Some(contact) });
+    let rows = |rs: &[(u64, &Event)]| rs.iter().map(|(seq, e)| Row { seq: *seq, event: (*e).clone() }).collect();
+    let system = AdminFile {
+        version: ADMIN_FILE_VERSION,
+        install_id: install.to_string(),
+        records: rows(&[(1, &claim), (2, &add_b), (3, &remove_b)]),
+    };
+    std::fs::create_dir_all(sys.parent().unwrap()).unwrap();
+    std::fs::write(&sys, serde_json::to_vec(&system).unwrap()).unwrap();
+    let grants = GrantsFile { version: GRANTS_FILE_VERSION, records: rows(&[(2, &remove_b), (2, &approve)]) };
+    std::fs::create_dir_all(rig.paths.grants.parent().unwrap()).unwrap();
+    std::fs::write(&rig.paths.grants, serde_json::to_vec(&grants).unwrap()).unwrap();
+    rig.restart();
+    let h = rig.store.household().clone();
+    assert_eq!(h.source(), Source::System);
+    assert!(h.is_admin(&a.public_key()));
+    assert!(!h.is_admin(&b.public_key()), "the whole-computer removal holds");
+    assert!(!approved(&h, &child_pk, Some(&contact)), "B's approval ends with the removal");
 }
