@@ -978,7 +978,10 @@ bullets above differ, this wins.
   version 1, rows `{persona hex, name, issued_at, expires_at}`, at most 64, read bounded to 64 KiB, written 0600
   through the save fence). Nothing is signed, nothing is sent, and the traveller keeps nothing: the host already
   verifies who a rider is at every join (kind 21236), so a letter is checked by persona. A letter lasts 30 days;
-  writing one again renews it; **Tear up** removes the row. Revoking is local and immediate.
+  writing one again renews it; **Tear up** removes the row. Revoking is local and immediate. Rows are matched by
+  decoded key everywhere (admission, writing again, tearing up), and a read keeps only what the game would have
+  written: each persona once, as lower-case hex, issued no later than a day from now, lasting at most 30 days
+  (the 2026-12 security review, B9: a hand-edited upper-case row was "torn up" and still admitted).
 - **Where a letter counts.** (1) The online door: `online_admission::admit` accepts a holder as
   `AdmitReason::ByLetter`, after the household's approval check an invite gets (`invite_may_admit`), with no
   bearer; the holder goes on the session allowlist and nowhere in the book. The file is read again at every offer
@@ -1241,7 +1244,9 @@ disk. No protocol, `WorldSave` field or block was added.
   life is restored dead, as before; spawn protection is unchanged. The arrival cart rolls to the far end of the run-up and
   parks there like any cart (since rail polish, below: it brakes on the lamp's cell and its rider stays seated).
 - *The way home on disk (§5.3, "A host leaving their own world").* When a ride out's saving leave lands, the rider's machine
-  writes `{ far host persona hex -> home world folder, its created_at and seed }` to `home_lines.json` in the folder of the
+  writes `{ far host persona hex -> home world folder, its created_at and seed }` (a `created_at` past 64 bytes is no
+  way home, and a change that would write a file past the 16 KiB read bound keeps the old file: the 2026-12 security
+  review, B10) to `home_lines.json` in the folder of the
   persona that crossed (`profile/personas/<npub hex>/`, `home_lines::path_for`, chosen from the crossing, never from
   whoever is signed in after the save; nothing is written when the sign-in changed during the saving leave, nor for a
   world whose `world_meta.json` does not record that persona as its owner), private to this user (0600 temporary file,

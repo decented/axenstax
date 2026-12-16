@@ -114,7 +114,8 @@ impl Letters {
     /// Write (or write again, for a fresh 30 days) a letter to `persona`, called `name`. Lapsed rows go.
     pub fn write(&mut self, persona: &[u8; 32], name: &str, now: u64) -> Result<(), &'static str> {
         let key = hex::encode(persona);
-        self.letters.retain(|l| l.live(now) && l.persona != key);
+        // By key, as admission compares (the 2026-12 security review, B9): a hand-written upper-case row is the same person.
+        self.letters.retain(|l| l.live(now) && l.key().as_ref() != Some(persona));
         if self.letters.len() >= MAX_LETTERS {
             return Err(TOO_MANY);
         }
@@ -125,9 +126,8 @@ impl Letters {
 
     /// Tear up `persona`'s letter (and drop lapsed rows). Whether one was open.
     pub fn tear_up(&mut self, persona: &[u8; 32], now: u64) -> bool {
-        let key = hex::encode(persona);
         let had = self.holds(persona, now);
-        self.letters.retain(|l| l.live(now) && l.persona != key);
+        self.letters.retain(|l| l.live(now) && l.key().as_ref() != Some(persona));
         had
     }
 }
@@ -150,11 +150,32 @@ pub fn read(path: &Path) -> Result<Letters, String> {
         Ok(None) => return Ok(Letters::default()),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    let letters: Letters = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut letters: Letters = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     if letters.version != 1 {
         return Err(format!("{}: version {}", path.display(), letters.version));
     }
+    letters.canonicalise(now_secs());
     Ok(letters)
+}
+
+impl Letters {
+    /// What the game would have written (the 2026-12 security review, B9): every row's persona as lower-case
+    /// hex, and no row that is not a key, that repeats an earlier row's key, that was issued in the future,
+    /// or that lasts longer than [`LETTER_DAYS`]. A hand-edited file cannot hold a letter that never lapses.
+    fn canonicalise(&mut self, now: u64) {
+        let mut seen = std::collections::HashSet::new();
+        self.letters.retain_mut(|l| {
+            let Some(key) = l.key() else { return false };
+            if !seen.insert(key) || l.issued_at > now.saturating_add(DAY_SECS) {
+                return false;
+            }
+            if l.expires_at > l.issued_at.saturating_add(LETTER_DAYS * DAY_SECS) {
+                return false;
+            }
+            l.persona = hex::encode(key);
+            true
+        });
+    }
 }
 
 /// The personas holding an open letter at `path` at `now`; none when it cannot be read (fail closed).
@@ -279,6 +300,57 @@ mod tests {
         assert_eq!(l.write(&CAROL, "Carol", 0), Err(TOO_MANY));
         assert!(l.write(&CAROL, "Carol", 30 * DAY_SECS + 1).is_ok(), "the lapsed ones went");
         assert_eq!(l.letters.len(), 1);
+    }
+
+    /// The 2026-12 security review, B9: a hand-written upper-case row is torn up, not left admitting.
+    #[test]
+    fn tear_up_removes_an_upper_case_row() {
+        // A key whose hex has letters, so upper case differs from what the game writes.
+        const CAROL: [u8; 32] = [0xab; 32];
+        let mut l = Letters::default();
+        l.letters.push(Letter {
+            persona: hex::encode(CAROL).to_uppercase(),
+            name: "Carol".into(),
+            issued_at: 1_000,
+            expires_at: 1_000 + DAY_SECS,
+        });
+        assert!(l.holds(&CAROL, 1_000), "admission decodes the key");
+        assert!(l.tear_up(&CAROL, 1_000));
+        assert!(!l.holds(&CAROL, 1_000), "and the row is gone");
+        assert!(l.holders(1_000).is_empty());
+
+        l.letters.push(Letter { persona: hex::encode(CAROL).to_uppercase(), name: "C".into(), issued_at: 0, expires_at: DAY_SECS });
+        l.write(&CAROL, "Carol", 10).unwrap();
+        assert_eq!(l.letters.len(), 1, "writing again replaces the upper-case row");
+    }
+
+    /// The 2026-12 security review, B9: a row lasting past [`LETTER_DAYS`], issued in the future, repeating a
+    /// key or naming no key is dropped as the file is read, and every row comes back in lower-case hex.
+    #[test]
+    fn a_row_past_thirty_days_is_dropped_on_read() {
+        let dir = std::env::temp_dir().join(format!("axenstax-letters-canon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = now_secs();
+        let row = |k: [u8; 32], issued_at: u64, expires_at: u64| Letter { persona: hex::encode(k), name: String::new(), issued_at, expires_at };
+        let mut upper = row(CAROL, now - 10, now + DAY_SECS);
+        upper.persona = upper.persona.to_uppercase();
+        let file = Letters {
+            version: 1,
+            letters: vec![
+                upper,
+                row(CAROL, now - 5, now + 2 * DAY_SECS),
+                row(DAN, now - 10, now - 10 + 400 * DAY_SECS),
+                row([5; 32], now + 10 * DAY_SECS, now + 11 * DAY_SECS),
+                Letter { persona: "not a key".into(), name: String::new(), issued_at: now, expires_at: now + 1 },
+            ],
+        };
+        std::fs::write(path(&dir), serde_json::to_vec(&file).unwrap()).unwrap();
+        let back = read(&path(&dir)).unwrap();
+        assert_eq!(back.letters.len(), 1, "{:?}", back.letters);
+        assert_eq!(back.letters[0].persona, hex::encode(CAROL), "kept once, in lower case");
+        assert!(!back.holds(&DAN, now), "a 400-day letter is not live after read");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
