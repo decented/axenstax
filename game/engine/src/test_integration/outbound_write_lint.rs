@@ -46,6 +46,8 @@ const KINDS: &[(&str, &str, &str)] = &[
     ("handover/live/retained.rs", "Kind::Custom(crate::handover::STORED_KIND)", "DIRECT-TO-HOST"),
     ("handover/live/source/offer.rs", "Kind::Custom(crate::handover::STORED_KIND)", "DIRECT-TO-HOST"),
     ("plan_name.rs", "Kind::Custom(PLAN_NAME_KIND)", "SIGN-IN"),
+    // 2026-12 security review: an invite's player attestation, rebuilt from the link to check it; never published.
+    ("invite.rs", "Kind::Custom(ATTESTATION_KIND)", "SIGN-IN"),
     ("guardian_copy.rs", "private_msg_rumor", "GUARDIAN-COPY"),
     ("guardian_copy.rs", "gift_wrap", "GUARDIAN-COPY"),
 ];

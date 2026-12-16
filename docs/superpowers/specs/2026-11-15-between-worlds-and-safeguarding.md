@@ -272,6 +272,7 @@ player's own Keep, PS public storage.
 | 18 | `open_stash.rs:115`-`125`, `game_loop.rs:6991`-`7074`; `tools/sites/game/static/cloud.js:178` | Beacon follow/publish externs (kind 30820 + Blossom, historically) | nothing: `cloud.js` stubs answer "unavailable"; Beacon/Blossom bundles deleted | web only, inert | web | none (dead) |
 | 19 | `cloud.js:131`, `texturepacks.js`, `world_store.js:305`, `loading-screen.js` | Same-origin GETs (skin proxy, packs, exhibits, tips); saves in IndexedDB/localStorage | the game site | player actions | web | no write |
 | 20 | `plan_name.rs`, `plan_file_game.rs` (Tier 3 S14) | The maker's name on a Plan file, kind 27425, signed over the play pairing | the signer's relays (24133 only); the statement is written into the `.axeplan` file on the player's own disk | "Save to file with my name", with `NameTravels` | native | SI (never published) |
+| 21 | `invite.rs` (2026-12 security review) | Nothing is written: the host persona's kind-30420 player attestation of the invite's runtime key is **rebuilt** from the link's `a=` (its times and signature) to check it, and never published or sent | nowhere (the link is the host's own; the event stays in memory) | parsing a pasted or scanned invite link | native | SI (never published) |
 
 No other `["EVENT", …]` frame, `EventBuilder` publish, HTTP POST/PUT or Blossom upload was found in the
 built paths. No kind 0, 3, 10002, 1, 1059 or 30078 is ever published by the game.

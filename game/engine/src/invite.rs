@@ -257,7 +257,9 @@ fn rebuilt_attestation(
     sig: nostr::secp256k1::schnorr::Signature,
 ) -> Option<nostr::Event> {
     let tags = crate::runtime_identity::player_attestation_tags(runtime, from, until).ok()?;
-    nostr::EventBuilder::new(nostr::Kind::Custom(crate::server_identity::attestation::ATTESTATION_KIND), "")
+    use crate::server_identity::attestation::ATTESTATION_KIND;
+    use nostr::Kind;
+    nostr::EventBuilder::new(Kind::Custom(ATTESTATION_KIND), "")
         .tags(tags)
         .custom_created_at(nostr::Timestamp::from(created_at))
         .build(host)
