@@ -32,10 +32,23 @@ RUN apt-get update \
 # is set automatically by `docker buildx` (amd64 / arm64) and defaults to amd64
 # for a plain `docker build` on an x86 host — so the same Dockerfile builds an
 # arm64 image on an arm64 NAS (or via buildx) and an amd64 image elsewhere.
+#
+# Checked against pinned SHA-512s before it is unpacked (2026-12 security review,
+# D17): the values are upstream's caddy_<version>_checksums.txt, confirmed by hashing
+# the downloads. Bumping CADDY_VERSION means updating both lines.
 ARG CADDY_VERSION=2.8.4
+ARG CADDY_SHA512_AMD64=b8bec15d14fb033562af9f207850027bcbaa1f891edc9efe00d38bf39e1bf9944f8b6b8eba041ddd4c171cd70c905174c704d705be2f23bc678fe1eaf37a2485
+ARG CADDY_SHA512_ARM64=5466234be3e988071cef937aedbdd94c15b6f75cf7307397e67c2641219ac9bfe2c2bb3b31fc05bc68d3b6398bbe50abfa16ccf3b127318ccac31115ad26507c
 ARG TARGETARCH=amd64
-RUN curl -fsSL "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_${TARGETARCH}.tar.gz" \
-      | tar -xz -C /usr/local/bin caddy \
+RUN case "$TARGETARCH" in \
+      amd64) sum="$CADDY_SHA512_AMD64" ;; \
+      arm64) sum="$CADDY_SHA512_ARM64" ;; \
+      *) echo "no pinned Caddy checksum for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_${TARGETARCH}.tar.gz" -o /tmp/caddy.tar.gz \
+ && echo "${sum}  /tmp/caddy.tar.gz" | sha512sum -c - \
+ && tar -xzf /tmp/caddy.tar.gz -C /usr/local/bin caddy \
+ && rm -f /tmp/caddy.tar.gz \
  && chmod +x /usr/local/bin/caddy
 
 COPY stage/axenstax-engine /usr/local/bin/axenstax-engine

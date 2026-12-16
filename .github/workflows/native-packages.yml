@@ -182,7 +182,8 @@ jobs:
           workspaces: game/engine
 
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+        # Pinned (2026-12 security review, D17): this job then stages the release key.
+        run: cargo install cargo-ndk --version 4.1.2 --locked
 
       # Absent secrets is NOT a failure: a debug-signed APK is still worth having
       # as a testable artifact. It simply cannot be published — the certificate
