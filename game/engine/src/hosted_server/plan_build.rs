@@ -67,6 +67,12 @@ impl HostedServer {
         if !self.server.world.authors.can_record(&key) {
             return none(UploadRefusal::NoRoomForBuilder);
         }
+        // 2026-12 security review (A4): the host's `plans_from_outside` (decision 11). A design this world
+        // already keeps behind a plaque is not from outside (a copy taken here); any other needs the policy's yes.
+        // Refused with the words a refused mark gets ("This world doesn't take that Plan."): no new wire code.
+        if !self.server.plans_from_outside.admits(self.outside_who(i)) && !self.design_kept_here(&admitted.plan) {
+            return none(UploadRefusal::RefusedMark);
+        }
         // Step 2: the edit rule's reach, the anchor bounded first.
         if rot > 3 || hotbar_slot > 8 {
             return none(UploadRefusal::Malformed);
@@ -127,6 +133,34 @@ impl HostedServer {
             crate::plan::quote_rows(&crate::places::paid_cells_for(world, plan, a, rot, PlacementRule::Flat))
         };
         Ok((rows, creative))
+    }
+
+    /// A4 — joined slot `i` as `plans_from_outside` sees it: never the host or a seat on its computer; its tier in
+    /// the host's book when this server has a host seat (a home host's seat 0), else none (a dedicated server).
+    fn outside_who(&self, i: usize) -> crate::plans_from_outside::Who {
+        let contact = (self.num_local_players > 0)
+            .then(|| self.server.players.get(i).and_then(|sp| sp.verified_pubkey))
+            .flatten()
+            .and_then(|pk| self.server.players.first().map(|host| host.tier_of(&pk)));
+        crate::plans_from_outside::Who { host: false, local_seat: i < self.num_local_players, contact }
+    }
+
+    /// A4 — whether this world keeps `plan`'s design behind a plaque (so a copy of it was taken here, not brought in).
+    /// Reads the kept bodies, as `plan_keep::counted_as` does; asked only for a Build the policy would refuse.
+    fn design_kept_here(&self, plan: &crate::plan::PlanData) -> bool {
+        let keep = &self.server.world.plan_keep;
+        if !keep.keeps() {
+            return false;
+        }
+        let design = crate::plan_wash::design_hash(plan);
+        let mut seen = std::collections::BTreeSet::new();
+        keep.bindings().any(|(_, binding)| {
+            seen.insert(binding.marker)
+                && keep
+                    .stored(&binding.marker)
+                    .and_then(|b| crate::plan_copy::checked(b, binding.marker))
+                    .is_some_and(|body| crate::plan_wash::design_hash(&body) == design)
+        })
     }
 
     /// The author key a joined build records: slot `i`'s verified persona (`None`: a guest).

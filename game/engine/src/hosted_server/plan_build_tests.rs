@@ -823,3 +823,32 @@ fn stop_only_accepts_the_starters_current_chest_and_exact_job() {
     assert_eq!(snapshot(&hs, a), before);
     assert_eq!(hs.server.world.chest_at(chest.into()).unwrap().occupied(), 0);
 }
+
+/// 2026-12 security review (A4): a joiner's Build of a design from outside is judged against the host's
+/// `plans_from_outside`. Under `host` (a dedicated server's default) or `members` (a joiner on a dedicated server
+/// is nobody's contact) it is refused; under `anyone` it is quoted; and a design this world keeps behind a plaque
+/// is not from outside, so it is quoted under `host` too.
+#[test]
+fn a_joiners_build_upload_is_refused_under_host_policy() {
+    use crate::plans_from_outside::PlansFromOutside;
+    let (_g, mut hs, mut u, a) = ready_rig("b-outside");
+    let slot = u.j.slot;
+    give(&mut hs, slot, crate::block::STONE, 3);
+    give(&mut hs, slot, crate::block::OAK_PLANKS, 3);
+    hs.server.plans_from_outside = PlansFromOutside::Host;
+    assert_eq!(quote(&mut hs, &mut u, 1, a, 0, 0).err(), Some(UploadRefusal::RefusedMark), "host: refused");
+    hs.server.plans_from_outside = PlansFromOutside::Members;
+    assert_eq!(quote(&mut hs, &mut u, 2, a, 0, 0).err(), Some(UploadRefusal::RefusedMark), "members: a stranger is refused");
+    hs.server.plans_from_outside = PlansFromOutside::Anyone;
+    assert!(quote(&mut hs, &mut u, 3, a, 0, 0).is_ok(), "anyone: quoted");
+
+    // The same design kept behind a plaque here is no Plan from outside.
+    let (blob, _) = body();
+    let payload = crate::plan_keep::inflate_bounded(&blob, crate::plan_upload_wire::MAX_BODY).expect("inflates");
+    let incoming = crate::bounded::decode::<crate::plan_file::Incoming>(&payload, crate::plan_upload_wire::MAX_BODY, crate::bounded::Trailing::Reject)
+        .expect("decodes");
+    let kept = crate::plan_wash::washed(&incoming.plan);
+    assert!(crate::plan_keep::bind(&mut hs.server.world, (a[0] + 40, a[1], a[2]), &kept, false), "the keep binds it");
+    hs.server.plans_from_outside = PlansFromOutside::Host;
+    assert!(quote(&mut hs, &mut u, 4, a, 0, 0).is_ok(), "a design kept here is quoted under host");
+}
