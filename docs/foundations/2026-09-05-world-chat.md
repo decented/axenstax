@@ -108,6 +108,15 @@ clients filter — a client that filters is a client that can be patched not to.
 > while its own level is `Blocked`. This is a second, tightening-only layer for an honest client. It
 > is not the authority: the server's per-recipient decision above still is, and a patched client
 > that skips the filter gains nothing the server did not already send.
+>
+> **Amended (the 2026-12 security review).** Against a modified host the receiving client's gate is
+> the authority for what its screen shows, so it believes none of the host's labels: a `System` line
+> is shown only when its words are the build's own (`chat_rules::game_line`), and then in the
+> build's own copy; any other words count as a player's with no speaker on record and are dropped at
+> every level. A line with a control character is dropped, a `Room` line reaches an `Approved`
+> screen only while the line says chat is shared with a room, and a speaker in the screen's book is
+> named by the book (`Hearing::heard`). A new System notice therefore needs adding to `game_line`
+> in the same build that sends it, or older clients drop it.
 
 ### 2.4 A player's own inbound filter
 
@@ -315,6 +324,16 @@ Stored on the player as `PlayerSlot.charter_comms: CommsLevel`, following the sh
 > retry of a failed relay publish (a batch that fails is dropped, nothing is kept on disk). The
 > Players window only lists players who joined after this client (an older gap), so the mark shows
 > there only for them; chat lines carry it for everyone.
+>
+> **Amended (the 2026-12 security review).** A copied row is one line: every line break in a name
+> or in the words (a sign's lines included) is written as " / ", and every other control,
+> bidirectional or invisible character as U+FFFD, so a host's words cannot add a row the child
+> never said or heard. Heard lines are copied as the screen showed them (`Hearing::heard`). Each
+> rumor carries the player's kind-30420 attestation of the runtime key that sealed it (tag
+> `attestation`, the event as JSON, only when it verifies for that key and is signed by the player
+> the copy names), so a reader can tell a copy from this player's install from a look-alike sealed
+> by any other key. It travels inside the encryption, as in an online-play offer, and is never
+> published.
 
 > **Shutdown (2026-12-12).** World leave queues a partial batch. App exit
 > gives all outstanding workers up to two seconds of the time left after

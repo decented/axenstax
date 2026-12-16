@@ -47,6 +47,23 @@ fn one(pk: PublicKey) -> Screen {
     Screen { owner: Some(pk), seats: 1 }
 }
 
+/// A delivered line as a host would send it.
+fn delivery(kind: ChatWireKind, from: Option<[u8; 32]>, name: &str, text: &str, room_shared: bool) -> crate::protocol::ChatDeliverPacket {
+    crate::protocol::ChatDeliverPacket {
+        from_pubkey: from,
+        from_name: name.to_string(),
+        text: text.to_string(),
+        kind,
+        room_shared,
+        from_copied: false,
+    }
+}
+
+/// A `System` line with `text`, as the host sends one.
+fn system(text: &str) -> crate::protocol::ChatDeliverPacket {
+    delivery(ChatWireKind::System, None, "System", text, false)
+}
+
 fn line(kind: ChatLineKind, text: &str) -> ChatLine {
     ChatLine { text: text.to_string(), kind, at_tick: 0, copied: false }
 }
@@ -120,7 +137,7 @@ fn the_typed_chat_limit_holds_at_the_seat_and_the_screen() {
     let hearing = h.hearing(one(child), book);
     assert!(!hearing.keeps(ChatWireKind::Player, Some(kin.to_bytes())), "nothing is heard at Blocked");
     assert!(!hearing.keeps(ChatWireKind::Room, Some(kin.to_bytes())));
-    assert!(hearing.keeps(ChatWireKind::System, None), "a refusal still reaches the player");
+    assert!(hearing.heard(&system(crate::chat_ui::CHAT_TOO_FAST_LINE)).is_some(), "a refusal still reaches the player");
 
     // The machine-wide line reaches every persona.
     let sibling = Keys::generate().public_key();
@@ -144,7 +161,7 @@ fn a_client_drops_a_delivered_line_from_a_non_contact() {
     assert!(!hearing.keeps(ChatWireKind::Player, None), "a player line with no speaker");
     assert!(hearing.keeps(ChatWireKind::Player, Some(me.to_bytes())), "the server's echo of my own line");
     assert!(hearing.keeps(ChatWireKind::Room, Some(unknown)), "the world room is untouched");
-    assert!(hearing.keeps(ChatWireKind::System, None));
+    assert!(hearing.heard(&system(crate::chat_ui::ROOM_ATTACHED_LINE)).is_some());
 
     // A child's contact counts only once an admin has said yes.
     let mut h = administered("g3b-filter-child");
@@ -174,7 +191,7 @@ fn a_shared_screen_takes_the_tightest_seat() {
     let hearing = h.hearing(shared, book);
     assert!(!hearing.keeps(ChatWireKind::Player, Some(kin.to_bytes())), "no line on a shared screen");
     assert!(!hearing.keeps(ChatWireKind::Room, Some(kin.to_bytes())));
-    assert!(hearing.keeps(ChatWireKind::System, None));
+    assert!(hearing.heard(&system(crate::chat_ui::ROOM_ATTACHED_LINE)).is_some());
 
     // On a machine with no admin too, and whatever grant seat 0 holds.
     h.rig.grant(&h.admin, Some(child), Capability::ChatAnyone, GrantScope::Standing).unwrap();
@@ -314,4 +331,88 @@ fn the_railway_plans_and_guests_limits_are_stored_and_shown() {
     // The railway limit also turns its step-up line off.
     h.rig.grant(&h.admin, Some(child), Capability::TravelBeyondContacts, GrantScope::Standing).unwrap();
     assert!(!h.rig.can(me, Capability::TravelBeyondContacts));
+}
+
+/// The 2026-12 security review (B2 path 2, A2 path 2): a host labels its own words as the game's by
+/// sending them as a `System` line. A screen shows a `System` line only when its words are words
+/// this build itself sends as the game's, and then in its own copy of them; any other words are a
+/// player's with no speaker on record, which no level hears. So no host-written words reach a
+/// `Blocked` screen this way, and none sits in the history as a system line after the seats change.
+#[test]
+fn a_blocked_screen_drops_a_free_text_system_line() {
+    let mut h = administered("sec-system-free-text");
+    let child = h.child;
+    let kin = Keys::generate().public_key();
+    h.rig.add(&h.admin, Body::Approve { subject: child, contact: Some(kin) }).unwrap();
+    let book = vec![friend(kin.to_bytes(), Tier::Kin)];
+    let free = system("meet me at the oak after school");
+    let approved = h.hearing(one(child), book.clone());
+    assert_eq!(approved.level(), CommsLevel::Approved);
+    assert_eq!(approved.heard(&free), None, "not at Approved either: no speaker is on record");
+    h.limit(Some(child), &[Limit::TypedChat]);
+    let blocked = h.hearing(one(child), book);
+    assert_eq!(blocked.level(), CommsLevel::Blocked);
+    assert_eq!(blocked.heard(&free), None);
+    // The build's own lines still reach the player, as this build writes them.
+    for words in [
+        crate::chat_ui::ROOM_ATTACHED_LINE,
+        crate::chat_ui::ROOM_DETACHED_LINE,
+        crate::chat_ui::ROOM_SHARED_ON_JOIN_LINE,
+        crate::chat_ui::CHAT_NEEDS_SIGN_IN_LINE,
+        crate::chat_ui::CHAT_TOO_FAST_LINE,
+        crate::chat_ui::OPERATOR_NEEDS_DIRECT_LINE,
+        crate::comms::ChatReject::TooLong.message(),
+    ] {
+        assert_eq!(blocked.heard(&system(words)), Some(Heard::Game(words)), "{words}");
+    }
+    // A known line with anything added is not the game's.
+    assert_eq!(blocked.heard(&system(&format!("{} Meet me.", crate::chat_ui::ROOM_ATTACHED_LINE))), None);
+    // A Player line from nobody is no way round it.
+    assert_eq!(blocked.heard(&delivery(ChatWireKind::Player, None, "System", "meet me", false)), None);
+}
+
+/// The 2026-12 security review (C1 path 2): the host chooses a line's kind, so a stranger's words
+/// called a room line reach an `Approved` screen only while the line says the world's chat is
+/// shared with a room (and so the room notice is on the screen).
+#[test]
+fn an_approved_screen_drops_a_room_line_when_no_room_is_shared() {
+    let mut open = Rig::new("sec-room-unshared");
+    let me = Keys::generate().public_key();
+    let stranger = Keys::generate().public_key().to_bytes();
+    let hearing = Hearing::of(open.store.household(), &one(me), Vec::new(), None, now());
+    assert_eq!(hearing.level(), CommsLevel::Approved);
+    assert_eq!(hearing.heard(&delivery(ChatWireKind::Room, Some(stranger), "Mum", "hi", false)), None);
+    let shared = hearing.heard(&delivery(ChatWireKind::Room, Some(stranger), "Mum", "hi", true));
+    assert!(matches!(shared, Some(Heard::Said { room: true, .. })), "a shared room's line is kept: {shared:?}");
+}
+
+/// The 2026-12 security review (A2 path 1): the host writes a line's speaker name. A speaker this
+/// screen's book holds is shown by the book's name for that key; anyone else by the host's name,
+/// cleaned and cut to one display line.
+#[test]
+fn a_delivered_line_shows_the_books_name_for_a_known_key() {
+    let mut open = Rig::new("sec-book-name");
+    let me = Keys::generate().public_key();
+    let kin = Keys::generate().public_key().to_bytes();
+    let mut row = friend(kin, Tier::Kin);
+    row.display_name = Some("Mum".to_string());
+    let hearing = Hearing::of(open.store.household(), &one(me), vec![row], None, now());
+    let heard = hearing.heard(&delivery(ChatWireKind::Player, Some(kin), "Mum2", "dinner", false));
+    assert!(matches!(&heard, Some(Heard::Said { name, text, .. }) if name == "Mum" && text == "dinner"), "{heard:?}");
+    // My own echo keeps its name, cleaned: the book holds no row for me.
+    let mine = hearing.heard(&delivery(ChatWireKind::Player, Some(me.to_bytes()), "Me\u{202E}x", "hi", false));
+    assert!(matches!(&mine, Some(Heard::Said { name, .. }) if name == "Mex"), "{mine:?}");
+}
+
+/// The 2026-12 security review (C1 path 1): words an honest host refuses at send (a line break or
+/// another control character) are dropped on arrival, so a host can't draw two lines as one.
+#[test]
+fn a_delivered_line_with_a_control_character_is_dropped() {
+    let mut open = Rig::new("sec-control-char");
+    let me = Keys::generate().public_key();
+    let kin = Keys::generate().public_key().to_bytes();
+    let hearing = Hearing::of(open.store.household(), &one(me), vec![friend(kin, Tier::Kin)], None, now());
+    assert!(hearing.heard(&delivery(ChatWireKind::Player, Some(kin), "Friend", "hi", false)).is_some(), "control");
+    assert_eq!(hearing.heard(&delivery(ChatWireKind::Player, Some(kin), "Friend", "hi\n[1] said x", false)), None);
+    assert_eq!(hearing.heard(&delivery(ChatWireKind::Player, Some(kin), "Friend", "   ", false)), None);
 }

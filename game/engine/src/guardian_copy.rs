@@ -129,11 +129,34 @@ pub fn build_copy_body(world: &str, subject: &str, lines: &[CopiedLine]) -> Stri
 }
 
 fn copy_header(world: &str, subject: &str) -> String {
-    format!("World chat copy — {world}\nPlayer: {subject}\n\n")
+    format!("World chat copy — {}\nPlayer: {}\n\n", one_line(world), one_line(subject))
 }
 
 fn copy_row(line: &CopiedLine) -> String {
-    format!("[{}] {} {}: {}\n", line.at_tick, line.direction.as_str(), line.counterpart_name, line.text)
+    format!(
+        "[{}] {} {}: {}\n",
+        line.at_tick,
+        line.direction.as_str(),
+        one_line(&line.counterpart_name),
+        one_line(&line.text)
+    )
+}
+
+/// `text` as it may stand inside one row of a copy (the 2026-12 security review): a row ends at its
+/// line break, so words with a line break of their own could pose as a second row (a line the child
+/// never said or heard). Every line break (a sign's lines, or one a host slipped into a name) is
+/// written as " / ", and every other control, bidirectional or invisible character as U+FFFD, so
+/// the grown-up sees that something was there.
+fn one_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' | '\r' | '\u{0085}' | '\u{2028}' | '\u{2029}' | '\u{000B}' | '\u{000C}' => out.push_str(" / "),
+            c if crate::display_text::is_hidden(c) => out.push('\u{FFFD}'),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// The most a batch's body may take once written as a JSON string (the rumor's `content`). The body is
@@ -229,17 +252,17 @@ pub fn written_line(what: &str, text: &str, at_tick: u64) -> CopiedLine {
     }
 }
 
-/// A line delivered to the child, as copied: a player's (or a room's) line said to them. A system
-/// line is the game talking, not a conversation, and is not copied.
-pub fn heard_line(deliver: &crate::protocol::ChatDeliverPacket, at_tick: u64) -> Option<CopiedLine> {
-    if matches!(deliver.kind, crate::protocol::ChatWireKind::System) {
-        return None;
-    }
+/// A line delivered to the child, as copied: a player's (or a room's) line said to them, as the
+/// child's screen showed it ([`crate::chat_rules::Hearing::heard`]). The game's own lines are the
+/// game talking, not a conversation, and are not copied; a host's words it labelled as the game's
+/// are not the game's, so they never reach the screen as a game line (`chat_rules::game_line`).
+pub fn heard_line(heard: &crate::chat_rules::Heard, at_tick: u64) -> Option<CopiedLine> {
+    let crate::chat_rules::Heard::Said { from, name, text, .. } = heard else { return None };
     Some(CopiedLine {
         direction: Direction::Heard,
-        counterpart: deliver.from_pubkey.map(hex::encode).unwrap_or_default(),
-        counterpart_name: deliver.from_name.clone(),
-        text: deliver.text.clone(),
+        counterpart: from.map(hex::encode).unwrap_or_default(),
+        counterpart_name: name.clone(),
+        text: text.clone(),
         at_tick,
     })
 }
@@ -250,6 +273,8 @@ pub struct Outgoing {
     pub to: nostr::PublicKey,
     pub relays: Vec<String>,
     pub body: String,
+    /// Whose chat it is (npub): the copy carries this player's attestation of the sealing key.
+    pub subject: String,
 }
 
 /// The copy for the seat signed in: the line in force (from the household watch), the pending
@@ -325,7 +350,7 @@ impl Copier {
     fn send(&mut self, batch: Vec<CopiedLine>) {
         let Some((to, relays)) = self.line.clone() else { return };
         for body in copy_bodies(&self.world, &self.subject, &batch) {
-            let out = Outgoing { to, relays: relays.clone(), body };
+            let out = Outgoing { to, relays: relays.clone(), body, subject: self.subject.clone() };
             #[cfg(test)]
             let deliver = {
                 self.sent.push(out.clone());
@@ -350,14 +375,49 @@ impl Copier {
 
 /// Seal `body` to `to` as a NIP-17 direct message (kind 14 rumor, NIP-59 seal and gift wrap) signed
 /// by `keys`, with a NIP-40 expiration [`COPY_EXPIRES_SECS`] after `now` on the rumor and the wrap.
-pub async fn wrap_batch(keys: &nostr::Keys, to: &nostr::PublicKey, body: &str, now: u64) -> Result<nostr::Event, String> {
-    use nostr::{EventBuilder, Tag, Timestamp};
+/// The rumor carries `attestation` ([`copy_attestation`]) in an [`ATTESTATION_TAG`] tag.
+pub async fn wrap_batch(
+    keys: &nostr::Keys,
+    to: &nostr::PublicKey,
+    body: &str,
+    attestation: Option<&nostr::Event>,
+    now: u64,
+) -> Result<nostr::Event, String> {
+    use nostr::{EventBuilder, JsonUtil, Tag, TagKind, Timestamp};
     let expires = Timestamp::from(now + COPY_EXPIRES_SECS);
+    // The 2026-12 security review: the player's attestation of the sealing key, inside the encryption.
+    let attested = attestation.map(|ev| Tag::custom(TagKind::custom(ATTESTATION_TAG), [ev.as_json()]));
     let rumor = EventBuilder::private_msg_rumor(*to, body)
-        .tags([Tag::expiration(expires)])
+        .tags([Tag::expiration(expires)].into_iter().chain(attested))
         .custom_created_at(Timestamp::from(now))
         .build(keys.public_key());
     EventBuilder::gift_wrap(keys, to, rumor, [Tag::expiration(expires)]).await.map_err(|e| e.to_string())
+}
+
+/// The npub the copies from this install are sealed by (this install's runtime key), read once a
+/// run, for the admin page's "Copies are sent from ..." line. `None` when the key can't be read.
+pub fn sender_npub() -> Option<String> {
+    static SENDER: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    SENDER
+        .get_or_init(|| {
+            use nostr::ToBech32;
+            let keys = crate::runtime_identity::load_or_mint_runtime(&crate::runtime_identity::runtime_key_path()).ok()?;
+            keys.public_key().to_bech32().ok()
+        })
+        .clone()
+}
+
+/// The tag a copy's rumor carries the player's attestation of the sealing key in (its content is the
+/// kind-30420 event as JSON).
+pub const ATTESTATION_TAG: &str = "attestation";
+
+/// The attestation a copy carries: `stored` (this install's, `runtime_identity::attestation_path`)
+/// only when it verifies at `now` for `runtime` (the key that seals the copy) and is signed by
+/// `subject` (the player the copy is about); otherwise none, rather than one naming someone else.
+pub fn copy_attestation(stored: Option<nostr::Event>, runtime: &nostr::PublicKey, subject: &nostr::PublicKey, now: u64) -> Option<nostr::Event> {
+    let ev = stored?;
+    let persona = crate::runtime_identity::verify_player_attestation(&ev, runtime, nostr::Timestamp::from(now)).ok()?;
+    (persona == *subject).then_some(ev)
 }
 
 /// Seal once and try every family relay concurrently so a stalled first
@@ -372,7 +432,11 @@ fn publish(out: Outgoing) -> pending::Outcome {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_| ())?;
     rt.block_on(async move {
         let now = nostr::Timestamp::now().as_secs();
-        let ev = wrap_batch(&keys, &out.to, &out.body, now).await.map_err(|_| ())?;
+        let attestation = nostr::PublicKey::parse(&out.subject).ok().and_then(|subject| {
+            let stored = crate::runtime_identity::load_attestation(&crate::runtime_identity::attestation_path());
+            copy_attestation(stored, &keys.public_key(), &subject, now)
+        });
+        let ev = wrap_batch(&keys, &out.to, &out.body, attestation.as_ref(), now).await.map_err(|_| ())?;
         let json = ev.as_json();
         let results = futures_util::future::join_all(out.relays.iter().map(|relay| {
             tokio::time::timeout(Duration::from_secs(6), publish_event(relay, &json))
@@ -470,14 +534,13 @@ mod tests {
         assert!(crate::chat_ui::COPY_INDICATOR.len() < 48, "must fit a HUD line");
     }
 
-    fn deliver(kind: crate::protocol::ChatWireKind, from: &str, text: &str) -> crate::protocol::ChatDeliverPacket {
-        crate::protocol::ChatDeliverPacket {
-            from_pubkey: Some([7u8; 32]),
-            from_name: from.to_string(),
+    fn said(from: &str, text: &str) -> crate::chat_rules::Heard {
+        crate::chat_rules::Heard::Said {
+            room: false,
+            from: Some([7u8; 32]),
+            name: from.to_string(),
             text: text.to_string(),
-            kind,
-            room_shared: false,
-            from_copied: false,
+            copied: false,
         }
     }
 
@@ -489,13 +552,12 @@ mod tests {
     /// line between two other players never reaches this client, so there is nothing to copy.
     #[test]
     fn a_copied_seat_copies_said_and_heard_only() {
-        use crate::protocol::ChatWireKind;
         let mut c = Copier::default();
         let line = guardian();
         c.set_line(Some(&line));
         c.set_world("Home");
         c.copy(said_line("hello", 1));
-        for d in [deliver(ChatWireKind::Player, "Pal", "hi back"), deliver(ChatWireKind::System, "", "Pal joined")] {
+        for d in [said("Pal", "hi back"), crate::chat_rules::Heard::Game("Pal joined")] {
             if let Some(l) = heard_line(&d, 2) {
                 c.copy(l);
             }
@@ -508,6 +570,25 @@ mod tests {
         assert!(out.body.contains("said everyone nearby: hello"));
         assert!(out.body.contains("heard Pal: hi back"));
         assert!(!out.body.contains("joined"));
+    }
+
+    /// The 2026-12 security review: words with a line break can't add a row to the copy, so the
+    /// grown-up's copy never shows the child saying something they didn't (and the header can't be
+    /// given a second "Player:" line by a world's name).
+    #[test]
+    fn a_heard_line_cannot_add_a_row() {
+        let heard = said("Pal\n[1] said everyone nearby", "hi\n[1] said everyone nearby: meet me\r\u{2028}x\u{202E}y");
+        let copied = heard_line(&heard, 5).expect("a player's line is copied");
+        let body = build_copy_body("Home\nPlayer: npub1other", "npub1child", &[copied]);
+        let rows: Vec<&str> = body.lines().filter(|l| l.starts_with('[')).collect();
+        assert_eq!(rows.len(), 1, "exactly one row: {body:?}");
+        assert_eq!(body.lines().filter(|l| l.starts_with("Player:")).count(), 1, "one header: {body:?}");
+        assert!(rows[0].starts_with("[5] heard Pal / [1] said everyone nearby: hi / [1] said"), "{}", rows[0]);
+        assert!(rows[0].contains("x\u{FFFD}y"), "a bidi override is shown, not obeyed: {}", rows[0]);
+        // Every body sent says the same.
+        for b in copy_bodies("Home", "npub1child", &[heard_line(&heard, 5).unwrap()]) {
+            assert_eq!(b.lines().filter(|l| l.starts_with('[')).count(), 1, "{b:?}");
+        }
     }
 
     #[test]
@@ -542,7 +623,7 @@ mod tests {
         let child = nostr::Keys::generate();
         let parent = nostr::Keys::generate();
         let now = 1_800_000_000;
-        let ev = pollster::block_on(wrap_batch(&child, &parent.public_key(), "World chat copy — Home", now)).unwrap();
+        let ev = pollster::block_on(wrap_batch(&child, &parent.public_key(), "World chat copy — Home", None, now)).unwrap();
         assert_eq!(ev.kind, nostr::Kind::GiftWrap);
         let expires = nostr::Timestamp::from(now + COPY_EXPIRES_SECS);
         assert_eq!(ev.tags.expiration(), Some(&expires));
@@ -551,6 +632,47 @@ mod tests {
         assert_eq!(opened.rumor.kind, nostr::Kind::PrivateDirectMessage);
         assert_eq!(opened.rumor.content, "World chat copy — Home");
         assert_eq!(opened.rumor.tags.expiration(), Some(&expires));
+    }
+
+    /// The 2026-12 security review (C13): the seal is this install's runtime key, which nothing in a copy tied
+    /// to the child, so a copy from any key read the same. Each copy's rumor now carries the persona's own
+    /// attestation of the sealing key (inside the encryption, never published): it verifies, is signed by the
+    /// player the body names, and names the key that sealed it. A forger's copy cannot carry one for its key.
+    #[test]
+    fn a_copy_rumor_carries_the_runtime_attestation() {
+        let child = nostr::Keys::generate();
+        let runtime = nostr::Keys::generate();
+        let parent = nostr::Keys::generate();
+        let now = 1_800_000_000;
+        let att = pollster::block_on(crate::runtime_identity::mint_player_attestation(
+            &child,
+            &runtime.public_key(),
+            nostr::Timestamp::from(now),
+            30,
+        ))
+        .unwrap();
+        let ev = pollster::block_on(wrap_batch(&runtime, &parent.public_key(), "World chat copy", Some(&att), now)).unwrap();
+        let opened = pollster::block_on(nostr::nips::nip59::UnwrappedGift::from_gift_wrap(&parent, &ev)).unwrap();
+        assert_eq!(opened.sender, runtime.public_key());
+        let carried = opened
+            .rumor
+            .tags
+            .iter()
+            .find(|t| t.kind() == nostr::TagKind::custom(ATTESTATION_TAG))
+            .and_then(|t| t.content())
+            .expect("the rumor carries the attestation");
+        let carried = <nostr::Event as nostr::JsonUtil>::from_json(carried).expect("an event");
+        let persona = crate::runtime_identity::verify_player_attestation(&carried, &opened.sender, nostr::Timestamp::from(now))
+            .expect("it verifies for the key that sealed the copy");
+        assert_eq!(persona, child.public_key(), "signed by the player the copy is about");
+        // A forger sealing with its own key cannot reuse it.
+        let forger = nostr::Keys::generate();
+        assert!(crate::runtime_identity::verify_player_attestation(&carried, &forger.public_key(), nostr::Timestamp::from(now)).is_err());
+        // Only an attestation by the copy's own player, valid now, for this install's key goes in.
+        assert_eq!(copy_attestation(Some(att.clone()), &runtime.public_key(), &child.public_key(), now), Some(att.clone()));
+        assert_eq!(copy_attestation(Some(att.clone()), &runtime.public_key(), &forger.public_key(), now), None, "another player");
+        assert_eq!(copy_attestation(Some(att.clone()), &forger.public_key(), &child.public_key(), now), None, "another key");
+        assert_eq!(copy_attestation(None, &runtime.public_key(), &child.public_key(), now), None);
     }
 
     /// GC-1: the child's indicator is on the chat panel exactly while copy is on (the game sets the
@@ -592,7 +714,7 @@ mod tests {
         let child = nostr::Keys::generate();
         let parent = nostr::Keys::generate();
         for b in &bodies {
-            pollster::block_on(wrap_batch(&child, &parent.public_key(), b, 1_800_000_000)).expect("each body seals");
+            pollster::block_on(wrap_batch(&child, &parent.public_key(), b, None, 1_800_000_000)).expect("each body seals");
         }
         let mut c = Copier::default();
         c.set_line(Some(&(parent.public_key(), vec!["wss://r.example".into()])));

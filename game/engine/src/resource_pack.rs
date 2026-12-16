@@ -85,6 +85,17 @@ pub fn resolve_suggestion_outcome(required: bool, accepted: bool) -> SuggestionO
     }
 }
 
+/// The chat line a joiner sees when a server suggests (or requires) a texture pack. The 2026-12
+/// security review: a system line is the game's own words, so it names nothing the server wrote
+/// (the pack's name is the server's text, and a screen whose typed chat is off must not see it).
+pub fn suggestion_line(required: bool) -> &'static str {
+    if required {
+        "This server requires a texture pack."
+    } else {
+        "This server suggests a texture pack."
+    }
+}
+
 /// Build a [`crate::protocol::ResourcePackSuggestPacket`] from explicit fields —
 /// `Some` only when a URL is given (an empty URL means "no pack configured").
 /// Pure; the env reader wraps it.

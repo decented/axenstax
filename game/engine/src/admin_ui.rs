@@ -63,6 +63,11 @@ pub const IS_ON: &str = "on";
 /// what is said to them) is copied to the admin signing, and they always see that it is.
 pub const COPY_CHAT_TO_ME: &str = "Copy this player's chat to me";
 pub const COPY_CHAT_ELSEWHERE: &str = "Their chat is copied to another grown-up.";
+/// Under a ticked copy box: the key the copies are sent from, so the grown-up can check a copy's
+/// sender in their reader (the 2026-12 security review).
+pub fn copies_come_from(short_npub: &str) -> String {
+    format!("Copies are sent from this computer's key, {short_npub}.")
+}
 pub const NO_COPY_RELAYS: &str =
     "Add a wss:// relay of your own to Your relays first: the copy goes there, sealed to you.";
 pub const LIMITS: &str = "Limits (ticked means turned off)";
@@ -528,6 +533,11 @@ fn draw_player(
             }
             Err(note) => page.set_note(note),
         }
+    }
+    if copied_to == Some(me)
+        && let Some(sender) = crate::guardian_copy::sender_npub()
+    {
+        ui.label(copies_come_from(&crate::friends_ui::short_npub(&sender)));
     }
     if copied_to.is_some_and(|to| to != me) {
         ui.label(COPY_CHAT_ELSEWHERE);
