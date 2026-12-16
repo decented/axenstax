@@ -96,7 +96,7 @@ fn second_joiner(m: &mut MirrorJoined) -> (RemoteClient, crate::world::World) { 
 
 /// A second guest joined to `hs` (either mode), its column held: its
 /// client and its own world (fed only by what the server sends it).
-fn second_guest(hs: &mut HostedServer) -> (RemoteClient, crate::world::World) {
+pub(super) fn second_guest(hs: &mut HostedServer) -> (RemoteClient, crate::world::World) {
     let mut rc = RemoteClient::from_transport(Box::new(hs.attach_test_remote()), crate::remote_client::build_join_request_guest("Neighbour", 0), None);
     for _ in 0..20 {
         hs.tick();
