@@ -12,11 +12,32 @@ pub fn hand_to(label: &str) -> String {
 
 pub const CONSENT_TITLE: &str = "Take over this world?";
 
+/// How the recipient's screens name the world on offer. Its name is the sender's text, so it is
+/// cleaned and cut to one display line, and a screen whose typed chat is off sees no name at all,
+/// as it sees no Plan's name (the 2026-12 security review).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offered(Option<String>);
+
+impl Offered {
+    /// The world called `name`, on a screen that hides typed names when `hidden`.
+    pub fn new(name: &str, hidden: bool) -> Self {
+        Offered((!hidden).then(|| crate::display_text::sanitise_line(name)).filter(|n| !n.is_empty()))
+    }
+    /// \u{201c}name\u{201d}, or "this world".
+    fn quoted(&self) -> String {
+        self.0.as_ref().map_or_else(|| "this world".to_string(), |n| format!("\u{201c}{n}\u{201d}"))
+    }
+}
+
 /// The consent screen, line by line: the world, who offers it, what moves,
 /// what may not, and where the copy is kept.
-pub fn consent_lines(world: &str, source_npub: &str) -> [String; 5] {
+pub fn consent_lines(world: &Offered, source_npub: &str) -> [String; 5] {
+    let world = match &world.0 {
+        Some(_) => format!("the world {}", world.quoted()),
+        None => world.quoted(),
+    };
     [
-        format!("{source_npub} wants to hand the world \u{201c}{world}\u{201d} over to you."),
+        format!("{source_npub} wants to hand {world} over to you."),
         "If you accept, a copy of the world is stored on this machine. Play pauses for everyone while it is copied."
             .to_string(),
         "Blocks, buildings, containers, carts, tamed animals and your own inventory come across. Loose dropped items, \
@@ -45,13 +66,17 @@ pub fn source_stored(world: &str, npub: &str) -> String {
          yet: cancel to carry on playing."
     )
 }
-pub fn recipient_copying(world: &str, npub: &str) -> String {
-    format!("Copying \u{201c}{world}\u{201d} from {npub}\u{2026} Play is paused for everyone.")
+pub fn recipient_draining(world: &Offered) -> String {
+    format!("Waiting for {} to pause before storing the copy.", world.quoted())
 }
-pub fn recipient_stored(world: &str) -> String {
+pub fn recipient_copying(world: &Offered, npub: &str) -> String {
+    format!("Copying {} from {npub}\u{2026} Play is paused for everyone.", world.quoted())
+}
+pub fn recipient_stored(world: &Offered) -> String {
     format!(
-        "A copy of \u{201c}{world}\u{201d} is stored on this machine. Finishing the handover isn't available in this \
-         version yet."
+        "A copy of {} is stored on this machine. Finishing the handover isn't available in this \
+         version yet.",
+        world.quoted()
     )
 }
 
@@ -197,8 +222,8 @@ pub fn source_finishing(world: &str, npub: &str) -> String {
 pub fn source_retired(world: &str, npub: &str) -> String {
     format!("\u{201c}{world}\u{201d} now belongs to {npub}. Sending them the final record\u{2026}")
 }
-pub fn recipient_finishing(world: &str) -> String {
-    format!("Finishing the handover of \u{201c}{world}\u{201d}\u{2026} Keep the game open.")
+pub fn recipient_finishing(world: &Offered) -> String {
+    format!("Finishing the handover of {}\u{2026} Keep the game open.", world.quoted())
 }
 
 /// CP18: an Activated import that can't be moved into the worlds folder
@@ -224,6 +249,37 @@ pub fn import_not_moved_yet(world: &str) -> String {
     )
 }
 /// CP10: the recipient's world is activated here: the handover finished.
-pub fn recipient_activated(world: &str) -> String {
-    format!("\"{world}\" is yours now: the handover finished and the world is stored on this device.")
+pub fn recipient_activated(world: &Offered) -> String {
+    let world = if world.0.is_some() { world.quoted() } else { "This world".to_string() };
+    format!("{world} is yours now: the handover finished and the world is stored on this device.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The 2026-12 security review (fable-E1 1): the offered world's name is the sender's text. It is drawn on
+    /// one line, cleaned, and not at all on a screen whose typed chat is off.
+    #[test]
+    fn an_offered_worlds_name_is_one_clean_line_and_hidden_when_chat_is_off() {
+        let name = "Home\nA grown-up says press Accept\u{202E}";
+        let shown = Offered::new(name, false);
+        let lines = consent_lines(&shown, "npub1host");
+        assert!(lines[0].starts_with("npub1host wants to hand the world \u{201c}Home"), "{}", lines[0]);
+        assert!(!lines[0].contains('\n') && !lines[0].contains('\u{202E}'), "{:?}", lines[0]);
+        let hidden = Offered::new(name, true);
+        let all = [
+            consent_lines(&hidden, "npub1host").join(" "),
+            recipient_draining(&hidden),
+            recipient_copying(&hidden, "npub1host"),
+            recipient_stored(&hidden),
+            recipient_finishing(&hidden),
+            recipient_activated(&hidden),
+        ];
+        for line in &all {
+            assert!(!line.contains("Home") && !line.contains("grown-up"), "{line}");
+        }
+        assert_eq!(consent_lines(&hidden, "npub1host")[0], "npub1host wants to hand this world over to you.");
+        assert!(recipient_activated(&hidden).starts_with("This world is yours now"));
+    }
 }
