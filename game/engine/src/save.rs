@@ -3309,8 +3309,67 @@ pub fn read_world_save_reporting(data: &[u8]) -> Result<(WorldSave, bool), World
     // stack the save holds (made before the fix) is dropped as it is read (`works::scrub`).
     read_world_save_unscrubbed(data).map(|(mut save, partial)| {
         crate::works::scrub::scrub_save(&mut save);
+        cap_entry_rows(&mut save);
         (save, partial)
     })
+}
+
+/// The most Plan cells all of a world's construction sites may hold together (eight full 32 x 32 x 32 Plans).
+/// Every site's cells are ordered again each tick it builds, so a hand-made world with hundreds of large sites
+/// would stall its own ticks; a played world has a handful (E1 section 4).
+pub const MAX_ANCHOR_CELLS: usize = 8 * 32 * 32 * 32;
+
+/// The most player rows a world keeps: the seats one computer has (split-screen is 1 to 4). Every
+/// `world.dat` the game writes holds at most this many (a host saves its own seats only; joiners are kept
+/// in their sidecars).
+pub const MAX_SAVED_PLAYERS: usize = 4;
+
+/// Rows that become live objects the moment a world is entered, trimmed to what the game supports
+/// (the 2026-12 security review, B3 and B4). A hand-made `world.dat` listing a hundred thousand players
+/// would otherwise make a slot and GPU resources for each before the world appears, and a thousand
+/// exhibits a texture each, on every open. Only a file the game did not write is changed: the rows past
+/// the bound are dropped, and the game says so in its log.
+///
+/// Also (E1 section 4) a construction anchor whose Plan is not sound is dropped, with nothing returned
+/// ([`crate::plan_wash::anchor_plan_is_sound`]), as is every anchor past [`MAX_ANCHOR_CELLS`] together.
+/// Returns whether anything was dropped.
+pub fn cap_entry_rows(save: &mut WorldSave) -> bool {
+    let before = (save.players.len(), save.player_offhands.as_ref().map(Vec::len), save.exhibits.len(), save.construction_anchors.len());
+    let anchors = save.construction_anchors.len();
+    let mut cells = 0usize;
+    save.construction_anchors.retain(|a| {
+        if !crate::plan_wash::anchor_plan_is_sound(&a.data.plan, crate::plan_wash::blocks()) {
+            return false;
+        }
+        cells += a.data.plan.cells.len();
+        cells <= MAX_ANCHOR_CELLS
+    });
+    if save.construction_anchors.len() < anchors {
+        log::warn!(
+            "world.dat holds {} construction site(s) whose Plan the game could not have started; they are dropped",
+            anchors - save.construction_anchors.len()
+        );
+    }
+    if save.players.len() > MAX_SAVED_PLAYERS {
+        log::warn!(
+            "world.dat lists {} players; a computer seats at most {MAX_SAVED_PLAYERS}, so only the first {MAX_SAVED_PLAYERS} are kept",
+            save.players.len()
+        );
+        save.players.truncate(MAX_SAVED_PLAYERS);
+    }
+    if let Some(offhands) = save.player_offhands.as_mut() {
+        offhands.truncate(MAX_SAVED_PLAYERS);
+    }
+    if save.exhibits.len() > crate::exhibit::MAX_EXHIBITS {
+        log::warn!(
+            "world.dat lists {} exhibits; a world keeps at most {}, so only the first {} are kept",
+            save.exhibits.len(),
+            crate::exhibit::MAX_EXHIBITS,
+            crate::exhibit::MAX_EXHIBITS
+        );
+        save.exhibits.truncate(crate::exhibit::MAX_EXHIBITS);
+    }
+    before != (save.players.len(), save.player_offhands.as_ref().map(Vec::len), save.exhibits.len(), save.construction_anchors.len())
 }
 
 fn read_world_save_unscrubbed(data: &[u8]) -> Result<(WorldSave, bool), WorldSaveError> {

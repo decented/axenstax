@@ -174,6 +174,16 @@ pub fn is_sound(plan: &PlanData, registry: &BlockRegistry) -> bool {
         })
 }
 
+/// Whether a construction anchor read from a save may keep its Plan (the 2026-12 security review, E1
+/// section 4): sound, no larger than the keep's cap, and no more cells than its volume holds. Every Plan the
+/// game starts a build from passes (a capture is at most 32 a side; a Plan file, a schematic and a copy are
+/// checked sound), so only a hand-made or handed-over anchor whose Plan would make every tick scan and sort
+/// millions of cells fails it, and is dropped at intake.
+pub fn anchor_plan_is_sound(plan: &PlanData, registry: &BlockRegistry) -> bool {
+    let volume = usize::from(plan.width) * usize::from(plan.depth) * usize::from(plan.height);
+    plan.cells.len() <= volume && is_sound(plan, registry) && encoded_len(plan) <= MAX_KEEPABLE_BYTES
+}
+
 /// The length of `plan`'s store encoding (bincode, as `plan_store` writes it).
 pub fn encoded_len(plan: &PlanData) -> u64 {
     bincode::serialized_size(plan).unwrap_or(u64::MAX)

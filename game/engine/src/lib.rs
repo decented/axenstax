@@ -319,6 +319,7 @@ mod brand;
 mod splash_ui;
 mod loading_screen;
 mod exhibit;
+mod image_bounds;
 mod entity_model;
 mod viewmodel;
 mod game_loop;

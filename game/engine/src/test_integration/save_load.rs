@@ -1522,3 +1522,72 @@ fn evicted_edited_column_is_saved_and_round_trips() {
 
     scrub(name);
 }
+
+/// The 2026-12 security review, B3 and B4: a hand-made `world.dat` listing more player rows than a computer
+/// seats, or more exhibits than a world keeps, is trimmed as it is read, on import and on every open, so the
+/// world opens with at most 4 slots and the exhibit cap. A small archive: repeated rows compress well.
+#[test]
+fn a_world_listing_too_many_players_is_trimmed() {
+    use crate::exhibit::{Exhibit, Presentation, MAX_EXHIBITS};
+    let row = PlayerSaveData {
+        x: 0.5, y: 80.0, z: 0.5, yaw: 0.0, pitch: 0.0, health: 20.0, hotbar_slot: 0, inventory: Vec::new(),
+        spawn_pos: None, hunger: 20, reputation: vec![], tamed_pets: vec![], armour_slots: [None, None, None, None],
+        kill_counter: vec![], bounties_claimed: vec![],
+    };
+    let exhibit = Exhibit {
+        x: 0, y: 64, z: 0, presentation: Presentation::Wall, image_ref: "a.png".into(), width: 1.0, height: 1.0,
+        yaw: 0.0, label: String::new(), link: None, sku: None, price: None,
+    };
+    for players in [5usize, 100_000] {
+        let mut save = crate::world_archive::tests::minimal_world_save(1);
+        save.players = vec![row.clone(); players];
+        save.player_offhands = Some(vec![SavedSlot::Empty; players]);
+        save.exhibits = vec![exhibit.clone(); MAX_EXHIBITS + 1];
+        let blob = crate::world_archive::pack_world(&save::WorldMeta::new("crowded"), &save, &World::new(), &[])
+            .expect("packs");
+        let (_, back, _) = crate::world_archive::unpack_world_for_import(&blob, &mut World::new()).expect("imports");
+        assert_eq!(back.players.len(), save::MAX_SAVED_PLAYERS, "{players} rows: at most the seats a computer has");
+        assert_eq!(back.player_offhands.as_ref().map(Vec::len), Some(save::MAX_SAVED_PLAYERS));
+        assert_eq!(back.exhibits.len(), MAX_EXHIBITS, "and at most the exhibit cap");
+    }
+}
+
+/// The 2026-12 security review, E1 section 4: a construction anchor whose Plan the game could not have started
+/// (255 a side, 100,000 cells: every tick would scan and sort them all) is dropped as a save is read, on import
+/// and on every open; a sound anchor stays, and every shipped Plan is a sound anchor.
+#[test]
+fn an_anchor_whose_plan_is_not_sound_is_dropped_at_intake() {
+    use crate::plan::{ConstructionAnchorData, PlanData};
+    for plan in crate::plan_wash::shipped_plans() {
+        assert!(crate::plan_wash::anchor_plan_is_sound(&plan, crate::plan_wash::blocks()), "{} builds", plan.name);
+    }
+    let anchor = |at: (i32, i32, i32), plan: PlanData| save::SavedConstructionAnchor {
+        x: at.0, y: at.1, z: at.2,
+        data: ConstructionAnchorData {
+            plan, rotations: 0, anchor: at, placed_index: 0, locked_materials: vec![], is_creative_build: true,
+            pace_divider: 1, pace_counter: 0, builder_credit: None,
+        },
+    };
+    let sound = PlanData::debug_3x3_stone();
+    let mut huge = sound.clone();
+    (huge.width, huge.depth, huge.height) = (255, 255, 255);
+    huge.cells = vec![sound.cells[0]; 100_000];
+    let mut save = crate::world_archive::tests::minimal_world_save(1);
+    save.construction_anchors = vec![anchor((0, 64, 0), sound), anchor((40, 64, 0), huge)];
+    let blob = crate::world_archive::pack_world(&save::WorldMeta::new("sites"), &save, &World::new(), &[]).expect("packs");
+    let (_, back, _) = crate::world_archive::unpack_world_for_import(&blob, &mut World::new()).expect("imports");
+    assert_eq!(back.construction_anchors.len(), 1);
+    assert_eq!(back.construction_anchors[0].x, 0, "the sound site stays");
+
+    // Many sound sites: no more than `MAX_ANCHOR_CELLS` cells together are kept.
+    let mut full = PlanData::debug_3x3_stone();
+    (full.width, full.depth, full.height) = (32, 32, 32);
+    full.cells = (0..32u8)
+        .flat_map(|x| (0..32u8).flat_map(move |y| (0..32u8).map(move |z| (x, y, z))))
+        .map(|(rx, ry, rz)| crate::plan::CapturedCell { rx, ry, rz, ..full.cells[0] })
+        .collect();
+    let mut many = crate::world_archive::tests::minimal_world_save(1);
+    many.construction_anchors = (0..12).map(|i| anchor((i * 40, 64, 0), full.clone())).collect();
+    save::cap_entry_rows(&mut many);
+    assert_eq!(many.construction_anchors.len() * 32 * 32 * 32, save::MAX_ANCHOR_CELLS, "the first eight are kept");
+}

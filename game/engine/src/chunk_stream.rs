@@ -461,7 +461,8 @@ impl super::GameState {
                     bounties_claimed: vec![],
                 }]
             } else {
-                save_data.players.clone()
+                // Never more seats than a computer has, whatever the file lists (the 2026-12 security review, B3).
+                save_data.players.iter().take(crate::save::MAX_SAVED_PLAYERS).cloned().collect()
             };
 
             let meta = crate::save::load_world_meta(&self.world_name);
