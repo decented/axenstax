@@ -81,6 +81,22 @@ pub fn push_death_marker(list: &mut Vec<Waypoint>, pos: [i32; 3]) -> u32 {
     add(list, name, pos, DEATH_COLOUR, WaypointKind::Death)
 }
 
+/// A world from a file names its waypoints in typed text with no writer on record, so an import
+/// keeps the markers and gives them the game's own names (the 2026-12 security review): a pin is
+/// "Pin 1", "Pin 2", ... in order, and a death marker is named again from where it stands.
+pub fn rename_for_import(list: &mut [Waypoint]) {
+    let mut pins = 0;
+    for w in list.iter_mut() {
+        w.name = match w.kind {
+            WaypointKind::Manual => {
+                pins += 1;
+                format!("Pin {pins}")
+            }
+            WaypointKind::Death => format!("Death ({}, {})", w.pos[0], w.pos[2]),
+        };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

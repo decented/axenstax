@@ -267,6 +267,15 @@ pub fn typed_name(typed: &str, default: &str, refusal: Option<&'static str>) -> 
     if refusal.is_some() { default.to_string() } else { typed.to_string() }
 }
 
+/// Whether `text` is words this build itself writes on a sign as the game's (Millrace Crossing's,
+/// `millrace::SIGN_TEXTS`). A "the game's" mark lets words past a reader whose chat is off, so a
+/// mark that comes from outside this build (a host's pushed chunk, a received or imported world) is
+/// believed only on these words (the 2026-12 security review). The trial island's signs are not
+/// here: the island writes them again from its local layout on each visit.
+pub fn is_game_sign_text(text: &str) -> bool {
+    crate::millrace::SIGN_TEXTS.contains(&text)
+}
+
 /// The text a reader sees on a sign: the words, or [`OTHERS_HIDDEN`] in their place.
 pub fn sign_text_for<'a>(reader: &Reader, sign: &'a crate::sign::SignData) -> &'a str {
     if sign.text.trim().is_empty() || reader.shows(sign.writer.as_ref()) {

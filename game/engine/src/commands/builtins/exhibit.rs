@@ -95,9 +95,12 @@ impl Command for ExhibitCommand {
                                 Presentation::Wall => "wall",
                                 Presentation::Standing => "standing",
                             };
+                            // The label as this screen shows typed text (hidden while typed chat is off).
+                            let label = crate::display_text::typed_label(&e.label)
+                                .map_or_else(String::new, |l| format!(" \u{2014} \"{l}\""));
                             format!(
-                                "#{i} [{kind}] '{}' {}×{} @({}, {}, {}) — \"{}\"",
-                                e.image_ref, e.width, e.height, e.x, e.y, e.z, e.label
+                                "#{i} [{kind}] '{}' {}×{} @({}, {}, {}){label}",
+                                e.image_ref, e.width, e.height, e.x, e.y, e.z
                             )
                         })
                         .collect();
