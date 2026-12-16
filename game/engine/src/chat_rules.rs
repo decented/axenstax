@@ -167,11 +167,8 @@ impl Hearing {
     ///   name the host wrote; anyone else by the host's name, cleaned and cut to a display line.
     pub fn heard(&self, d: &crate::protocol::ChatDeliverPacket) -> Option<Heard> {
         if d.kind == ChatWireKind::System {
-            return match game_line(&d.text) {
-                Some(words) => Some(Heard::Game(words)),
-                // A player's line with no speaker on record: `keeps(Player, None)` at every level.
-                None => None,
-            };
+            // Other words are a player's line with no speaker on record: `keeps(Player, None)` at every level.
+            return game_line(&d.text).map(Heard::Game);
         }
         if !self.keeps(d.kind, d.from_pubkey) {
             return None;
