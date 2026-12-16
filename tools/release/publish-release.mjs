@@ -23,10 +23,12 @@
 // release-helpers.mjs); the new version is not strictly newer than the live
 // one and --force was not passed; NO mirror served the bytes back at their
 // canonical address with a direct 200 and a matching sha256; or every relay
-// refused the event. --dry-run signs and prints the event but never touches
-// the network at all — no upload, no publish, and (deliberately, see below)
-// no live-version query either.
-import { finalizeEvent, getPublicKey, verifyEvent } from 'nostr-tools/pure';
+// refused the event. --dry-run never touches the network at all — no upload,
+// no publish, and (deliberately, see below) no live-version query either —
+// and never loads the release key: it signs the event it prints with a
+// THROWAWAY key, so a dry-run event can never be taken for a real release or
+// replace the live one on a relay (the 2026-12 security review).
+import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -41,6 +43,7 @@ import {
 	buildReleaseEvent,
 	compareVersions,
 	isCanonicalBlossomUrl,
+	orderReleaseUrls,
 	parseAppImageVersion,
 	verifyReleaseEvent
 } from './release-helpers.mjs';
@@ -223,8 +226,8 @@ async function checkMonotonic(version, force) {
 async function main() {
 	const args = parseArgs(process.argv.slice(2));
 	const notes = resolveNotes(args);
-	const sk = loadReleaseKey();
-	console.log(`release key: ${getPublicKey(sk)}`);
+	const sk = args.dryRun ? generateSecretKey() : loadReleaseKey();
+	console.log(`${args.dryRun ? 'throwaway dry-run key (not the release key)' : 'release key'}: ${getPublicKey(sk)}`);
 
 	const filenameVersion = parseAppImageVersion(args.artifact);
 	const cargoVersion = cargoTomlVersion();
@@ -256,10 +259,9 @@ async function main() {
 	const urls = [];
 	if (args.dryRun) {
 		// A dry-run event must still be VALID: derive mirror URLs without
-		// uploading or touching the network at all. Bare form (no extension) —
-		// isCanonicalBlossomUrl accepts both, and nothing was actually verified
-		// to prefer the extension-bearing one.
-		for (const s of servers) urls.push(`${s}/${sha256}`);
+		// uploading or touching the network at all, in the `.AppImage` form a
+		// real publish tries first.
+		for (const s of servers) urls.push(`${s}/${sha256}.AppImage`);
 	} else {
 		let uploaded = 0;
 		for (const server of servers) {
@@ -303,7 +305,7 @@ async function main() {
 			version,
 			sha256,
 			sizeBytes,
-			urls: [...new Set(urls)],
+			urls: orderReleaseUrls(urls),
 			notes,
 			createdAt: Math.floor(Date.now() / 1000)
 		}),
@@ -311,7 +313,9 @@ async function main() {
 	);
 
 	if (args.dryRun) {
-		console.log('--dry-run: signed event follows; nothing uploaded, queried, or published');
+		console.log(
+			'--dry-run: event signed with a THROWAWAY key follows (no updater accepts it); nothing uploaded, queried, or published'
+		);
 		console.log(JSON.stringify(event, null, 2));
 		return;
 	}
