@@ -647,6 +647,13 @@ Maximum animated textures: 32 (to bound per-frame upload cost). Each update at 1
 > animation advances with simulation and **freezes when the game is paused**, as
 > required above. WASM packs feed the same `AnimatedTexture`s via the P4 fetch
 > path. A pack with no `.anim` sidecars supplies no animations.
+>
+> **Bounds (the 2026-12 security review, B5).** A pack's PNGs are decoded through `image_bounds` (at most 8192
+> pixels a side, 128 MiB a decode). The strip's frame count and frame memory are judged from its header before
+> anything is sliced or scaled (`texture_registry::anim_frames_fit`): at most `MAX_ANIM_FRAMES = 64` frames, and at
+> most `MAX_ANIM_FRAME_BYTES = 64 MiB` of frames at the atlas resolution across the pack. A strip past either is
+> not animated (its texture keeps the first frame) and the pack still loads, so a bad pack can never stop the game
+> launching.
 
 **Working water wheels.** When any local eye comes within 28 blocks of a
 turning Water Wheel, the stock 16×16 face at layer 507 animates. The same
