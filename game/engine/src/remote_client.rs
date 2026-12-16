@@ -1385,10 +1385,10 @@ impl RemoteClient {
                                 // The proof checked and the join is accepted: only now is a
                                 // join by operator npub remembered in My Servers.
                                 #[cfg(not(target_arch = "wasm32"))]
-                                if self.verified_operator.is_some() {
-                                    if let Some(row) = self.my_server_on_verify.take() {
-                                        row.record();
-                                    }
+                                if self.verified_operator.is_some()
+                                    && let Some(row) = self.my_server_on_verify.take()
+                                {
+                                    row.record();
                                 }
                                 self.actor_respawns = accept.action_life;
                                 self.received_actor_respawns = accept.action_life;
