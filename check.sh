@@ -114,6 +114,18 @@ else
     failures=$((failures + 1))
 fi
 
+section "config lints (security fixes kept in config)"
+# tools/config_lints.py pins fixes that live in Caddyfiles, workflows, Dockerfiles
+# and requirement files (proxy body caps, the pinned deploy host key, dependency
+# pins, the retired zsync channel). Bare python3, standard library only.
+if command -v python3 >/dev/null 2>&1 && python3 tools/config_lints.py; then
+    ok "config lints hold"
+    verified+=("config lints")
+else
+    fail "config lints failed (see above)"
+    failures=$((failures + 1))
+fi
+
 section "site unit tests (console, game, marketing, claim)"
 # Every site's own tests, each in that site's own venv (tools/sites/<site>/.venv,
 # the one start.sh builds): the sites pin different FastAPI/Starlette versions, so
