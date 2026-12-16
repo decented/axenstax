@@ -933,7 +933,7 @@ impl super::GameState {
         forced_checks: usize,
     ) {
         let mut forced_spent = 0;
-        for step in self.chunk_intake.plan_deltas(chunks, changes, forced_checks) {
+        for step in self.chunk_intake.plan_deltas_held(chunks, changes, forced_checks, Some(&self.loaded_columns)) {
             match step {
                 crate::chunk_intake::Delta::RebaseFence(cut) => {
                     if let Some(remote) = &mut self.remote_client {

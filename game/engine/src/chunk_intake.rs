@@ -379,6 +379,23 @@ impl ChunkIntake {
         changes: &[crate::protocol::BlockChange],
         forced_cap: usize,
     ) -> Vec<Delta> {
+        self.plan_deltas_held(chunks, changes, forced_cap, None)
+    }
+
+    /// [`Self::plan_deltas`], with the columns this client holds (`loaded`). 2026-12 security review (A5): a step
+    /// that would GENERATE a column first ([`Self::generate_before`], [`Self::generate_before_chunk`],
+    /// [`Self::generate_before_at`]: a change, a pushed chunk or a view in a column the server said is local that
+    /// is not held) costs a whole column load in the frame, so it counts against `forced_cap` too, whether or not
+    /// a check is pending. After a forced mismatch a column is noted without a pending check, so a host that
+    /// noted thousands of far columns and then changed one block in each used to have every one generated in a
+    /// single frame. A column held but evicted is counted too (it may not generate): that only delays a step.
+    pub fn plan_deltas_held(
+        &mut self,
+        chunks: Vec<(usize, StreamItem)>,
+        changes: &[crate::protocol::BlockChange],
+        forced_cap: usize,
+        loaded: Option<&ahash::AHashSet<(i32, i32)>>,
+    ) -> Vec<Delta> {
         let mut steps: VecDeque<Delta> = std::mem::take(&mut self.carried);
         for step in interleave(chunks, changes.len()) {
             match step {
@@ -403,10 +420,13 @@ impl ChunkIntake {
             let forces = match &step {
                 Delta::Chunk(p) if !p.compressed_blocks.is_empty() => Some((p.cx, p.cz)),
                 Delta::Change(bc) => Some(crate::chunk_stream::column_of_block(bc.x, bc.z)),
+                Delta::View(v) if loaded.is_some() => Some(crate::chunk_stream::column_of_block(v.cell[0], v.cell[2])),
                 _ => None,
             };
             if let Some(col) = forces
-                && (self.unverified.contains_key(&col) || noted.contains(&col))
+                && (self.unverified.contains_key(&col)
+                    || noted.contains(&col)
+                    || loaded.is_some_and(|held| self.local.contains(&col) && !held.contains(&col)))
                 && !forced.contains(&col)
             {
                 if forced.len() >= cap {
@@ -1695,6 +1715,52 @@ mod tests {
         assert!(matches!(second[1], Delta::RebaseFence(found) if found == cut));
         assert_eq!(change_cols(&second), [9, 10]);
         assert_eq!(intake.carried_len(), 0);
+    }
+
+    /// 2026-12 security review (A5): after a forced mismatch a noted column has no pending check, so a host that
+    /// noted many far columns and then changed one block in each had every one generated (the full load path) in
+    /// one frame. A step that would generate a column now counts against the frame's cap like a forced check.
+    #[test]
+    fn generation_for_changes_is_budgeted_after_a_mismatch() {
+        let biome = crate::biome::BiomeGenerator::new(42, crate::biome::Generator::V2);
+        let mut world = World::new();
+        let mut intake = ChunkIntake::default();
+        intake.expect_notes(8, (0, 0));
+        // A wrong hash sets the push-everything switch: later notes are just local.
+        intake.note_local((-1, 0), 0xBAD);
+        world.generate_column(-1, 0, &biome);
+        assert!(intake.verify_local(&mut world, &biome, (-1, 0)).let_go());
+        assert!(intake.column_mismatch().is_some());
+        // Frame 1: a hundred far columns noted.
+        for cx in 1000..1100 {
+            intake.note_local((cx, 0), 0);
+            assert!(!intake.has_pending_check((cx, 0)));
+        }
+        // Frame 2: one change in each, none of them held.
+        let loaded = ahash::AHashSet::new();
+        let changes: Vec<_> = (1000..1100).map(change_in).collect();
+        let frame = intake.plan_deltas_held(vec![], &changes, 4, Some(&loaded));
+        let generating = frame
+            .iter()
+            .filter(|d| matches!(d, Delta::Change(bc) if intake.generate_before(bc, &loaded, &world).is_some()))
+            .count();
+        assert_eq!(generating, 4, "at most the cap's columns generate in a frame");
+        assert_eq!(intake.carried_len(), 96, "the rest wait, in order");
+        // A change in a column this client holds is not held back.
+        let mut held = ahash::AHashSet::new();
+        held.insert((5, 0));
+        let mut fresh = ChunkIntake::default();
+        fresh.expect_notes(8, (0, 0));
+        fresh.note_local((5, 0), 0);
+        fresh.note_local((6, 0), 0);
+        held.insert((6, 0));
+        let _ = fresh.plan_deltas_held(vec![], &[], 1, Some(&held));
+        let mut mismatch_world = World::new();
+        fresh.note_local((7, 0), 0xBAD);
+        mismatch_world.generate_column(7, 0, &biome);
+        assert!(fresh.verify_local(&mut mismatch_world, &biome, (7, 0)).let_go());
+        let run = fresh.plan_deltas_held(vec![], &[change_in(5), change_in(6)], 1, Some(&held));
+        assert_eq!(change_cols(&run), vec![5, 6], "held columns generate nothing, so nothing waits");
     }
 
     #[test]
