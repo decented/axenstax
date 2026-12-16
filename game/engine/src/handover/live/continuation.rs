@@ -275,7 +275,14 @@ pub(crate) async fn lookup(
                     heard = true;
                     events.extend(found);
                 }
-                Ok(Err(Error::Io)) | Err(_) => {}
+                // One relay's failure, not the lookup's: a socket error, its
+                // share of time, or a limit it ran into on its own (more
+                // candidates or bytes than one relay may send, an oversized
+                // frame). Skipping it keeps the others; a relay set that
+                // all fail still ends `Io` below, and the whole-operation
+                // deadline is checked again before the next relay (the
+                // 2026-12 security review).
+                Ok(Err(Error::Io | Error::Deadline | Error::Limit(_))) | Err(_) => {}
                 Ok(Err(error)) => return Err(error),
             }
         }
