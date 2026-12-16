@@ -2541,11 +2541,86 @@ fn a_checkpoint_member_with_plan_tables_past_the_cap_arrives_without_them() {
         let receipt = importer.complete(0, &mut import::NoFault).unwrap_or_else(|e| panic!("{what}: admitted: {e:?}"));
         let got = crate::save::read_world_save(&fs::read(receipt.received_world().join("world.dat")).unwrap()).expect("world.dat reads");
         if kept {
-            assert_eq!((got.plan_makers, got.plan_marks), (makers, marks), "{what}: kept as it came");
+            // The 2026-12 security review, E1 section 3: within the cap, the receiver runs the import's scrub (no
+            // maker row; marks checked), so an empty marks table reads back as none.
+            let _ = (makers, marks);
+            assert_eq!((got.plan_makers, got.plan_marks), (None, None), "{what}: scrubbed as an import scrubs");
         } else {
             assert_eq!((got.plan_makers, got.plan_marks), (None, None), "{what}: both tables dropped");
         }
     }
+}
+
+/// The 2026-12 security review, E1 sections 3 and 4 — the receiver runs the scrub an archive import runs: a
+/// source host's maker table naming someone (who drew a design here, who holds its mark) arrives as no table,
+/// and a mark that does not check out against its design hash is dropped; and a construction anchor whose
+/// Plan the game could not have started (255 a side, 100,000 cells) is dropped while a sound one stays.
+#[test]
+fn a_checkpoint_member_arrives_with_its_tables_scrubbed_and_no_unsound_anchor() {
+    use crate::authorship::AuthorKey;
+    use crate::plan::{ConstructionAnchorData, PlanData};
+    use crate::plan_mark::MarkKey;
+    use crate::plan_tables::{Drew, MakerRow, MarkRow, SavedTable};
+    use std::collections::BTreeMap;
+    let victim = Keys::new(SecretKey::from_slice(&[0x55; 32]).unwrap()).public_key().to_bech32().unwrap();
+    let design = [7u8; 32];
+    let mark = MarkKey([9u8; 32]);
+    let makers: BTreeMap<[u8; 32], MakerRow> = [(
+        design,
+        MakerRow {
+            drew: Some(Drew::Key(AuthorKey::Npub(victim.clone()))),
+            holds: [(mark, AuthorKey::Npub(victim))].into_iter().collect(),
+        },
+    )]
+    .into_iter()
+    .collect();
+    let marks: BTreeMap<MarkKey, MarkRow> =
+        [(mark, MarkRow { design_hash: design, sig: [1u8; 64], ancestors: vec![] })].into_iter().collect();
+    let anchor = |at: (i32, i32, i32), plan: PlanData| crate::save::SavedConstructionAnchor {
+        x: at.0,
+        y: at.1,
+        z: at.2,
+        data: ConstructionAnchorData {
+            plan,
+            rotations: 0,
+            anchor: at,
+            placed_index: 0,
+            locked_materials: vec![],
+            is_creative_build: true,
+            pace_divider: 1,
+            pace_counter: 0,
+            builder_credit: None,
+        },
+    };
+    let sound = PlanData::debug_3x3_stone();
+    let mut huge = sound.clone();
+    (huge.width, huge.depth, huge.height) = (255, 255, 255);
+    huge.cells = vec![sound.cells[0]; 100_000];
+
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = simple_pack(&f, &t.0);
+    let (file, manifest) = altered_archive(
+        &packed,
+        |rows| {
+            let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+            let mut save = neutral_save(42);
+            save.plan_makers = Some(SavedTable { rows: bincode::serialize(&makers).unwrap() });
+            save.plan_marks = Some(SavedTable { rows: bincode::serialize(&marks).unwrap() });
+            save.construction_anchors = vec![anchor((0, 64, 0), sound.clone()), anchor((40, 64, 0), huge)];
+            rows[at].bytes = crate::save_format::encode_world_save(&save).unwrap();
+        },
+        true,
+    );
+    let mut importer = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+    feed(&mut importer, &file);
+    let receipt = importer.complete(0, &mut import::NoFault).expect("admitted");
+    let got = crate::save::read_world_save(&fs::read(receipt.received_world().join("world.dat")).unwrap()).expect("world.dat reads");
+    assert_eq!(got.plan_makers, None, "no maker row from the source");
+    assert_eq!(got.plan_marks, None, "a mark that does not check out is dropped");
+    // Read as the receiver wrote it (a load would drop the anchor again on its own).
+    let raw = super::bounded_decode::world(&fs::read(receipt.received_world().join("world.dat")).unwrap()).unwrap();
+    assert_eq!(raw.construction_anchors.len(), 1, "the unsound anchor is dropped by the receiver");
+    assert_eq!((raw.construction_anchors[0].x, raw.construction_anchors[0].z), (0, 0), "the sound one stays");
 }
 
 // ── The Libraries' shelves (field 71) ──

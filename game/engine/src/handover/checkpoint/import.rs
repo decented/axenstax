@@ -521,10 +521,18 @@ fn washed_world_dat(bytes: Vec<u8>, expected: &Member) -> Result<Vec<u8>> {
     // so none is ever written to `received` or `working`.
     // (A Works field past its cap never gets this far: the member's decode refused it, S9-2 fix round.)
     let dropped_tables = crate::plan_tables::drop_over_cap(&mut save.plan_makers, &mut save.plan_marks);
+    // The 2026-12 security review, E1 section 3 — and then the scrub an archive import runs: no maker row (a
+    // source host's table is no better than a hand-made file's: it could name anyone as a design's maker or a
+    // mark's holder), and only marks that check out against their design hash.
+    let tables_before = (save.plan_makers.clone(), save.plan_marks.clone());
+    crate::plan_tables::scrub_for_import(&mut save.plan_makers, &mut save.plan_marks);
+    let scrubbed_tables = (save.plan_makers.clone(), save.plan_marks.clone()) != tables_before;
+    // E1 section 4 — a construction anchor whose Plan is not sound goes, as at every intake (`cap_entry_rows`).
+    let capped = crate::save::cap_entry_rows(&mut save);
     // Tier 3 S9-1 fix round — and a Work Plaque or a Ribbon stack a sender's containers hold is dropped
     // (`works::scrub`), so neither copy written holds one.
     let scrubbed = crate::works::scrub::scrub_save(&mut save) > 0;
-    if !washed_keep && !washed_shelves && !dropped_tables && !scrubbed {
+    if !washed_keep && !washed_shelves && !dropped_tables && !scrubbed && !scrubbed_tables && !capped {
         return Ok(bytes);
     }
     let washed = crate::save_format::encode_world_save(&save).map_err(|_| Error::Invalid("save encode"))?;
