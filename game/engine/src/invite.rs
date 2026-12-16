@@ -40,7 +40,19 @@ pub struct Invite {
     pub bearer: [u8; BEARER_LEN],
     pub expires_at: u64,
     pub world_name: String,
+    /// The host persona's attestation of `host_runtime` (kind 30420, `role=player`), carried in
+    /// the link's `a=` as its times and signature only and rebuilt by [`Invite::parse`], which
+    /// refuses a link whose `a=` does not check: signed by `host_persona`, naming `host_runtime`,
+    /// valid now. It binds the key the joiner seals its offer to to the persona it means to call
+    /// (2026-12 security review): without it, anyone could put their own key beside a friend's
+    /// npub and be told the joiner's npub and addresses. `None` for a link from an older build;
+    /// such a link is called only when the book already knows that runtime for the persona
+    /// ([`Invite::runtime_is_bound`]).
+    pub attestation: Option<nostr::Event>,
 }
+
+/// What the player sees when an invite link cannot show that its key is the host's.
+pub const UNBOUND_INVITE: &str = "This invite link can't be checked. Ask for a fresh one.";
 
 /// Every way a pasted link can be wrong. Distinct variants so the UI can say
 /// something specific ("that invite has expired") instead of "bad link".
@@ -125,7 +137,23 @@ impl Invite {
             self.expires_at,
             pct_encode(&self.world_name),
         ));
+        if let Some(a) = self.attestation.as_ref().and_then(compact_attestation) {
+            s.push_str("&a=");
+            s.push_str(&a);
+        }
         s
+    }
+
+    /// Whether the link's runtime key is shown to be the host persona's: by the attestation the
+    /// link carries (checked when it was parsed), or, for a link without one, by the runtime this
+    /// player's book learned for that persona from an earlier verified call. Nothing about the
+    /// player is sent to a key that is neither.
+    pub fn runtime_is_bound(&self, book: &[crate::contacts::Contact]) -> bool {
+        if self.attestation.is_some() {
+            return true;
+        }
+        let Ok(host) = nostr::PublicKey::parse(&self.host_persona) else { return false };
+        crate::contacts::find(book, &host.to_bytes()).and_then(|c| c.runtime_pubkey) == Some(self.host_runtime)
     }
 
     /// Parse a pasted link. `now` is unix seconds — injected so expiry is a
@@ -149,11 +177,12 @@ impl Invite {
         let mut bearer_hex: Option<String> = None;
         let mut expires_at: Option<u64> = None;
         let mut world_name = String::new();
+        let mut attestation_field: Option<String> = None;
         let mut security_fields = std::collections::BTreeSet::new();
 
         for pair in query.split('&').filter(|p| !p.is_empty()) {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            let scalar = match k { "h" => Some("h"), "k" => Some("k"), "b" => Some("b"), "x" => Some("x"), _ => None };
+            let scalar = match k { "h" => Some("h"), "k" => Some("k"), "b" => Some("b"), "x" => Some("x"), "a" => Some("a"), _ => None };
             if let Some(scalar) = scalar && !security_fields.insert(scalar) {
                 return Err(InviteError::BadField(scalar));
             }
@@ -164,6 +193,7 @@ impl Invite {
                 "b" => bearer_hex = Some(v.to_string()),
                 "x" => expires_at = v.parse::<u64>().ok(),
                 "w" => world_name = pct_decode(v).ok_or(InviteError::BadField("w"))?,
+                "a" => attestation_field = Some(v.to_string()),
                 // Unknown parameters are ignored, so a future version can add
                 // one without breaking this parser.
                 _ => {}
@@ -196,6 +226,12 @@ impl Invite {
         }
         crate::handover::context::RootContext::new(host_runtime, &host_persona, expires_at, &relays, now)
             .map_err(|_| InviteError::BadField("root context"))?;
+        let attestation = match attestation_field {
+            Some(a) => Some(
+                checked_attestation(&a, &host_persona, &host_runtime, now).ok_or(InviteError::BadField("a"))?,
+            ),
+            None => None,
+        };
 
         Ok(Invite {
             host_persona,
@@ -204,8 +240,66 @@ impl Invite {
             bearer,
             expires_at,
             world_name,
+            attestation,
         })
     }
+}
+
+/// A player attestation rebuilt from its compact parts: the event [`crate::runtime_identity`]
+/// mints, by `host` over `runtime`, with these times, carrying `sig`. `None` if the signature
+/// does not check over the rebuilt event.
+fn rebuilt_attestation(
+    host: nostr::PublicKey,
+    runtime: &nostr::PublicKey,
+    created_at: u64,
+    from: u64,
+    until: u64,
+    sig: nostr::secp256k1::schnorr::Signature,
+) -> Option<nostr::Event> {
+    let tags = crate::runtime_identity::player_attestation_tags(runtime, from, until).ok()?;
+    nostr::EventBuilder::new(nostr::Kind::Custom(crate::server_identity::attestation::ATTESTATION_KIND), "")
+        .tags(tags)
+        .custom_created_at(nostr::Timestamp::from(created_at))
+        .build(host)
+        .add_signature(sig)
+        .ok()
+}
+
+/// The first value of the tag `name`, as a number.
+fn tag_u64(ev: &nostr::Event, name: &str) -> Option<u64> {
+    ev.tags.iter().find_map(|t| {
+        let s = t.as_slice();
+        (s.len() >= 2 && s[0] == name).then(|| s[1].parse().ok()).flatten()
+    })
+}
+
+/// `ev` in the link's compact form `<created_at>.<valid_from>.<valid_until>.<signature hex>`, if
+/// the event is exactly what [`rebuilt_attestation`] makes from those parts (it is, for every
+/// attestation this game mints).
+fn compact_attestation(ev: &nostr::Event) -> Option<String> {
+    let runtime = crate::server_identity::attestation::parse_server_pubkey(ev)?;
+    let (from, until) = (tag_u64(ev, "valid_from")?, tag_u64(ev, "valid_until")?);
+    let created_at = ev.created_at.as_secs();
+    let rebuilt = rebuilt_attestation(ev.pubkey, &runtime, created_at, from, until, ev.sig)?;
+    (rebuilt.id == ev.id).then(|| format!("{created_at}.{from}.{until}.{}", hex::encode(ev.sig.serialize())))
+}
+
+/// The attestation in a link's `a=`, checked: rebuilt by `host_persona` over `host_runtime`, its
+/// signature good, a player attestation, valid at `now`.
+fn checked_attestation(a: &str, host_persona: &str, host_runtime: &[u8; 32], now: u64) -> Option<nostr::Event> {
+    let mut parts = a.split('.');
+    let created_at = parts.next()?.parse().ok()?;
+    let from = parts.next()?.parse().ok()?;
+    let until = parts.next()?.parse().ok()?;
+    let sig = nostr::secp256k1::schnorr::Signature::from_slice(&hex::decode(parts.next()?).ok()?).ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let host = nostr::PublicKey::parse(host_persona).ok()?;
+    let runtime = nostr::PublicKey::from_slice(host_runtime).ok()?;
+    let ev = rebuilt_attestation(host, &runtime, created_at, from, until, sig)?;
+    let attester = crate::runtime_identity::verify_player_attestation(&ev, &runtime, nostr::Timestamp::from(now)).ok()?;
+    (attester == host).then_some(ev)
 }
 
 /// A fresh 16-byte bearer from the OS RNG. Panics only if the OS RNG is
@@ -229,7 +323,74 @@ mod tests {
             bearer: [7u8; 16],
             expires_at: 2_000_000_000,
             world_name: "Ivy's Hollow & Co".to_string(),
+            attestation: None,
         }
+    }
+
+    /// An invite whose host persona `host` attested its runtime key `runtime`.
+    fn attested(host: &nostr::Keys, runtime: &nostr::Keys, now: u64) -> Invite {
+        let att = pollster::block_on(crate::runtime_identity::mint_player_attestation(
+            host,
+            &runtime.public_key(),
+            nostr::Timestamp::from(now),
+            90,
+        ))
+        .unwrap();
+        Invite {
+            host_persona: nostr::ToBech32::to_bech32(&host.public_key()).unwrap(),
+            host_runtime: runtime.public_key().to_bytes(),
+            attestation: Some(att),
+            expires_at: now + 3600,
+            ..sample()
+        }
+    }
+
+    /// 2026-12 security review: the link carries the host persona's attestation of its runtime
+    /// key, and a link whose key is not the one the persona attested is refused, as is one whose
+    /// attestation is broken. A link with none is called only for a runtime the book knows.
+    #[test]
+    fn an_invite_binds_its_runtime_key_to_the_host() {
+        let now = nostr::Timestamp::now().as_secs();
+        let (host, runtime) = (nostr::Keys::generate(), nostr::Keys::generate());
+        let inv = attested(&host, &runtime, now);
+        let link = inv.to_link();
+        assert!(link.contains("&a="), "got {link}");
+        let back = Invite::parse(&link, now).unwrap();
+        assert_eq!(back, inv, "the attestation round-trips exactly");
+        assert!(back.runtime_is_bound(&[]));
+
+        // Someone else's key beside the host's npub, with the host's attestation.
+        let mut swapped = inv.clone();
+        swapped.host_runtime = nostr::Keys::generate().public_key().to_bytes();
+        let swapped_link = link.replace(&hex::encode(inv.host_runtime), &hex::encode(swapped.host_runtime));
+        assert_eq!(Invite::parse(&swapped_link, now), Err(InviteError::BadField("a")));
+        // The attacker's own attestation of their key, beside the host's npub.
+        let other = attested(&nostr::Keys::generate(), &runtime, now);
+        let other_a = other.to_link().split("&a=").nth(1).unwrap().to_string();
+        let forged = format!("{}&a={other_a}", link.split("&a=").next().unwrap());
+        assert_eq!(Invite::parse(&forged, now), Err(InviteError::BadField("a")));
+        // An attestation that has run out (the link itself not yet expired).
+        let later = now + 91 * 86_400;
+        let long = Invite { expires_at: later + 3600, ..inv.clone() };
+        assert_eq!(Invite::parse(&long.to_link(), later), Err(InviteError::BadField("a")));
+
+        // A link with no attestation (an older host): bound only by the book's runtime row.
+        let bare = Invite { attestation: None, ..inv.clone() };
+        let bare = Invite::parse(&bare.to_link(), now).unwrap();
+        assert!(!bare.runtime_is_bound(&[]), "an unknown runtime key is not called");
+        let row = |runtime_pubkey| crate::contacts::Contact {
+            pubkey: host.public_key().to_bytes(),
+            display_name: None,
+            tier: crate::comms::Tier::Kith,
+            scope: crate::contacts::Scope::Own,
+            runtime_pubkey,
+            added_via: crate::contacts::AddedVia::Import,
+            added_at: 0,
+            last_joined: None,
+        };
+        assert!(!bare.runtime_is_bound(&[row(None)]));
+        assert!(!bare.runtime_is_bound(&[row(Some([9; 32]))]));
+        assert!(bare.runtime_is_bound(&[row(Some(inv.host_runtime))]), "the runtime a verified call taught");
     }
 
     #[test]

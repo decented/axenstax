@@ -92,6 +92,18 @@ relays, bearer, expires_at, world_name }`, `to_link()`, `parse(&str) -> Result<I
 (bad version, missing field, expired, relay not `wss://`, more than 8 relays). Default expiry
 **48 hours**; a host may mint a fresh one at any time, which retires the old bearer.
 
+**As built (2026-12 security review): the runtime key is bound to the persona.** A host's link also
+carries `&a=<created_at>.<valid_from>.<valid_until>.<signature hex>`: the persona's own kind-30420
+attestation of `k` (`role=player`), sent as its times and signature only, because the event is exactly
+what `runtime_identity::mint_player_attestation` makes from them (`player_attestation_tags`). `parse`
+rebuilds it and refuses the link (`BadField("a")`) unless it is signed by `h`, names `k`, is a player
+attestation and is valid now. A joiner calls an invite only when `Invite::runtime_is_bound` holds: the
+link carried a good `a=`, or (a link from an older build, with none) the joiner's book already holds `k`
+as that persona's runtime from a verified call. Otherwise it says "This invite link can't be checked.
+Ask for a fresh one." and seals nothing: before this, anyone could put their own key beside a friend's
+npub and be sent the joiner's npub, attestation and addresses. The attestation names a runtime key and
+a persona that the link already names, so it adds nothing a relay could see (the link is never published).
+
 ### 3.2 Signalling events
 
 Two ephemeral kinds (NIP-01 ephemeral range, relays do not store them, so both sides must be

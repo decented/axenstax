@@ -139,6 +139,7 @@ fn a_keep_link_never_reaches_the_connect_string_or_the_friend_invite_parsers() {
         bearer: [7u8; 16],
         expires_at: now + 3_600,
         world_name: "Ivy's Hollow".to_string(),
+        attestation: None,
     };
     let text = friend_invite.to_link();
     assert!(!is_keep_text(&text));

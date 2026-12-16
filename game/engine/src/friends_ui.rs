@@ -675,6 +675,7 @@ mod tests {
             bearer: [1u8; 16],
             expires_at: 2_000_000_000,
             world_name: "Ivy's Hollow".to_string(),
+            attestation: None,
         };
         match parse_add_friend(&inv.to_link(), 1_000_000_000) {
             Ok(AddFriendInput::Invite(got)) => assert_eq!(*got, inv),
@@ -707,6 +708,7 @@ mod tests {
             bearer: [1u8; 16],
             expires_at: 100,
             world_name: "W".to_string(),
+            attestation: None,
         };
         let err = parse_add_friend(&inv.to_link(), 200).unwrap_err();
         assert!(err.contains("expired"), "{err}");
@@ -866,6 +868,7 @@ mod tests {
             bearer: [1u8; 16],
             expires_at: 100,
             world_name: "W".to_string(),
+            attestation: None,
         };
         for (text, now) in [
             ("", 0u64),

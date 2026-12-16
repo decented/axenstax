@@ -12260,8 +12260,14 @@ impl super::GameState {
                             // Review fix D-R20: with the sign-in generation the gate was asked
                             // under, which the preparation keeps.
                             let gate = match host_persona {
+                                // 2026-12 security review: the link's runtime key must be shown
+                                // to be the host persona's before an offer (this player's npub,
+                                // attestation and addresses) is sealed to it.
                                 Some(host) => crate::join_rules::checked(crate::join_rules::Arm::OnlineHost { host })
-                                    .map(|generation| (host, generation)),
+                                    .and_then(|generation| match inv.runtime_is_bound(&book) {
+                                        true => Ok((host, generation)),
+                                        false => Err(crate::invite::UNBOUND_INVITE),
+                                    }),
                                 None => Err(crate::join_rules::HOST_NOT_A_FRIEND),
                             };
                             // What every message about this call is written
