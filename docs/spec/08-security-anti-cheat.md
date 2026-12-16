@@ -61,6 +61,17 @@ Linux queries the signed AppImage feed. Its verified release still takes
 precedence, and the stored release mark applies to the selected site version.
 No platform gets install authority from the site.
 
+*Bounded lookup (2026-12 security review).* The signed lookup asks the
+player's relays at once, not one after another: each relay has 5 s to connect
+and take the query and 8 s more to answer, keeps at most 10 events and reads no
+frame over 64 KiB, and the whole lookup ends by 15 s, so the HTTPS manifest
+check after it always runs. Every `url` tag of the signed event is a download
+location (the first is tried first, the rest are mirrors, all held to the signed
+sha256); the local file name is the first URL basename that is a safe AppImage
+name, else one derived from the hash, so a bare Blossom URL listed first no
+longer drops the release. The publisher lists the `.AppImage` form first, and
+its `--dry-run` never loads the release key (it signs with a throwaway key).
+
 *Freshness and durability (2026-11-03).* The updater never goes backwards, and
 replacing the AppImage survives a power cut:
 
