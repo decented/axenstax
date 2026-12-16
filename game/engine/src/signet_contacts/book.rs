@@ -201,6 +201,11 @@ mod tests {
         assert_eq!(book.len(), 1);
         assert_eq!(book[0].pubkey, pk(9));
         assert_eq!(people_count(&s, 1001), 0);
+        // The notice says what still applies (the 2026-12 security review): its blocks.
+        assert_eq!(
+            crate::signet_contacts::ui::STALE,
+            "Your Signet list is out of date. Until it syncs, only its blocks are used."
+        );
     }
 
     #[test]
