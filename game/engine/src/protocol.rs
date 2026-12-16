@@ -4448,17 +4448,26 @@ mod tests {
         assert!(result.is_err(), "expected decode error on truncated payload");
     }
 
+    /// 2026-12 security review (A9): the old test sent 160 zero bytes and a `u64::MAX` and asserted only an
+    /// error, which could come from any field or from trailing bytes. This one patches the real length prefix
+    /// of `block_changes` in a valid `InputPacket` and asserts the decoder's size limit is what stops it (with
+    /// enough bytes behind it that running out of input cannot), with the unpatched bytes as a control.
     #[test]
-    fn safe_deserialize_rejects_oversized_string() {
-        // Craft a bincode payload with an enormous length prefix for a Vec/String
-        // field. `safe_deserialize` caps at MAX_PACKET_SIZE; this should refuse.
-        // InputPacket has `block_changes: Vec<BlockChange>` — the first 8 bytes
-        // after the fixed fields are the Vec length (u64). We send all bytes as
-        // 0xFF — effectively a length of u64::MAX, which exceeds the limit.
-        let mut payload = vec![0u8; 8 * 20]; // enough for the fixed fields
-        payload.extend_from_slice(&u64::MAX.to_le_bytes());
-        let result: Result<InputPacket, _> = safe_deserialize(&payload);
-        assert!(result.is_err(), "expected error on oversized length prefix");
+    fn safe_deserialize_rejects_an_oversized_vec_length() {
+        let change = BlockChange::with_meta(1, 2, 3, 4, 0);
+        let one = InputPacket { block_changes: vec![change.clone()], ..Default::default() };
+        let two = InputPacket { block_changes: vec![change.clone(), change], ..Default::default() };
+        let (a, b) = (bincode::serialize(&one).unwrap(), bincode::serialize(&two).unwrap());
+        assert!(safe_deserialize::<InputPacket>(&a).is_ok(), "the control decodes");
+        // The first byte that differs is the low byte of the Vec's u64 length (1 against 2).
+        let at = a.iter().zip(&b).position(|(x, y)| x != y).expect("the lengths differ");
+        assert_eq!((a[at], b[at]), (1, 2));
+        assert_eq!(&a[at + 1..at + 8], &[0; 7], "a little-endian u64 length");
+        let mut patched = a[..at].to_vec();
+        patched.extend_from_slice(&u64::MAX.to_le_bytes());
+        patched.extend(std::iter::repeat_n(0u8, MAX_PACKET_SIZE as usize + 64));
+        let err = safe_deserialize::<InputPacket>(&patched).expect_err("an oversized length is refused");
+        assert!(matches!(*err, bincode::ErrorKind::SizeLimit), "the size limit stops it, not a short read: {err:?}");
     }
 
     #[test]
