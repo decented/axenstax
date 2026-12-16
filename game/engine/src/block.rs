@@ -1792,6 +1792,8 @@ pub const TEX_COMMONS_STONE_SIDE: u32 = layer_of("blocks/commons_stone_side");
 pub const TEX_COMMONS_SHELF_SIDE: u32 = layer_of("blocks/commons_shelf_side");
 pub const TEX_KEYSTONE: u32 = layer_of("blocks/keystone");
 pub const TEX_CORNERSTONE_SIDE: u32 = layer_of("blocks/cornerstone_side");
+/// The Great Works Ribbon's own cut-out tile (a cross plant; it drew the red banner).
+pub const TEX_RIBBON: u32 = layer_of("blocks/ribbon");
 /// Door and trapdoor tiles per wood, in `ALL_WOOD_SPECIES` order with oak first:
 /// [door top half, door bottom half, trapdoor].
 pub const DOOR_TILES: [[u32; 3]; 7] = [
@@ -3861,7 +3863,7 @@ impl BlockRegistry {
             name: "genesis:ribbon",
             solid: false, transparent: true, gravity: false,
             color: [0.82, 0.18, 0.16],
-            tex_top: TEX_BANNER_RED, tex_bottom: TEX_BANNER_RED, tex_side: TEX_BANNER_RED,
+            tex_top: TEX_RIBBON, tex_bottom: TEX_RIBBON, tex_side: TEX_RIBBON,
         });
 
         Self { blocks, leaves_fast: false, contact_shading: false, smooth_light: false }

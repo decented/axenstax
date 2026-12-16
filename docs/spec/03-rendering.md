@@ -576,8 +576,12 @@ The style bible (palettes, drawing rules) is kept with the art sources in the pr
   a door bottom and a trapdoor (`block::DOOR_TILES`; a door's upper half draws the top tile
   on every face, the lower half the bottom tile, `mesh::shaped_tex`). The piston's face is
   its top, as before. Layers 66, 72, 78, 104, 205 and 206 (retired fillers and the 104
-  placeholder) were reused first, then 512 to 601; 602 to 639 are free (`_free/<n>`, grey
-  fillers). New `TEX_*` constants are taken by key at compile time
+  placeholder) were reused first, then 512 to 601, then 602 for the Great Works Ribbon
+  (`blocks/ribbon`, a cut-out cross tile; it drew the red banner); 603 to 639 are free
+  (`_free/<n>`, grey fillers). Cut-out art (clear pixels) belongs only on cut-out,
+  transparent and plant paths: on an opaque cube, shaped piece or mob box a clear pixel
+  shows black, and `no_opaque_surface_draws_a_built_in_tile_with_clear_pixels` names any
+  block or mob that would. New `TEX_*` constants are taken by key at compile time
   (`texture_registry::layer_of`), so they cannot drift from the key list. `look_art::CLASSIC`
   names each new key's old source: procedurally the new layer is that tile (a copy, or baked
   as the shader used to tint it, see the blight and deepslate in §7.5a), so the classic look

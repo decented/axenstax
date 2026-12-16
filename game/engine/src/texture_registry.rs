@@ -408,8 +408,10 @@ const TEXTURE_KEYS: &[&str] = &[
     "blocks/acacia_door_top", "blocks/acacia_door_bottom", "blocks/acacia_trapdoor",
     "blocks/dark_oak_door_top", "blocks/dark_oak_door_bottom", "blocks/dark_oak_trapdoor",
     "blocks/rubber_door_top", "blocks/rubber_door_bottom", "blocks/rubber_trapdoor",
-    // 602..=639 — free, for the next new tile (a free slot is a grey filler).
-    "_free/602", "_free/603", "_free/604", "_free/605", "_free/606", "_free/607", "_free/608",
+    // 602 — the Great Works Ribbon (a cross plant; it drew the red banner before).
+    "blocks/ribbon",
+    // 603..=639 — free, for the next new tile (a free slot is a grey filler).
+    "_free/603", "_free/604", "_free/605", "_free/606", "_free/607", "_free/608",
     "_free/609", "_free/610", "_free/611", "_free/612", "_free/613", "_free/614", "_free/615",
     "_free/616", "_free/617", "_free/618", "_free/619", "_free/620", "_free/621", "_free/622",
     "_free/623", "_free/624", "_free/625", "_free/626", "_free/627", "_free/628", "_free/629",

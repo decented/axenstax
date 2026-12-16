@@ -180,6 +180,7 @@ pub const CLASSIC: &[(&str, &str, Classic)] = &[
     ("blocks/commons_shelf_side", "blocks/crafting_table_top", Classic::Copy),
     ("blocks/keystone", "blocks/sandstone", Classic::Copy),
     ("blocks/cornerstone_side", "blocks/stone", Classic::Copy),
+    ("blocks/ribbon", "decor/banner/red", Classic::Copy),
     ("blocks/oak_door_top", "blocks/oak_planks", Classic::Copy),
     ("blocks/oak_door_bottom", "blocks/oak_planks", Classic::Copy),
     ("blocks/oak_trapdoor", "blocks/oak_planks", Classic::Copy),

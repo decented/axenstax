@@ -209,3 +209,75 @@ fn tall_grass_tufts_are_the_named_keys_and_the_shader_agrees() {
         assert_eq!(layers[t as usize], layers[base as usize], "classic copies tall grass");
     }
 }
+
+/// Every texture layer an opaque surface draws in the built-in look: the opaque
+/// bucket of each registered block meshed alone (a door with both halves; a fast
+/// leaf's fill-flagged faces excluded, the shader fills those holes; cubes and
+/// shaped pieces only), and every box
+/// of every mob model (the blimp's envelope among them). Cut-out, transparent,
+/// plant and micro-model paths are not opaque surfaces, so they are not read.
+#[cfg(not(target_arch = "wasm32"))]
+fn opaque_surface_layers() -> std::collections::BTreeMap<u32, std::collections::BTreeSet<String>> {
+    use crate::block::{BlockId, BlockRegistry};
+    let reg = BlockRegistry::new();
+    let mut out: std::collections::BTreeMap<u32, std::collections::BTreeSet<String>> = Default::default();
+    for id in 1..reg.len() as BlockId {
+        // Cubes and shaped pieces only: the torch and the campfire smoke have their
+        // own classes, which draw only part of their tile.
+        let class = crate::mesh::render_class(id, &reg);
+        if !reg.is_known(id) || !matches!(class, crate::mesh::RenderClass::Cube | crate::mesh::RenderClass::Shaped) {
+            continue;
+        }
+        let mut w = crate::world::World::new();
+        w.load_bundled_micro_models(&reg);
+        w.set_block(4, 4, 4, id);
+        if crate::block_shape::is_door(id) {
+            w.set_block(4, 5, 4, id);
+            w.set_meta((4, 5, 4), crate::meta::with_state(0, 0b10));
+        }
+        let m = crate::mesh::build_chunk_meshes(0, 0, 0, &w, &reg);
+        for v in &m.opaque.vertices {
+            if v.tex_layer & crate::mesh::LEAF_FILL_FLAG == 0 {
+                out.entry(v.tex_layer & 0xFFFF).or_default().insert(reg.get(id).name.to_string());
+            }
+        }
+    }
+    for &(names, kind) in crate::mob::MobType::NAMES {
+        for part in crate::entity_model::mob_model(kind) {
+            for &layer in &part.tex_faces {
+                out.entry(layer & 0xFFFF).or_default().insert(format!("mob:{}", names[0]));
+            }
+        }
+    }
+    out
+}
+
+/// An opaque surface has nothing behind its pixels: a built-in tile with a clear
+/// (alpha 0) pixel drawn on one shows a black hole. Cut-out art belongs only on the
+/// cut-out, transparent and plant paths.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn no_opaque_surface_draws_a_built_in_tile_with_clear_pixels() {
+    let keys = crate::texture_registry::texture_keys();
+    let drawn: std::collections::HashMap<String, Vec<u8>> = decoded().into_iter().map(|t| (t.key, t.rgba)).collect();
+    // A full-inventory key with no tile of its own shows its source's tile.
+    let tile_of = |key: &str| -> Option<&Vec<u8>> {
+        drawn.get(key).or_else(|| CLASSIC.iter().find(|r| r.0 == key).and_then(|r| drawn.get(r.1)))
+    };
+    let mut offenders = Vec::new();
+    for (layer, users) in opaque_surface_layers() {
+        let Some(&key) = keys.get(layer as usize) else { continue };
+        let Some(rgba) = tile_of(key) else { continue };
+        let clear = rgba.as_chunks::<4>().0.iter().filter(|p| p[3] == 0).count();
+        if clear > 0 {
+            let users: Vec<&str> = users.iter().map(String::as_str).collect();
+            offenders.push(format!("{key} ({clear} clear pixels) on {}", users.join(", ")));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "{} built-in tiles with clear pixels are drawn on opaque surfaces (make the art opaque, or draw the block cut out):\n  {}",
+        offenders.len(),
+        offenders.join("\n  ")
+    );
+}

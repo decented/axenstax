@@ -245,6 +245,7 @@ pub const TILES: &[(&str, &[u8])] = &[
     ("blocks/rail_sleeper", include_bytes!("../../assets/look/blocks/rail_sleeper.png")),
     ("blocks/rail_steel", include_bytes!("../../assets/look/blocks/rail_steel.png")),
     ("blocks/repair_bench", include_bytes!("../../assets/look/blocks/repair_bench.png")),
+    ("blocks/ribbon", include_bytes!("../../assets/look/blocks/ribbon.png")),
     ("blocks/rock_salt", include_bytes!("../../assets/look/blocks/rock_salt.png")),
     ("blocks/rubber_door_bottom", include_bytes!("../../assets/look/blocks/rubber_door_bottom.png")),
     ("blocks/rubber_door_top", include_bytes!("../../assets/look/blocks/rubber_door_top.png")),
