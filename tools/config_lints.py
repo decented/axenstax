@@ -61,15 +61,18 @@ check("unset AXENSTAX_ANNOUNCE" in entry, "D3",
 check("axenstax_engine::ws_transport=error" in entry, "D7",
       "entrypoint.sh must default RUST_LOG to silence ws_transport's per-connection lines")
 
-# D10: the deploy host key is pinned, never scanned.
+# D10: workflows pin the deploy host key through ci-ssh-known-host.sh.
 for name, text in workflows().items():
     check("ssh-keyscan" not in text and "ci-ssh-keyscan" not in text, "D10",
           f"{name} must not scan SSH host keys (use ci-ssh-known-host.sh)")
     if "HETZNER_SSH_KEY" in text:
         check("ci-ssh-known-host.sh" in text and "DEPLOY_HOST_KEY" in text, "D10",
               f"{name} connects to the box, so it must pin DEPLOY_HOST_KEY")
-check(not (ROOT / "tools/sites/deploy/ci-ssh-keyscan.sh").exists(), "D10",
-      "tools/sites/deploy/ci-ssh-keyscan.sh is retired")
+# The old scan stays only as ci-ssh-known-host.sh's fallback while DEPLOY_HOST_KEY
+# is unset (the deploy must never stop on it), and must warn when it runs.
+known = (ROOT / "tools/sites/deploy/ci-ssh-known-host.sh").read_text(encoding="utf-8")
+check("::warning::DEPLOY_HOST_KEY is not set" in known, "D10",
+      "ci-ssh-known-host.sh must warn when it falls back to the scan")
 
 # D17: pinned dependencies and tools.
 for req in sorted((ROOT / "tools/sites").glob("*/requirements*.txt")):

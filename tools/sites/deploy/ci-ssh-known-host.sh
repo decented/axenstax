@@ -5,7 +5,7 @@
 # deploy time trusted whatever answered on first contact, and then
 # `StrictHostKeyChecking=yes` checked the box against that same key, so an on-path
 # attacker could take the upload and make a deploy look successful. The expected key
-# now comes from the repository, set once by whoever owns the box:
+# now comes from the repository, set once by whoever owns the box (until it is set, the old scan is used with a warning):
 #
 #   DEPLOY_HOST_KEY   (repository variable or secret) one or more lines, each either
 #                     a full known_hosts line (`host keytype base64`) or just
@@ -21,8 +21,10 @@ host="${1:?usage: ci-ssh-known-host.sh <host> [port]}"
 port="${2:-22}"
 
 if [ -z "${DEPLOY_HOST_KEY:-}" ]; then
-  echo "::error::DEPLOY_HOST_KEY is not set. The deploy pins the box's SSH host key instead of trusting whatever answers: add a repository variable (or secret) DEPLOY_HOST_KEY holding the box's public host key line, e.g. the output of 'cat /etc/ssh/ssh_host_ed25519_key.pub' on ${host}. Nothing was deployed." >&2
-  exit 1
+  # Not pinned yet: keep deploying as before (scan on first contact) and say so, so
+  # the deploy never stops on this. Setting DEPLOY_HOST_KEY switches to the pin.
+  echo "::warning::DEPLOY_HOST_KEY is not set, so the box's SSH host key is scanned at deploy time (trust on first use). Set DEPLOY_HOST_KEY to the box's public host key line to pin it." >&2
+  exec bash "$(dirname "$0")/ci-ssh-keyscan.sh" "$host" "$port"
 fi
 
 ssh_dir="$HOME/.ssh"

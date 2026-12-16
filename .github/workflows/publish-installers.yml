@@ -143,7 +143,7 @@ jobs:
           HETZNER_SSH_KEY: ${{ secrets.HETZNER_SSH_KEY }}
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
           # The box's SSH host key, pinned (never scanned at deploy time). A
-          # repository variable or secret; the step fails clearly without it.
+          # repository variable or secret; without it the old scan runs, with a warning.
           DEPLOY_HOST_KEY: ${{ vars.DEPLOY_HOST_KEY || secrets.DEPLOY_HOST_KEY }}
         run: |
           mkdir -p ~/.ssh
