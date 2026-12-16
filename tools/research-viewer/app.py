@@ -41,7 +41,11 @@ def load_settings():
 
 
 def save_settings(settings):
-    (DATA_DIR / "settings.json").write_text(json.dumps(settings, indent=2))
+    path = DATA_DIR / "settings.json"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(settings, indent=2))
 
 
 _VIDEO_ID_RE = re.compile(r'^[a-f0-9]{12}$')
@@ -483,16 +487,27 @@ async def vote_idea(video_id: str, request: Request):
 
 @app.get("/settings", response_class=HTMLResponse)
 async def settings_page(request: Request):
+    # The stored key is never sent back to the browser, only whether one is set
+    # (2026-12 security review, D18).
     settings = load_settings()
-    return templates.TemplateResponse("settings.html", {"request": request, "settings": settings})
+    view = {"api_provider": settings.get("api_provider", "groq"),
+            "key_is_set": bool(settings.get("api_key"))}
+    return templates.TemplateResponse("settings.html", {"request": request, "settings": view})
 
 
 @app.post("/settings")
 async def save_settings_route(
     api_provider: str = Form(...),
-    api_key: str = Form(...),
+    api_key: str = Form(""),
+    clear_key: str = Form(""),
 ):
-    save_settings({"api_provider": api_provider, "api_key": api_key})
+    settings = load_settings()
+    settings["api_provider"] = api_provider
+    if clear_key:
+        settings["api_key"] = ""
+    elif api_key.strip():
+        settings["api_key"] = api_key.strip()
+    save_settings(settings)
     return RedirectResponse("/settings", status_code=303)
 
 
@@ -537,4 +552,6 @@ async def api_add_ideas(video_id: str, request: Request):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8888)
+    # This machine only: the viewer has no sign-in, and its settings hold an API key
+    # (2026-12 security review, D18). No access log, so no addresses are kept.
+    uvicorn.run(app, host="127.0.0.1", port=8888, access_log=False)
