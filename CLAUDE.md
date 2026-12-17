@@ -290,9 +290,11 @@ personas that signed a claim. Spec: `docs/superpowers/specs/2026-11-15-between-w
 - **Known limits, stated plainly.** No join proves who is hosting yet (that is
   the separate "join proof" project): a room code, an unpinned address and a Keep
   are refused for a non-admin on an administered machine and unchanged elsewhere.
-  Someone who can write the profile folder can restore an older `grants.json` or
-  edit a session file; the whole-computer record is the protection. A modified
-  build ignores all of it.
+  Someone who can write the profile folder can restore an older `grants.json`,
+  delete rows from it or edit a session file. The whole-computer record protects
+  only who the admins are: grants, approvals, limits, revokes and the chat copy
+  are always read from the profile folder, so it does not protect those (Spec 08
+  §9.7.2). A modified build ignores all of it.
 
 ### Online play by contact (native)
 
