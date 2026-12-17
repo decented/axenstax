@@ -853,7 +853,13 @@ async def verify(
         log.warning(
             f"verify rejected: {error} pubkey={(auth_event.get('pubkey', '') or '')[:16]}..."
         )
-        raise HTTPException(status_code=403, detail=f"auth-event-invalid:{error}")
+        detail = f"auth-event-invalid:{error}"
+        if error == "origin-mismatch":
+            # The 2026-12 security review: name the setting in the error itself, so the operator
+            # knows what to change without finding the login page's help or the README.
+            detail += (f" (this console accepts a sign-in only at the addresses in {ORIGINS_ENV}; "
+                       f"open it at one of them, or add this address to {ORIGINS_ENV} and restart the console)")
+        raise HTTPException(status_code=403, detail=detail)
 
     handle_clean = _sanitise_handle(body.display_name)
     if handle_clean:
