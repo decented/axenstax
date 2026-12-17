@@ -108,6 +108,71 @@ pub fn billboard_yaw(anchor: [f32; 3], eye: [f32; 3]) -> f32 {
     dx.atan2(dz)
 }
 
+/// The most exhibits one world keeps (the 2026-12 security review, B4). More are dropped as a save is read
+/// (`save::cap_entry_rows`), `/exhibit place` refuses past it, and the handover receiver refuses a world
+/// holding more.
+pub const MAX_EXHIBITS: usize = 1024;
+/// All of one world's exhibit pictures together, in pixels on the GPU (256 MiB of RGBA).
+pub const ART_PIXEL_BUDGET: u64 = 64 * 1024 * 1024;
+/// The most pixels one picture is drawn at, however few pictures the world has (the renderer's own clamp).
+pub const MAX_PICTURE_PIXELS: u64 = 4096 * 4096;
+/// The fewest: a world with many pictures still shows every one, smaller.
+const MIN_PICTURE_PIXELS: u64 = 128 * 128;
+/// All of one world's pictures together, in pixels decoded on entry. A picture past it is not drawn.
+pub const DECODE_PIXEL_BUDGET: u64 = 1024 * 1024 * 1024;
+
+/// The pixel budget for one world's exhibit pictures (the 2026-12 security review, B4): each distinct
+/// picture is decoded once, within [`crate::image_bounds`], drawn at no more than its share of
+/// [`ART_PIXEL_BUDGET`], and decoding stops at [`DECODE_PIXEL_BUDGET`]. A thousand exhibits naming large
+/// pictures cost what a handful of photos cost, not a texture each.
+#[derive(Debug)]
+pub struct PictureBudget {
+    share: u64,
+    decode_left: u64,
+}
+
+impl PictureBudget {
+    /// The budget for a world showing `pictures` distinct pictures.
+    pub fn new(pictures: usize) -> Self {
+        let share = (ART_PIXEL_BUDGET / pictures.max(1) as u64).clamp(MIN_PICTURE_PIXELS, MAX_PICTURE_PIXELS);
+        Self { share, decode_left: DECODE_PIXEL_BUDGET }
+    }
+
+    /// The most pixels each picture is drawn at.
+    #[cfg(test)]
+    pub fn share(&self) -> u64 {
+        self.share
+    }
+
+    /// Decode one picture to RGBA, at most [`Self::share`] pixels. `Err` when it is not a picture, is past
+    /// the decode bounds, or the world's decode budget is spent.
+    pub fn decode(&mut self, bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+        let (w, h) = crate::image_bounds::dimensions(bytes)?;
+        let pixels = u64::from(w) * u64::from(h);
+        if pixels > self.decode_left {
+            return Err("past this world's picture budget".into());
+        }
+        self.decode_left -= pixels;
+        let img = crate::image_bounds::decode(bytes)?;
+        let (fw, fh) = fit_pixels(img.width(), img.height(), self.share);
+        let img = if (fw, fh) == (img.width(), img.height()) { img } else { img.thumbnail_exact(fw, fh) };
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        Ok((w, h, rgba.into_raw()))
+    }
+}
+
+/// `w` x `h` scaled down, keeping its shape, to at most `max_pixels` (unchanged when it fits; never 0).
+pub fn fit_pixels(w: u32, h: u32, max_pixels: u64) -> (u32, u32) {
+    let pixels = u64::from(w) * u64::from(h);
+    if pixels <= max_pixels || pixels == 0 {
+        return (w, h);
+    }
+    let scale = (max_pixels as f64 / pixels as f64).sqrt();
+    let side = |n: u32| ((f64::from(n) * scale).floor() as u32).max(1);
+    (side(w), side(h))
+}
+
 /// How far a Wall exhibit's quad sits off the wall face, in blocks — just enough
 /// to beat z-fighting with the wall block behind it.
 pub const WALL_INSET: f32 = 0.03;
@@ -270,6 +335,32 @@ pub fn apply_delete(list: &mut Vec<Exhibit>, index: usize) -> Result<Exhibit, Ed
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_picture_is_drawn_within_its_share() {
+        assert_eq!(fit_pixels(800, 600, 1_000_000), (800, 600), "a picture that fits is unchanged");
+        let (w, h) = fit_pixels(4096, 4096, 1024 * 1024);
+        assert!(u64::from(w) * u64::from(h) <= 1024 * 1024 && w == h, "{w}x{h}");
+        let (w, h) = fit_pixels(8000, 10, 1000);
+        assert!(u64::from(w) * u64::from(h) <= 1000 && h >= 1, "{w}x{h}");
+        // However many pictures a world has, their shares together stay within the art budget.
+        for n in [1, 4, 100, MAX_EXHIBITS] {
+            assert!(PictureBudget::new(n).share() * n as u64 <= ART_PIXEL_BUDGET, "{n} pictures");
+        }
+    }
+
+    #[test]
+    fn a_picture_decodes_at_most_at_its_share_and_the_decode_budget_runs_out() {
+        let img = image::RgbaImage::new(2048, 2048);
+        let mut png = Vec::new();
+        img.write_with_encoder(image::codecs::png::PngEncoder::new(&mut png)).unwrap();
+        let mut budget = PictureBudget::new(MAX_EXHIBITS);
+        let (w, h, rgba) = budget.decode(&png).expect("decodes");
+        assert!(u64::from(w) * u64::from(h) <= budget.share(), "{w}x{h}");
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+        let mut spent = PictureBudget { share: 64, decode_left: 2048 * 2048 - 1 };
+        assert!(spent.decode(&png).is_err(), "past the decode budget, nothing is decoded");
+    }
+
 
     #[test]
     fn wall_quad_sits_flush_on_the_wall_behind_its_anchor() {

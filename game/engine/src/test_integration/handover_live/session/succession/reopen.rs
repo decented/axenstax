@@ -124,9 +124,10 @@ pub(super) fn check(
     assert_eq!(job.locked_materials, vec![stone(9 - placed)]);
     let author = AuthorKey::Npub(npub(&keys(SOURCE_PERSONA)));
     assert_eq!(world.authors.starter(SITE), Some(&author));
-    let maker = &world.plan_tables.makers[&row.design_hash];
-    assert_eq!(maker.drew, Some(Drew::Key(author.clone())));
-    assert!(maker.holds.is_empty());
+    // The 2026-12 security review: a checkpoint's maker table is scrubbed as an import's is, so a source
+    // cannot name anyone as a design's maker. The received world and the source's retained copy are made by
+    // the same transform, so the source's own credit goes from both.
+    assert!(!world.plan_tables.makers.contains_key(&row.design_hash), "a checkpointed world kept a maker row");
     let mut count = 0;
     let y = SITE.1 + 1;
     for x in SITE.0..SITE.0 + 3 {

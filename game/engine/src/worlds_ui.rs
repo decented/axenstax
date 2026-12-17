@@ -71,6 +71,10 @@ pub(crate) mod words {
     pub const ONLY_AUTOSAVE: &str = "Recovered from an automatic save.";
 }
 
+/// The button beside an import still waiting for its sender (native).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const STOP_WAITING: &str = "Stop waiting";
+
 /// From this safe width, world detail sits beside the grid instead of over it.
 const SIDE_DETAIL_WIDTH: f32 = 1000.0;
 const GAP: f32 = 16.0;
@@ -91,8 +95,25 @@ pub(crate) fn draw(ui: &mut egui::Ui, state: &mut MenuState, m: &Metrics, host: 
         if let Some(s) = state.transfer_status.clone() {
             status_line(ui, m, &s);
         }
+        let mut stopped = false;
         for line in state.awaiting_imports.clone() {
-            status_line(ui, m, &line);
+            let Some(transfer) = line.stop else {
+                status_line(ui, m, &line.text);
+                continue;
+            };
+            // The 2026-12 security review: an import whose sender went quiet can be let go.
+            ui.horizontal_wrapped(|ui| {
+                status_line(ui, m, &line.text);
+                if ui.add(button(m, STOP_WAITING, Kind::Secondary)).clicked() {
+                    if let Err(why) = crate::handover_game::stop_waiting(transfer) {
+                        state.notice = Some(why);
+                    }
+                    stopped = true;
+                }
+            });
+        }
+        if stopped {
+            state.awaiting_imports = crate::handover_game::awaiting_import_statuses();
         }
     }
     #[cfg(target_arch = "wasm32")]

@@ -111,45 +111,17 @@ fn scrub_credit(credit: &mut Option<crate::builder::BuilderCredit>) {
     }
 }
 
-fn scrub_save(save: &mut WorldSave) {
+/// The owners a world file names, handed to local seat 0: every Plot, Vendor, Tip Jar, Auction and Market
+/// Hub, every pet and steed, every builder credit. The export runs it before it packs; the import runs it on
+/// every file that arrives (the 2026-12 security review, B7), because every share path already handed its
+/// owners to seat 0, so a file that still names one is hand-made, and its keys would become claims in the
+/// importer's world. The owner's own copies (the web record, the encrypted Stash blob, a world folder) are
+/// never imported, so nothing of theirs is lost.
+pub(crate) fn scrub_owners(save: &mut WorldSave) {
     let WorldSave {
         plots, vendors, tip_jars, auctions, market_hubs, saved_mobs, players, construction_anchors,
-        architect_plaques, block_authors, plot_succession,
-        // Tier 3 field 64: founders, members, pending rows and keg lighters name players
-        // and are dropped below; the turn state, machine records and crews name nobody.
-        places,
-        // Nothing below names a player. Raid-kill tallies and raid contribution
-        // rows hold seat numbers, not identities, and are kept (B §1). Plans and
-        // plaque chains are not rewritten (a Plan's hash covers its author): the
-        // preflight has already refused any that name one. A bound personal
-        // snapshot cannot be archived at all (`pack_world` refuses it).
-        seed: _, player_x: _, player_y: _, player_z: _, player_health: _, hotbar_slot: _,
-        inventory: _, campfires: _, furnaces: _, drying_racks: _, hives: _, chests: _,
-        latent_prints: _, village_anchors: _, populated_villages: _, village_bells: _,
-        village_treasuries: _, active_raids: _, raid_scheduler: _, raid_kills: _,
-        brigand_hideouts: _, bounties: _, bounty_next_id: _, bounty_last_refresh_tick: _,
-        face_overlays: _, face_blueprints: _, face_blueprint_blanks: _, workshop: _, carts: _,
-        graves: _, waypoints: _, block_meta: _, power_devices: _, signs: _, item_frames: _,
-        locked_slots: _, hostile_acts: _, rigs: _, exhibits: _, composters: _, satoshi: _,
-        dispensers: _, rig_clips: _, local_personal: _, quest_world: _, worldgen_version: _,
-        authority_clock: _, region_use: _, plan_builds: _, site_boards: _, weather_clear_until: _,
-        player_offhands: _,
-        // Tier 3 S6a field 65 (the keep): names no player once the preflight has passed; every kept body
-        // is checked as at use and written again, and one that fails goes with its bindings (decision 2).
-        plan_keep,
-        // Tier 3 S11 field 66 names who drew each design here: dropped. Field 67 names nobody: kept, every
-        // mark checked against its design hash and a bad one dropped (decisions 2 and 3).
-        plan_makers, plan_marks,
-        // Tier 3 S12a field 68 names a person (each line's destination): dropped (D14).
-        gates,
-        // Tier 3 S9-2 field 69: the Works stay, washed of every person (owner call 4).
-        works,
-        // Field 71, the Libraries' shelves: the drawings stay, and every key that names a maker goes (Spec W §3.7a).
-        library_shelves,
-        // Tier 3 books field 70: washed with the books by `book_writers::wash_writers` (the caller's next step).
-        sign_writers: _,
+        architect_plaques, ..
     } = save;
-
     for plot in plots {
         plot.owner = PlotOwner::LocalPlayer(SEAT);
     }
@@ -196,6 +168,57 @@ fn scrub_save(save: &mut WorldSave) {
     for plaque in architect_plaques {
         scrub_credit(&mut plaque.chain.builder_credit);
     }
+}
+
+/// The world's metadata as it arrives from a file: no owner and no publish record of the sender's (B7, as
+/// [`scrub_meta`] gives them none on the way out). The caller draws a fresh Proof-of-Play secret.
+pub(crate) fn scrub_meta_for_import(meta: &mut WorldMeta) {
+    meta.owner_pubkey = None;
+    meta.published_to = None;
+    meta.world_override = None;
+}
+
+fn scrub_save(save: &mut WorldSave) {
+    scrub_owners(save);
+    let WorldSave {
+        // The owner rows: handed to seat 0 by `scrub_owners`, above.
+        plots: _, vendors: _, tip_jars: _, auctions: _, market_hubs: _, saved_mobs: _, players: _,
+        construction_anchors: _, architect_plaques: _, block_authors, plot_succession,
+        // Tier 3 field 64: founders, members, pending rows and keg lighters name players
+        // and are dropped below; the turn state, machine records and crews name nobody.
+        places,
+        // Nothing below names a player. Raid-kill tallies and raid contribution
+        // rows hold seat numbers, not identities, and are kept (B §1). Plans and
+        // plaque chains are not rewritten (a Plan's hash covers its author): the
+        // preflight has already refused any that name one. A bound personal
+        // snapshot cannot be archived at all (`pack_world` refuses it).
+        seed: _, player_x: _, player_y: _, player_z: _, player_health: _, hotbar_slot: _,
+        inventory: _, campfires: _, furnaces: _, drying_racks: _, hives: _, chests: _,
+        latent_prints: _, village_anchors: _, populated_villages: _, village_bells: _,
+        village_treasuries: _, active_raids: _, raid_scheduler: _, raid_kills: _,
+        brigand_hideouts: _, bounties: _, bounty_next_id: _, bounty_last_refresh_tick: _,
+        face_overlays: _, face_blueprints: _, face_blueprint_blanks: _, workshop: _, carts: _,
+        graves: _, waypoints: _, block_meta: _, power_devices: _, signs: _, item_frames: _,
+        locked_slots: _, hostile_acts: _, rigs: _, exhibits: _, composters: _, satoshi: _,
+        dispensers: _, rig_clips: _, local_personal: _, quest_world: _, worldgen_version: _,
+        authority_clock: _, region_use: _, plan_builds: _, site_boards: _, weather_clear_until: _,
+        player_offhands: _,
+        // Tier 3 S6a field 65 (the keep): names no player once the preflight has passed; every kept body
+        // is checked as at use and written again, and one that fails goes with its bindings (decision 2).
+        plan_keep,
+        // Tier 3 S11 field 66 names who drew each design here: dropped. Field 67 names nobody: kept, every
+        // mark checked against its design hash and a bad one dropped (decisions 2 and 3).
+        plan_makers, plan_marks,
+        // Tier 3 S12a field 68 names a person (each line's destination): dropped (D14).
+        gates,
+        // Tier 3 S9-2 field 69: the Works stay, washed of every person (owner call 4).
+        works,
+        // Field 71, the Libraries' shelves: the drawings stay, and every key that names a maker goes (Spec W §3.7a).
+        library_shelves,
+        // Tier 3 books field 70: washed with the books by `book_writers::wash_writers` (the caller's next step).
+        sign_writers: _,
+    } = save;
+
     // The per-block author table and each Plot owner's last-seen time hold keys
     // and times: they never leave the machine in a shared file.
     *block_authors = None;

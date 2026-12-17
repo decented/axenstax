@@ -140,6 +140,9 @@ impl Command for ExhibitCommand {
                     Err(e) => return err(ctx, explain(e)),
                 };
 
+                if ctx.world.exhibits.len() >= exhibit::MAX_EXHIBITS {
+                    return err(ctx, "This world has as many exhibits as it can keep. Remove one first.");
+                }
                 ctx.world.exhibits.push(Exhibit {
                     x: anchor.x,
                     y: anchor.y,

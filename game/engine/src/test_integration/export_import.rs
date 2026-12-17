@@ -83,9 +83,20 @@ fn old_owners_save(s: &Scene) -> WorldSave {
     save
 }
 
-fn archive(s: &Scene, exported: bool) -> Vec<u8> {
+/// How the world reaches the host.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// The owner's own copy, opened as their own persistence opens it (`unpack_world`, no import): the control.
+    OwnCopy,
+    /// A hand-made, unscrubbed archive (`pack_world`), imported.
+    HandMade,
+    /// An export (`pack_world_for_export`), imported.
+    Export,
+}
+
+fn archive(s: &Scene, source: Source) -> Vec<u8> {
     let (meta, save, world) = (WorldMeta::new("claims"), old_owners_save(s), World::new());
-    if exported {
+    if source == Source::Export {
         pack_world_for_export(&meta, save, &world, &[]).expect("export")
     } else {
         pack_world(&meta, &save, &world, &[]).expect("pack")
@@ -136,7 +147,7 @@ struct Outcome {
 
 /// Import `archive`-made worlds into a real server, as a verified joiner holding
 /// the old owner's key, and try every break.
-fn run(exported: bool, tag: &str) -> Outcome {
+fn run(source: Source, tag: &str) -> Outcome {
     let mut hs = start_open_server(tag);
     let mut j = Joiner::join_signed(&mut hs, 2, OLD_OWNER_SECRET);
     let slot = j.slot;
@@ -154,8 +165,14 @@ fn run(exported: bool, tag: &str) -> Outcome {
     for (c, b) in blocks {
         hs.server.world.set_block(c.0, c.1, c.2, b);
     }
-    // The import itself: unpack as an importer would, then restore the records.
-    let (_, save, _) = unpack_world_for_import(&archive(&s, exported), &mut World::new()).expect("import");
+    // The import itself: unpack as an importer would (or, for the control, as the owner's own copy is
+    // opened), then restore the records.
+    let blob = archive(&s, source);
+    let (_, save, _) = if source == Source::OwnCopy {
+        crate::world_archive::unpack_world(&blob, &mut World::new()).expect("unpack")
+    } else {
+        unpack_world_for_import(&blob, &mut World::new()).expect("import")
+    };
     let imported_plots = save.plots.clone();
     let imported_vendor_owner = save.vendors[0].data.owner.clone();
     crate::save::apply_world_save_state(&mut hs.server.world, &save);
@@ -199,9 +216,9 @@ fn run(exported: bool, tag: &str) -> Outcome {
 
 #[test]
 fn an_imported_export_gives_no_joiner_the_old_owners_claims() {
-    // Control: the owner's own, unscrubbed archive still lets its key through.
+    // Control: the owner's own copy, opened as their own, still lets its key through.
     // Without this the refusals below could be an accident of the scene.
-    let control = run(false, "export-import-control");
+    let control = run(Source::OwnCopy, "export-import-control");
     assert_eq!(control.plot, Ok(()), "control: the old owner may build in its own Plot");
     for (name, v) in &control.economy {
         assert_eq!(*v, Ok(()), "control: the old owner may break its own {name}");
@@ -209,7 +226,7 @@ fn an_imported_export_gives_no_joiner_the_old_owners_claims() {
     assert!(control.standing.iter().all(|(_, up)| !up), "control: the wire edits went through: {:?}", control.standing);
 
     // The export: a verified joiner, signed in as the OLD OWNER's key, is refused.
-    let out = run(true, "export-import-export");
+    let out = run(Source::Export, "export-import-export");
     assert_eq!(out.plot, Err(EditRefusal::ForeignPlot), "a break inside the exported Plot");
     for (name, v) in &out.economy {
         assert_eq!(*v, Err(EditRefusal::EconomyOwner), "a break of the exported {name}");
@@ -224,6 +241,36 @@ fn an_imported_export_gives_no_joiner_the_old_owners_claims() {
     assert_eq!(out.imported_plots[0].owner, PlotOwner::LocalPlayer(0));
     assert_eq!(out.imported_vendor_owner, Some(VendorOwner::LocalPlayer(0)));
     assert!(out.imported_vendor_owner.as_ref().is_some_and(|o| o.is_local(0)), "the host's seat 0 owns the Vendor");
+}
+
+/// The 2026-12 security review, B7: a hand-made archive that still names the old owner (no export scrubbed
+/// it) gives a joiner holding that key nothing once imported, and the world names no owner; the import
+/// hands every claim to local seat 0, as an export does.
+#[test]
+fn an_imported_hand_made_archive_gives_no_joiner_the_old_owners_claims() {
+    let out = run(Source::HandMade, "export-import-hand-made");
+    assert_eq!(out.plot, Err(EditRefusal::ForeignPlot), "a break inside the hand-made archive's Plot");
+    for (name, v) in &out.economy {
+        assert_eq!(*v, Err(EditRefusal::EconomyOwner), "a break of the hand-made archive's {name}");
+    }
+    assert_eq!(out.economy.len(), 5);
+    assert_eq!(out.imported_plots[0].owner, PlotOwner::LocalPlayer(0));
+    assert_eq!(out.imported_vendor_owner, Some(VendorOwner::LocalPlayer(0)));
+
+    let mut meta = WorldMeta::new("claims");
+    meta.owner_pubkey = Some(hex::encode(old_owner()));
+    meta.published_to = Some(crate::save::PublishRecord {
+        server_npub: old_owner_npub(),
+        server_addr: "wss://example.invalid".into(),
+        world_id: "w".into(),
+        last_published_hash: String::new(),
+        last_published_version: 0,
+        last_published_unix: 0,
+    });
+    let blob = pack_world(&meta, &crate::world_archive::tests::minimal_world_save(1), &World::new(), &[]).expect("pack");
+    let (imported, _, _) = unpack_world_for_import(&blob, &mut World::new()).expect("import");
+    assert_eq!(imported.owner_pubkey, None, "the file's owner is not kept");
+    assert!(imported.published_to.is_none(), "nor its publish record");
 }
 
 /// The importer's first signed-in save claims the world (`WorldMeta::claim_owner`,
@@ -244,9 +291,9 @@ fn an_imported_export_is_claimed_by_its_first_signed_in_save() {
         pack_world_for_export(&f.meta, f.save, &f.world, &f.images).expect("export")
     };
 
-    // An unscrubbed archive keeps the old owner: nothing could claim it.
+    // An unscrubbed archive arrives unowned too (the 2026-12 security review, B7): its owner is not kept.
     let kept = crate::native_world_io::import_world_native(&old).expect("import the unscrubbed archive");
-    assert_eq!(crate::save::load_world_meta(&kept).owner_pubkey, f.meta.owner_pubkey);
+    assert_eq!(crate::save::load_world_meta(&kept).owner_pubkey, None, "a hand-made archive's owner is not kept");
 
     // The export arrives with no owner.
     let name = crate::native_world_io::import_world_native(&shared).expect("import the export");

@@ -2907,16 +2907,57 @@ fn save_world_at(
 /// lets a few bytes demand any allocation, or abort on a length past `isize::MAX`.
 /// Past the limit this is `ErrorKind::SizeLimit`, before anything is allocated.
 /// These options are `deserialize_from`'s own defaults: the encoding doesn't change.
+///
+/// Every element is also charged to this decode's allocation budget ([`WORLD_DECODE_RESIDENT`], through
+/// `charged_decode`, the handover reader's decoder, at `Budget::WORLD` rates): bytes alone do not bound
+/// memory, because a one-byte empty slot becomes a 208-byte `Option<ItemStack>` (the 2026-12 security
+/// review: a 64 MiB file of empty chest slots decoded to over 10 GB).
 fn decode_bounded<T: serde::de::DeserializeOwned>(
     cur: &mut std::io::Cursor<&[u8]>,
 ) -> Result<T, bincode::Error> {
     use bincode::Options;
     let remaining = (cur.get_ref().len() as u64).saturating_sub(cur.position());
-    bincode::options()
-        .with_fixint_encoding()
-        .allow_trailing_bytes()
-        .with_limit(remaining)
-        .deserialize_from(&mut *cur)
+    let options = bincode::options().with_fixint_encoding().allow_trailing_bytes().with_limit(remaining);
+    let budget = crate::charged_decode::Budget::new(DECODE_LEFT.with(std::cell::Cell::get), crate::charged_decode::Budget::WORLD);
+    let mut de = bincode::Deserializer::with_reader(&mut *cur, options);
+    let value = crate::charged_decode::charged(&mut de, &budget);
+    DECODE_LEFT.with(|left| left.set(budget.borrow().remaining));
+    value
+}
+
+/// The most one `world.dat` decode may allocate, as `charged_decode` charges it at `Budget::WORLD` rates
+/// (each element twice its size in memory plus 32 bytes, about what it really occupies). A world the game
+/// wrote stays well inside it (a thousand full Satori chests charge well under a tenth of it), while a file
+/// of empty slots is refused before half of it is actually allocated. The handover reader keeps its own,
+/// stricter 128 MiB at `Budget::CHECKPOINT` rates.
+pub const WORLD_DECODE_RESIDENT: usize = 1024 * 1024 * 1024;
+
+/// [`WORLD_DECODE_RESIDENT`]; a test may lower it on its own thread ([`set_world_decode_resident_for_test`]).
+fn world_decode_resident() -> usize {
+    #[cfg(test)]
+    {
+        TEST_RESIDENT.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        WORLD_DECODE_RESIDENT
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_RESIDENT: std::cell::Cell<usize> = const { std::cell::Cell::new(WORLD_DECODE_RESIDENT) };
+}
+
+/// Lower (or restore) the `world.dat` decode budget on this thread, so a test need not build a gigabyte.
+#[cfg(test)]
+pub(crate) fn set_world_decode_resident_for_test(bytes: usize) {
+    TEST_RESIDENT.with(|r| r.set(bytes));
+}
+
+thread_local! {
+    /// What the `world.dat` decode running on this thread may still allocate ([`decode_bounded`]).
+    static DECODE_LEFT: std::cell::Cell<usize> = const { std::cell::Cell::new(WORLD_DECODE_RESIDENT) };
 }
 
 /// Read one appended `WorldSave` tail field from `cur`. Returns `T::default()` ONLY
@@ -3074,6 +3115,8 @@ fn deserialize_world_save_tolerant_reporting(
     data: &[u8],
 ) -> Result<(WorldSave, Option<&'static str>, u64, u32), bincode::Error> {
     let mut cur = std::io::Cursor::new(data);
+    // One allocation budget for the whole decode (`decode_bounded`).
+    DECODE_LEFT.with(|left| left.set(world_decode_resident()));
     // Fields from `carts` on are decoded "stop at first failure": see `TailReader`.
     let mut tail = TailReader::default();
     let mut save = WorldSave {
@@ -3309,8 +3352,115 @@ pub fn read_world_save_reporting(data: &[u8]) -> Result<(WorldSave, bool), World
     // stack the save holds (made before the fix) is dropped as it is read (`works::scrub`).
     read_world_save_unscrubbed(data).map(|(mut save, partial)| {
         crate::works::scrub::scrub_save(&mut save);
+        cap_entry_rows(&mut save);
         (save, partial)
     })
+}
+
+/// The most Plan cells all of a world's construction sites may hold together (eight full 32 x 32 x 32 Plans).
+/// Every site's cells are ordered again each tick it builds, so a hand-made world with hundreds of large sites
+/// would stall its own ticks; a played world has a handful (E1 section 4).
+pub const MAX_ANCHOR_CELLS: usize = 8 * 32 * 32 * 32;
+
+/// The most player rows a world keeps: the seats one computer has (split-screen is 1 to 4). Every
+/// `world.dat` the game writes holds at most this many (a host saves its own seats only; joiners are kept
+/// in their sidecars).
+pub const MAX_SAVED_PLAYERS: usize = 4;
+
+/// Rows that become live objects the moment a world is entered, trimmed to what the game supports
+/// (the 2026-12 security review, B3 and B4). A hand-made `world.dat` listing a hundred thousand players
+/// would otherwise make a slot and GPU resources for each before the world appears, and a thousand
+/// exhibits a texture each, on every open. Only a file the game did not write is changed: the rows past
+/// the bound are dropped, and the game says so in its log.
+///
+/// Also (E1 section 4) a construction anchor whose Plan is not sound is dropped, with nothing returned
+/// ([`crate::plan_wash::anchor_plan_is_sound`]), as is every anchor past [`MAX_ANCHOR_CELLS`] together.
+/// Returns whether anything was dropped.
+pub fn cap_entry_rows(save: &mut WorldSave) -> bool {
+    let before = (save.players.len(), save.player_offhands.as_ref().map(Vec::len), save.exhibits.len(), save.construction_anchors.len());
+    let anchors = save.construction_anchors.len();
+    let mut cells = 0usize;
+    save.construction_anchors.retain(|a| {
+        if !crate::plan_wash::anchor_plan_is_sound(&a.data.plan, crate::plan_wash::blocks()) {
+            return false;
+        }
+        cells += a.data.plan.cells.len();
+        cells <= MAX_ANCHOR_CELLS
+    });
+    if save.construction_anchors.len() < anchors {
+        log::warn!(
+            "world.dat holds {} construction site(s) whose Plan the game could not have started; they are dropped",
+            anchors - save.construction_anchors.len()
+        );
+    }
+    if save.players.len() > MAX_SAVED_PLAYERS {
+        log::warn!(
+            "world.dat lists {} players; a computer seats at most {MAX_SAVED_PLAYERS}, so only the first {MAX_SAVED_PLAYERS} are kept",
+            save.players.len()
+        );
+        save.players.truncate(MAX_SAVED_PLAYERS);
+    }
+    if let Some(offhands) = save.player_offhands.as_mut() {
+        offhands.truncate(MAX_SAVED_PLAYERS);
+    }
+    if save.exhibits.len() > crate::exhibit::MAX_EXHIBITS {
+        log::warn!(
+            "world.dat lists {} exhibits; a world keeps at most {}, so only the first {} are kept",
+            save.exhibits.len(),
+            crate::exhibit::MAX_EXHIBITS,
+            crate::exhibit::MAX_EXHIBITS
+        );
+        save.exhibits.truncate(crate::exhibit::MAX_EXHIBITS);
+    }
+    let clamped = clamp_container_slots(save);
+    clamped || before != (save.players.len(), save.player_offhands.as_ref().map(Vec::len), save.exhibits.len(), save.construction_anchors.len())
+}
+
+/// Every container a save holds, cut to the slots the game makes for it (the 2026-12 security review): a
+/// chest, a cart's cargo or a steed's pack to its tier's size, a dispenser to 9, a grave to its bag and
+/// off-hand. So no live container carries more than 255 slots into the window wire, whose slot index is
+/// one byte. Returns whether any was cut.
+fn clamp_container_slots(save: &mut WorldSave) -> bool {
+    fn cut<T>(slots: &mut Vec<T>, max: usize) -> bool {
+        let over = slots.len() > max;
+        slots.truncate(max);
+        over
+    }
+    fn chest(c: &mut crate::chest::ChestData) -> bool {
+        let max = c.tier.slots();
+        cut(&mut c.slots, max)
+    }
+    fn pet(p: &mut SavedTamedPet) -> bool {
+        match &mut p.data {
+            SavedTamedPetData::Steed2 { pack: Some(pack), .. } => chest(pack),
+            _ => false,
+        }
+    }
+    let mut any = false;
+    for c in &mut save.chests {
+        any |= chest(&mut c.data);
+    }
+    for d in &mut save.dispensers {
+        any |= cut(&mut d.data.chest.slots, crate::dispenser::DISPENSER_SLOTS);
+    }
+    for g in &mut save.graves {
+        any |= cut(&mut g.data.slots, crate::grave::GRAVE_SLOTS);
+    }
+    for c in &mut save.carts {
+        any |= chest(&mut c.data.cargo);
+    }
+    for p in &mut save.saved_mobs {
+        any |= pet(p);
+    }
+    for player in &mut save.players {
+        for p in &mut player.tamed_pets {
+            any |= pet(p);
+        }
+    }
+    if any {
+        log::warn!("world.dat holds a container with more slots than the game makes; the extra slots are dropped");
+    }
+    any
 }
 
 fn read_world_save_unscrubbed(data: &[u8]) -> Result<(WorldSave, bool), WorldSaveError> {
@@ -3333,7 +3483,12 @@ fn read_world_save_unscrubbed(data: &[u8]) -> Result<(WorldSave, bool), WorldSav
             if version.is_some_and(|v| v >= 53) {
                 return Err(WorldSaveError::Undecodable("current personal snapshot prefix is corrupt; preserved without legacy reset".into()));
             }
-            let legacy: LegacyWorldSave = bincode::deserialize(payload).map_err(|e| {
+            use bincode::Options as _;
+            let budget = crate::charged_decode::Budget::new(world_decode_resident(), crate::charged_decode::Budget::WORLD);
+            let mut de = bincode::Deserializer::from_slice(payload, bincode::DefaultOptions::new()
+                .with_fixint_encoding()
+                .allow_trailing_bytes());
+            let legacy: LegacyWorldSave = crate::charged_decode::charged(&mut de, &budget).map_err(|e| {
                 WorldSaveError::Undecodable(format!("deserialize (legacy fallback): {e}"))
             })?;
             log::info!("Loaded legacy save format — will upgrade on next save");
@@ -9469,5 +9624,24 @@ mod book_save_tests {
         assert_eq!(bytes, bincode::serialize(&"old".to_string()).unwrap());
         let back: crate::sign::SignData = bincode::deserialize(&bytes).unwrap();
         assert_eq!((back.text.as_str(), back.writer), ("old", None));
+    }
+
+    /// The 2026-12 security review's decode budget must not refuse a large world the game wrote: two
+    /// thousand full Satori chests and a million rows of block state charge about a third of it.
+    #[test]
+    fn a_large_world_decodes_well_inside_the_budget() {
+        let full = || crate::chest::ChestData {
+            slots: vec![Some(crate::item::ItemStack { item: crate::item::Item::Block(1), count: 64 }); 72],
+            tier: crate::chest::ChestTier::Satori,
+        };
+        let mut w = crate::world_archive::tests::minimal_world_save(1);
+        w.chests = (0..2000).map(|i| SavedChest { x: i, y: 64, z: 0, data: full() }).collect();
+        w.block_meta = (0..1_000_000).map(|i| (i, 64, 0, 1u8)).collect();
+        let bytes = crate::save_format::encode_world_save(&w).unwrap();
+        let back = read_world_save(&bytes).unwrap();
+        assert_eq!((back.chests.len(), back.block_meta.len()), (2000, 1_000_000));
+        let used = WORLD_DECODE_RESIDENT - DECODE_LEFT.with(std::cell::Cell::get);
+        eprintln!("decode budget: a {} byte world charged {used}", bytes.len());
+        assert!(used < WORLD_DECODE_RESIDENT / 2, "charged {used}");
     }
 }

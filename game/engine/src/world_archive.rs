@@ -121,6 +121,11 @@ pub fn unpack_world_for_import(
 ) -> Result<(WorldMeta, WorldSave, Vec<ExhibitImage>), String> {
     let (mut meta, mut save, images) = unpack_world(compressed, world)?;
     meta.pop_secret = Some(crate::proof_of_play::gen_world_secret());
+    // The 2026-12 security review, B7 — no owner from the file: every Plot, economy block, pet and builder
+    // credit goes to seat 0 (as an export already hands them), and the world names no owner until the
+    // importer's first signed-in save claims it.
+    crate::world_export::scrub_owners(&mut save);
+    crate::world_export::scrub_meta_for_import(&mut meta);
     // Living world S2 — and no incoming author table: an export carries none,
     // and a hand-made file's seat keys would otherwise become the importer's.
     save.block_authors = None;
@@ -457,14 +462,20 @@ pub fn unpack_world_to_play(
     unpack_world_inner(compressed, world, true)
 }
 
+/// Why an archive holding a GNU sparse member is refused (the 2026-12 security review, B1).
+pub const SPARSE_MEMBER_REFUSAL: &str =
+    "This archive holds a kind of file a world never has. Nothing was imported.";
+
 fn unpack_world_inner(
     compressed: &[u8],
     world: &mut World,
     strict_chunks: bool,
 ) -> Result<(WorldMeta, WorldSave, Vec<ExhibitImage>), String> {
     // Bounded gunzip — refuse a decompression bomb instead of OOMing the
-    // process. The bounded tar transitively bounds every downstream entry +
-    // bincode read (engine audit 2026-06-04, A: untrusted cloud/import decode).
+    // process (engine audit 2026-06-04, A: untrusted cloud/import decode). The
+    // bounded tar does NOT by itself bound an entry: a GNU sparse member expands
+    // runs of zeros the archive does not hold (the 2026-12 security review, B1),
+    // so sparse members are refused and every read below shares one budget.
     let tar_data = crate::save::read_bounded(
         GzDecoder::new(compressed),
         MAX_IMPORT_DECOMPRESSED_BYTES,
@@ -475,8 +486,17 @@ fn unpack_world_inner(
     let mut save: Option<WorldSave> = None;
     let mut images: Vec<ExhibitImage> = Vec::new();
 
+    let mut budget = MAX_IMPORT_DECOMPRESSED_BYTES;
     for entry in ar.entries().map_err(|e| format!("tar entries: {e}"))? {
         let mut entry = entry.map_err(|e| format!("tar entry: {e}"))?;
+        let kind = entry.header().entry_type();
+        if kind.is_gnu_sparse() {
+            return Err(SPARSE_MEMBER_REFUSAL.into());
+        }
+        if !kind.is_file() {
+            // A world archive holds only plain files; a folder, link or device entry is never read.
+            continue;
+        }
         let path = entry
             .path()
             .map_err(|e| format!("tar path: {e}"))?
@@ -490,9 +510,13 @@ fn unpack_world_inner(
         }
 
         let mut data = Vec::new();
-        entry
+        (&mut entry)
+            .take(budget.saturating_add(1))
             .read_to_end(&mut data)
             .map_err(|e| format!("read {path}: {e}"))?;
+        budget = budget
+            .checked_sub(data.len() as u64)
+            .ok_or_else(|| format!("{path} makes this archive larger than a world can be. Nothing was imported."))?;
 
         if path == "world_meta.json" {
             let m: WorldMeta = serde_json::from_slice(&data)
@@ -1489,6 +1513,47 @@ pub(crate) mod tests {
         let read = |name: &str, rel: &str| std::fs::read(crate::save::world_dir(name).join(rel)).expect("a world.dat");
         assert_eq!(read("anchors-a", "world.dat"), read("anchors-b", "world.dat"), "the manual save");
         assert_eq!(read("anchors-a", "autosave/world.dat"), read("anchors-b", "autosave/world.dat"), "the autosave");
+    }
+
+    /// A `.axeworld` holding one GNU sparse member that claims `real` bytes of zeros and stores none.
+    fn sparse_archive(real: u64) -> Vec<u8> {
+        let octal = |n: u64| {
+            let mut f = [0u8; 12];
+            f[..11].copy_from_slice(format!("{n:011o}").as_bytes());
+            f
+        };
+        let mut header = tar::Header::new_gnu();
+        header.set_path("chunks/0_0_0.chunk").unwrap();
+        header.set_entry_type(tar::EntryType::GNUSparse);
+        header.set_size(0);
+        header.set_mode(0o644);
+        {
+            let gnu = header.as_gnu_mut().unwrap();
+            // One block: `real` bytes of hole, then zero stored bytes (ASCII "0", which tar does not skip).
+            gnu.sparse[0].offset = octal(real);
+            gnu.sparse[0].numbytes = octal(0);
+            gnu.realsize = octal(real);
+        }
+        header.set_cksum();
+        let mut tar_bytes = header.as_bytes().to_vec();
+        tar_bytes.extend_from_slice(&[0u8; 1024]);
+        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut gz, &tar_bytes).unwrap();
+        gz.finish().unwrap()
+    }
+
+    /// The 2026-12 security review, B1: a GNU sparse member is refused before it is read, so a ~1.5 KB archive
+    /// cannot make the import allocate the gigabyte of zeros its header claims.
+    #[test]
+    fn a_sparse_member_is_refused_not_expanded() {
+        let blob = sparse_archive(1 << 30);
+        assert!(blob.len() < 2048, "the archive itself is tiny: {}", blob.len());
+        let started = std::time::Instant::now();
+        let err = unpack_world_for_import(&blob, &mut World::new()).err().expect("refused");
+        assert_eq!(err, SPARSE_MEMBER_REFUSAL);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "nothing was expanded");
+        let err = unpack_world_to_play(&blob, &mut World::new()).err().expect("the play path refuses it too");
+        assert_eq!(err, SPARSE_MEMBER_REFUSAL);
     }
 
     /// [D] (S3, review of C4, 2026-11-19): chunk members are appended in coordinate order, so two

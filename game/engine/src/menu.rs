@@ -458,7 +458,7 @@ pub struct MenuState {
     /// Not a world card: the import isn't under the worlds folder and can't
     /// be opened until Activated.
     #[cfg(not(target_arch = "wasm32"))]
-    pub awaiting_imports: Vec<String>,
+    pub awaiting_imports: Vec<crate::handover::live::resumer::AwaitingLine>,
     /// CP20 (CP18 review MEDIUM-1): when the lobby promotes again (CP22:
     /// once per activation, and on the retry cadence only while held).
     #[cfg(not(target_arch = "wasm32"))]

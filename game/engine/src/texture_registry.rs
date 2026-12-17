@@ -497,7 +497,8 @@ pub fn decode_pack_dir(pack_dir: &Path) -> Vec<DecodedTexture> {
     for key in texture_keys().iter() {
         let path = pack_dir.join(format!("{key}.png"));
         let Ok(bytes) = std::fs::read(&path) else { continue };
-        match image::load_from_memory(&bytes) {
+        // Within the shared picture bounds (the 2026-12 security review, B5): a pack's file is someone else's.
+        match crate::image_bounds::decode(&bytes) {
             Ok(img) => {
                 let img = img.to_rgba8();
                 let (width, height) = img.dimensions();
@@ -531,6 +532,26 @@ pub fn decode_pack_dir(pack_dir: &Path) -> Vec<DecodedTexture> {
 /// per-frame `write_texture` upload cost).
 pub const MAX_ANIMATED_TEXTURES: usize = 32;
 
+/// The most frames one animated texture may have (the 2026-12 security review, B5). A strip with more is
+/// not animated: its texture keeps the first frame (`decode_pack_dir`).
+pub const MAX_ANIM_FRAMES: u32 = 64;
+
+/// The most bytes all of a pack's animation frames may take, at the atlas resolution. An animation that
+/// would pass it is skipped, and the pack loads without it.
+pub const MAX_ANIM_FRAME_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Whether a `w` x `h` strip may become an animation of `count` frames at `atlas_res`, with `spent` frame
+/// bytes already taken by the pack's earlier animations. Returns the bytes it takes. Checked before any
+/// frame is sliced or scaled, so a tall, thin strip costs nothing.
+pub fn anim_frames_fit(w: u32, count: u32, atlas_res: u32, spent: u64) -> Option<u64> {
+    if w == 0 || w > crate::image_bounds::MAX_SIDE || count > MAX_ANIM_FRAMES {
+        return None;
+    }
+    let frame = u64::from(atlas_res).checked_mul(u64::from(atlas_res))?.checked_mul(4)?;
+    let bytes = frame.checked_mul(u64::from(count))?;
+    (spent.checked_add(bytes)? <= MAX_ANIM_FRAME_BYTES).then_some(bytes)
+}
+
 /// Build the [`crate::texture_anim::AnimatedTexture`]s for a disk pack at
 /// `atlas_res`: every `<key>.png` that is a vertical strip (height = k·width,
 /// k ≥ 2) **with** a `<key>.png.anim` sidecar becomes one animated layer — frames
@@ -547,6 +568,7 @@ pub fn collect_pack_animations(
         return Vec::new();
     }
     let mut anims = Vec::new();
+    let mut spent = 0u64;
     for key in texture_keys().iter() {
         let sidecar = pack_dir.join(format!("{key}.png.anim"));
         if !sidecar.is_file() {
@@ -554,18 +576,37 @@ pub fn collect_pack_animations(
         }
         let Some(layer_index) = texture_index(key) else { continue };
         let Ok(bytes) = std::fs::read(pack_dir.join(format!("{key}.png"))) else { continue };
-        let img = match image::load_from_memory(&bytes) {
+        // The frame count and its memory are judged from the header, before anything is decoded
+        // (the 2026-12 security review, B5: a 1-pixel-wide strip was millions of frames, at every launch).
+        let (w, h) = match crate::image_bounds::dimensions(&bytes) {
+            Ok(size) => size,
+            Err(e) => {
+                log::warn!("texture pack: {key}.png can't be read ({e}) — skipping");
+                continue;
+            }
+        };
+        let count = texture_anim::frame_count(h, w);
+        if count < 2 {
+            continue; // square / ragged strip — declared animated but only one frame
+        }
+        let Some(bytes_needed) = anim_frames_fit(w, count, atlas_res, spent) else {
+            log::warn!(
+                "texture pack: {key}.png has {count} frames {w} wide — past {MAX_ANIM_FRAMES} frames or the \
+                 pack's frame memory; it is not animated"
+            );
+            continue;
+        };
+        let img = match crate::image_bounds::decode(&bytes) {
             Ok(img) => img.to_rgba8(),
             Err(e) => {
                 log::warn!("texture pack: {key}.png failed to decode ({e}) — skipping");
                 continue;
             }
         };
-        let (w, h) = img.dimensions();
-        let count = texture_anim::frame_count(h, w);
-        if count < 2 {
-            continue; // square / ragged strip — declared animated but only one frame
+        if img.dimensions() != (w, h) {
+            continue;
         }
+        spent += bytes_needed;
         let frames: Vec<Vec<u8>> = texture_anim::slice_vertical_strip(&img.into_raw(), w, count)
             .iter()
             .map(|f| scale_layer(f, w, atlas_res))
@@ -1015,6 +1056,48 @@ mod tests {
             "base layer holds the strip's first frame"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The 2026-12 security review, B5: a 1-pixel-wide strip of thousands of frames is not animated (each
+    /// frame would be scaled to the atlas resolution), and one past the picture bounds is not even decoded;
+    /// the pack still loads, quickly, and an ordinary animation beside them still plays.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_tall_thin_strip_is_not_expanded() {
+        let dir = std::env::temp_dir().join(format!("axenstax_anim_thin_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let thin = |name: &str, h: u32| {
+            let path = dir.join(format!("blocks/{name}.png"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let mut png = Vec::new();
+            image::RgbaImage::new(1, h).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+            std::fs::write(&path, png).unwrap();
+            std::fs::write(dir.join(format!("blocks/{name}.png.anim")), "{}").unwrap();
+        };
+        thin("water", 8_000);
+        thin("lava", 100_000);
+        write_strip_png(&dir.join("blocks/fire.png"), 16, &[[255, 0, 0, 255], [0, 255, 0, 255]]);
+        std::fs::write(dir.join("blocks/fire.png.anim"), "{}").unwrap();
+
+        let started = std::time::Instant::now();
+        let anims = collect_pack_animations(&dir, 32);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "nothing was expanded");
+        assert!(anims.iter().all(|a| a.frames.len() as u32 <= MAX_ANIM_FRAMES), "no animation past the frame cap");
+        let layers: Vec<u32> = anims.iter().map(|a| a.layer_index).collect();
+        assert!(!layers.contains(&texture_index("blocks/water").unwrap()), "the thin strip is not animated");
+        assert!(!layers.contains(&texture_index("blocks/lava").unwrap()), "nor the one past the bounds");
+        assert!(layers.contains(&texture_index("blocks/fire").unwrap()), "an ordinary strip still is");
+        let _ = decode_pack_dir(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn anim_frames_fit_bounds_frames_and_memory() {
+        assert_eq!(anim_frames_fit(16, 2, 16, 0), Some(2 * 16 * 16 * 4));
+        assert_eq!(anim_frames_fit(1, MAX_ANIM_FRAMES + 1, 16, 0), None, "past the frame cap");
+        assert_eq!(anim_frames_fit(0, 2, 16, 0), None);
+        assert_eq!(anim_frames_fit(16, 2, 16, MAX_ANIM_FRAME_BYTES), None, "past the pack's frame memory");
+        assert_eq!(anim_frames_fit(16, 2, u32::MAX, 0), None, "no overflow");
     }
 
     #[cfg(not(target_arch = "wasm32"))]

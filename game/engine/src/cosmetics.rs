@@ -50,12 +50,22 @@ impl CosmeticDescriptor {
     }
 }
 
+/// A skin file decoded only when its header says 64 wide and 32 or 64 high (the 2026-12 security review,
+/// B4: a crafted file claiming a huge picture is refused before it is decoded).
+fn decode_skin_picture(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    let unreadable = || "That file isn't a picture we can read — try a PNG.".to_string();
+    let (w, h) = crate::image_bounds::dimensions(bytes).map_err(|_| unreadable())?;
+    if w != 64 || !(h == 64 || h == 32) {
+        return Err(format!("Your skin must be 64×64 pixels (this one is {w}×{h})."));
+    }
+    crate::image_bounds::decode(bytes).map_err(|_| unreadable())
+}
+
 /// Decode uploaded image bytes (PNG) into a 64×64 RGBA8 buffer (16384 bytes).
 /// Rejects anything that isn't exactly 64×64 with a kid-readable message. Used
 /// both for the upload path and when restoring a stored skin.
 pub fn decode_skin_64(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let img = image::load_from_memory(bytes)
-        .map_err(|_| "That file isn't a picture we can read — try a PNG.".to_string())?;
+    let img = decode_skin_picture(bytes)?;
     let rgba = img.to_rgba8();
     if rgba.width() != 64 || rgba.height() != 64 {
         return Err(format!(
@@ -88,8 +98,7 @@ pub fn encode_skin_png(rgba: &[u8]) -> Result<Vec<u8>, String> {
 /// 64×64 — old pre-1.8 skins; common enough that rejecting them feels broken,
 /// spec §8.4). Returns `(rgba, was_legacy)`. Any other size → kid-readable Err.
 pub fn decode_skin_any(bytes: &[u8]) -> Result<(Vec<u8>, bool), String> {
-    let img = image::load_from_memory(bytes)
-        .map_err(|_| "That file isn't a picture we can read — try a PNG.".to_string())?;
+    let img = decode_skin_picture(bytes)?;
     let rgba = img.to_rgba8();
     let (w, h) = (rgba.width(), rgba.height());
     match (w, h) {

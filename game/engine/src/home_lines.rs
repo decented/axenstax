@@ -40,6 +40,9 @@ pub const MAX_LINES: usize = 32;
 const MAX_FOLDER_CHARS: usize = 128;
 /// The most bytes of a world's `world_meta.json` the identity check reads.
 const MAX_META_BYTES: u64 = 256 * 1024;
+/// The longest `created_at` a row carries (the game writes an RFC 3339 time of about 25 bytes). A longer one
+/// is a hand-made world's, and would make the file too large to read back (the 2026-12 security review, B10).
+const MAX_CREATED_AT_BYTES: usize = 64;
 
 /// One way home: the world folder and the identity of the world that was in it when the rider left (the
 /// `created_at` and seed in its `world_meta.json`, which no save changes), so a world made later under the
@@ -135,6 +138,9 @@ fn line_now(folder: &str) -> Result<(HomeLine, Option<String>), &'static str> {
         .flatten()
         .ok_or("the world's info cannot be read")?;
     let meta: crate::save::WorldMeta = serde_json::from_slice(&bytes).map_err(|_| "the world's info cannot be read")?;
+    if meta.created_at.len() > MAX_CREATED_AT_BYTES {
+        return Err("the world's info is not one the game wrote");
+    }
     Ok((HomeLine { world: folder.to_string(), created_at: meta.created_at, seed: meta.seed }, meta.owner_pubkey))
 }
 
@@ -270,6 +276,11 @@ pub fn change(path: &Path, change: impl FnOnce(&mut HomeLines) -> Result<bool, &
         return Ok(());
     }
     let bytes = serde_json::to_vec_pretty(&lines).map_err(|e| e.to_string())?;
+    // Never write a file `read` would refuse: that would lose every other way home at the next change
+    // (the 2026-12 security review, B10). The old file stays.
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(format!("{}: the ways home would not fit the file; not changed", path.display()));
+    }
     crate::letters::write_file(path, &bytes)
 }
 
@@ -516,6 +527,24 @@ mod tests {
         assert!(check_home(&crafted, &ME).is_err(), "a crafted row cannot open another persona's world");
         make_world("unowned", "t", 1, None);
         assert!(departing_line("unowned", &ME).is_err(), "an unowned world is not recorded as mine");
+    }
+
+    /// The 2026-12 security review, B10: a hand-made world's long `created_at` is no way home, and a change
+    /// that would write a file too large to read back keeps the old file.
+    #[test]
+    fn a_long_created_at_is_refused_and_keeps_the_file() {
+        let _g = crate::save::WorldsRootGuard::new("home-lines-long-created");
+        const ME: Persona = [3u8; 32];
+        make_world("big", &"x".repeat(20_000), 1, Some(&ME));
+        assert!(departing_line("big", &ME).is_err(), "a 20 KB created_at is not a line");
+        let d = dir("long-created");
+        let path = d.join(FILE_NAME);
+        keep_at(&path, &FAR, &hl("w")).expect("an ordinary row");
+        land_at(&path, &FAR, &hl("w")).expect("landed");
+        let long = HomeLine { world: "big".into(), created_at: "x".repeat(20_000), seed: 1 };
+        assert!(keep_at(&path, &[9u8; 32], &long).is_err(), "a row past the file's bound is not written");
+        assert_eq!(home_at(&path, &FAR), Some(hl("w")), "the existing row is still read back");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

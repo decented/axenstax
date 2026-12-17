@@ -27,16 +27,33 @@ const EXHIBIT_TEX_BASE: u64 = 1_000_000;
 /// Exhibits — pair each VALID authored exhibit with its stable texture id.
 /// Invalid exhibits (empty ref / non-positive size) are dropped so a half-edited
 /// piece never crashes the build. Pure: testable without a GPU. The id reflects
-/// the exhibit's ORIGINAL index so it stays stable as invalid entries are skipped.
+/// the ORIGINAL index of the first exhibit showing that picture, so it stays
+/// stable as invalid entries are skipped, and every exhibit showing one picture
+/// shares one texture (the 2026-12 security review, B4: a picture is decoded and
+/// uploaded once, however many exhibits name it). At most
+/// [`crate::exhibit::MAX_EXHIBITS`] are considered.
 fn renderable_exhibits(
     exhibits: &[crate::exhibit::Exhibit],
 ) -> Vec<(u64, &crate::exhibit::Exhibit)> {
+    let mut first: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
     exhibits
         .iter()
+        .take(crate::exhibit::MAX_EXHIBITS)
         .enumerate()
         .filter(|(_, e)| e.is_valid())
-        .map(|(i, e)| (EXHIBIT_TEX_BASE + i as u64, e))
+        .map(|(i, e)| {
+            let picture = crate::save::sanitize_image_ref(&e.image_ref);
+            (*first.entry(picture).or_insert(EXHIBIT_TEX_BASE + i as u64), e)
+        })
         .collect()
+}
+
+/// The distinct pictures among [`renderable_exhibits`], each once: what is decoded and uploaded.
+fn exhibit_pictures<'a>(
+    shown: &[(u64, &'a crate::exhibit::Exhibit)],
+) -> Vec<(u64, &'a crate::exhibit::Exhibit)> {
+    let mut seen = std::collections::HashSet::new();
+    shown.iter().filter(|(id, _)| seen.insert(*id)).copied().collect()
 }
 // Cross-platform now: the shared network_{receive,send_input} methods call
 // ClientTransport methods on the host's local_transports + the remote client.
@@ -2911,23 +2928,28 @@ impl super::GameState {
     fn request_exhibit_art(&mut self) {
         let world_name = self.world_name.clone();
         let exhibits = self.world.exhibits.clone();
-        for (tex_id, e) in renderable_exhibits(&exhibits) {
+        let pictures = exhibit_pictures(&renderable_exhibits(&exhibits));
+        let mut budget = crate::exhibit::PictureBudget::new(pictures.len());
+        for (tex_id, e) in pictures {
             let path = crate::save::exhibit_image_path(&world_name, &e.image_ref);
-            let bytes = match std::fs::read(&path) {
-                Ok(b) => b,
+            // An exhibit picture is at most the archive's own bound (12 MiB); a larger file is not read.
+            let bytes = match crate::bounded::read_file(&path, 12 * 1024 * 1024) {
+                Ok(Some(b)) => b,
+                Ok(None) => {
+                    log::warn!("exhibit: {} is missing", path.display());
+                    continue;
+                }
                 Err(err) => {
                     log::warn!("exhibit: cannot read {}: {err}", path.display());
                     continue;
                 }
             };
-            match image::load_from_memory(&bytes) {
-                Ok(img) => {
-                    let rgba = img.to_rgba8();
-                    let (w, h) = rgba.dimensions();
+            match budget.decode(&bytes) {
+                Ok((w, h, rgba)) => {
                     if h > 0 {
                         self.exhibit_tex_aspect.insert(tex_id, w as f32 / h as f32);
                     }
-                    self.renderer.upload_painting_image(tex_id, w, h, &rgba.into_raw());
+                    self.renderer.upload_painting_image(tex_id, w, h, &rgba);
                 }
                 Err(err) => log::warn!("exhibit: decode {} failed: {err}", e.image_ref),
             }
@@ -2946,7 +2968,9 @@ impl super::GameState {
         let world_name = self.world_name.clone();
         let exhibits = self.world.exhibits.clone();
         let have_bridge = crate::wasm_save::bridge_present("axenstax_load_exhibit_art");
-        for (tex_id, e) in renderable_exhibits(&exhibits) {
+        let pictures = exhibit_pictures(&renderable_exhibits(&exhibits));
+        let budget = std::rc::Rc::new(std::cell::RefCell::new(crate::exhibit::PictureBudget::new(pictures.len())));
+        for (tex_id, e) in pictures {
             // #127 — prefer the image bytes that travelled inside the .axeworld
             // archive (file-imported / locally-saved gallery worlds carry them
             // since P2a). Decode synchronously and hand to the same slot the
@@ -2955,13 +2979,10 @@ impl super::GameState {
                 crate::world_archive::exhibit_bytes_for(&self.pending_exhibit_images, &e.image_ref)
                     .map(|b| b.to_vec())
             {
-                match image::load_from_memory(&bytes) {
-                    Ok(img) => {
-                        let rgba = img.to_rgba8();
-                        let (w, h) = rgba.dimensions();
-                        self.exhibit_art_slot
-                            .borrow_mut()
-                            .push((tex_id, w, h, rgba.into_raw()));
+                let decoded = budget.borrow_mut().decode(&bytes);
+                match decoded {
+                    Ok((w, h, rgba)) => {
+                        self.exhibit_art_slot.borrow_mut().push((tex_id, w, h, rgba));
                     }
                     Err(err) => {
                         log::warn!("exhibit: decode {} (bundled) failed: {err:?}", e.image_ref)
@@ -2981,15 +3002,15 @@ impl super::GameState {
             let slot = self.exhibit_art_slot.clone();
             let world = world_name.clone();
             let image_ref = e.image_ref.clone();
+            let budget = budget.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 match crate::wasm_save::js_load_exhibit_art(world, image_ref.clone()).await {
                     Ok(jsval) => {
                         let bytes = js_sys::Uint8Array::new(&jsval).to_vec();
-                        match image::load_from_memory(&bytes) {
-                            Ok(img) => {
-                                let rgba = img.to_rgba8();
-                                let (w, h) = rgba.dimensions();
-                                slot.borrow_mut().push((tex_id, w, h, rgba.into_raw()));
+                        let decoded = budget.borrow_mut().decode(&bytes);
+                        match decoded {
+                            Ok((w, h, rgba)) => {
+                                slot.borrow_mut().push((tex_id, w, h, rgba));
                             }
                             Err(err) => log::warn!("exhibit: decode {image_ref} failed: {err:?}"),
                         }
@@ -28791,6 +28812,27 @@ mod exhibit_render_tests {
         assert_eq!(out[1].0, EXHIBIT_TEX_BASE + 3); // d.png at index 3
         assert_eq!(out[0].1.image_ref, "a.png");
         assert_eq!(out[1].1.image_ref, "d.png");
+    }
+
+    /// The 2026-12 security review, B4: a thousand exhibits naming one picture share one texture, so it is
+    /// decoded and uploaded once.
+    #[test]
+    fn renderable_exhibits_share_one_texture_per_picture() {
+        use crate::exhibit::{Exhibit, Presentation};
+        let mk = |ref_: &str| Exhibit {
+            x: 0, y: 64, z: 0, presentation: Presentation::Wall, image_ref: ref_.to_string(),
+            width: 1.0, height: 1.0, yaw: 0.0, label: String::new(), link: None, sku: None, price: None,
+        };
+        let mut list: Vec<Exhibit> = (0..1_000).map(|_| mk("a.png")).collect();
+        list.push(mk("b.png"));
+        let out = renderable_exhibits(&list);
+        assert_eq!(out.len(), 1_001, "every exhibit still hangs");
+        let ids: std::collections::HashSet<u64> = out.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids.len(), 2, "one texture per picture");
+        assert_eq!(super::exhibit_pictures(&out).len(), 2, "each picture is decoded once");
+
+        let many: Vec<Exhibit> = (0..crate::exhibit::MAX_EXHIBITS + 10).map(|i| mk(&format!("{i}.png"))).collect();
+        assert_eq!(renderable_exhibits(&many).len(), crate::exhibit::MAX_EXHIBITS, "at most the cap");
     }
 }
 

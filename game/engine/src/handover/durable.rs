@@ -137,6 +137,20 @@ impl MarkerStore {
     /// CP14 (CP10 review LOW-4): whether a record of `kind` exists, without
     /// reading or decoding it (a symlink or a non-file counts, failing
     /// closed). For checks that don't need the content.
+    /// When `kind`'s record for `id` was last written here, in Unix seconds (`None` when there is none).
+    /// A local time this machine stamped, never anything the other side sent.
+    pub fn written_at(&self, kind: MarkerKind, id: Id) -> Result<Option<u64>> {
+        match std::fs::symlink_metadata(self.path(kind, id)) {
+            Ok(m) => Ok(Some(
+                m.modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_secs()),
+            )),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(Error::Io),
+        }
+    }
     pub fn exists(&self, kind: MarkerKind, id: Id) -> Result<bool> {
         match fs::symlink_metadata(self.path(kind, id)) {
             Ok(_) => Ok(true),

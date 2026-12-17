@@ -2901,6 +2901,47 @@ against the slice before allocating.
       destructure `WorldSave` with no `..`, so a field added later must say whether it names anyone. Free text and
       pictures a player made travel as they are. `unpack_world_for_import` is unchanged except that, since Tier 3 S6a, it washes field 65 (the keep, below). The importer's first
       signed-in save claims the unowned world (`WorldMeta::claim_owner`).
+    - **Import scrub and intake bounds (the 2026-12 security review; no save or wire number moves).**
+      - *Owners (B7).* `unpack_world_for_import` now runs the export's owner mapping on every file it reads
+        (`world_export::scrub_owners`: every Plot, Vendor, Tip Jar, Auction, Market Hub, pet, kept steed and builder
+        credit to local seat 0, an Auction's standing bid removed) and clears `owner_pubkey`, `published_to` and
+        `world_override` (`world_export::scrub_meta_for_import`). Every share path already does this on the way out,
+        so a file still naming an owner is hand-made; the owner's own copies (a world folder, the web record, the
+        Stash blob) are never imported, so nothing of theirs changes.
+      - *Archive members (B1).* The import reads a tar member only when it is a plain file: a GNU sparse member
+        (type `S`, which tar expands into zeros the archive does not hold) refuses the whole archive
+        (`world_archive::SPARSE_MEMBER_REFUSAL`), any other non-file entry is skipped unread, and every member read
+        shares one budget, `MAX_IMPORT_DECOMPRESSED_BYTES`. The handover checkpoint reader already read raw members.
+      - *Rows that become live objects at entry (B3, B4, E1 section 4).* `save::read_world_save` (every load, import
+        and web open) and the handover receiver (`washed_world_dat`) run `save::cap_entry_rows`: at most
+        `MAX_SAVED_PLAYERS` (4, the seats a computer has; `player_offhands` likewise) player rows, at most
+        `exhibit::MAX_EXHIBITS` (1024, the handover's existing bound; `/exhibit place` refuses past it) exhibits, and
+        no construction anchor whose Plan fails `plan_wash::anchor_plan_is_sound` (sound, within the keep's 1 MiB
+        encoding cap, and no more cells than its volume). Rows past a bound are dropped and logged; a dropped anchor
+        returns nothing. Every Plan the game builds from passes (captures are at most 32 a side; files, schematics
+        and copies are checked sound; the shipped Plans are tested).
+      - *Containers and the decode budget.* `cap_entry_rows` also cuts every container to the slots the game makes
+        for it (a chest, a cart's cargo and a `Steed2` pack to `ChestTier::slots`, at most 72; a dispenser to 9; a
+        grave to `GRAVE_SLOTS`), so no live container carries a slot index past one byte into the window wire. Every
+        `world.dat` decode (the tolerant positional reader's fields and the legacy fallback) runs through
+        `charged_decode`, the handover checkpoint's element-charged decoder, moved out of `handover/checkpoint` so
+        both use it: each element is charged before it is made, at `Budget::WORLD` rates (twice its size in memory
+        plus 32 bytes, about what it really occupies) against `save::WORLD_DECODE_RESIDENT` (1 GiB for the whole
+        decode), so a small file of empty slots is refused rather than decoded to gigabytes, while a large world the
+        game wrote (tested: 2,000 full Satori chests and a million block-state rows) charges about a third of it.
+        Nested values are charged again inside their container, so a full chest slot charges about 2.4 KB: a world
+        past roughly 6,000 full Satori chests would be refused (the handover reader, at its stricter rates and 128 MiB,
+        already refuses one past a few hundred). The handover reader keeps its stricter `Budget::CHECKPOINT` rates (four times the size plus 128 bytes)
+        and its own 128 MiB.
+      - *Exhibit pictures (B4).* Exhibits showing one picture share one texture (`game_loop::renderable_exhibits`
+        keys the id by the sanitised `image_ref`), each picture is decoded once through `image_bounds` (at most
+        8192 a side, 128 MiB a decode), drawn at no more than its share of a 64 Mi-pixel world budget
+        (`exhibit::PictureBudget`, 4096 x 4096 at most each), and decoding stops after 1 Gi pixels a world.
+      - *Handover tables (E1 section 3).* The handover receiver now runs `plan_tables::scrub_for_import` as an
+        import does: no maker row arrives (a source host could otherwise name anyone as a design's maker or a mark's
+        holder), and only marks that verify against their design hash. The source's own "Drawn here by" credit goes
+        too, from the received world and from the source's retained copy (both are made by this transform): a plaque
+        there names no maker until someone shows the mark again.
     - **Layout revision 7 and the Blighted Crop (format 66, living world Tier 2 S8, 2026-11-09).** Block id
       377, `BLIGHTED_CROP` (a crop taken by blight: a plant, non-solid and transparent, on the
       wheat stage-2 texture layer, drawn ash grey since 2026-11-12, Spec 03 §7.5a; breaks to nothing; never "placed", so it carries no author), follows the

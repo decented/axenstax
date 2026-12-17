@@ -1193,14 +1193,14 @@ fn game_harness_handover_recipient_opens_and_hosts_the_activated_world_from_the_
     {
         let crate::GameMode::Menu(ms) = &j.hg.state.mode else { panic!("the recipient isn't in the lobby") };
         assert!(ours(ms).is_none(), "the world was listed before it activated");
-        assert!(ms.awaiting_imports.iter().any(|l| l.starts_with("Waiting for")), "no waiting line in the lobby: {:?}", ms.awaiting_imports);
+        assert!(ms.awaiting_imports.iter().any(|l| l.text.starts_with("Waiting for")), "no waiting line in the lobby: {:?}", ms.awaiting_imports);
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     let folder = loop {
         j.hg.frames(1);
         let crate::GameMode::Menu(ms) = &j.hg.state.mode else { panic!("the recipient left the lobby") };
         if let Some(f) = ours(ms)
-            && !ms.awaiting_imports.iter().any(|l| l.starts_with("Waiting for"))
+            && !ms.awaiting_imports.iter().any(|l| l.text.starts_with("Waiting for"))
         {
             break f;
         }

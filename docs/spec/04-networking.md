@@ -7401,6 +7401,21 @@ their existing directory and record durability checks. It is not a world card:
 the import isn't under the worlds folder and can't be opened. There is
 no "take over anyway" (it risks two live copies; an owner question).
 
+**The wait ends (the 2026-12 security review, DECIDED).** A source that goes
+silent after PreparedAck is not polled for ever. The waiting line carries a
+"Stop waiting" button (`resumer::AwaitingLine.stop`,
+`Resumer::stop_waiting`), and a wait still running `resumer::GIVE_UP_SECS`
+(7 days) after its Prepared receipt was written on this machine (the
+record's file time, a local stamp, never the certificate's `issued_at`)
+gives up by itself; the backoff between attempts is unchanged. Both do what a
+verified Aborted does (`AwaitingCommit::give_up`): the durable quarantine
+record, then the receipt (and its bearer) removed. The import folder stays
+on disk, never opened, and the line becomes "This handover didn't finish.
+The world stays with the sender." The end of a wait is serialised in the
+resumer (`Shared.ending`), and the job re-checks for a quarantine record
+before it activates, so a Committed found at the moment the player stops
+waiting never activates a quarantined import.
+
 **The recipient opens the handed-over world (CP18, DECIDED).** Once the
 import is Activated, `handover::live::promote::promote_activated_imports`
 moves its `working` folder into the worlds folder with one `rename`, so it
