@@ -121,9 +121,11 @@ mod tests {
 
     /// The 2026-12 security review, second round: a large phone photo within the side limit decodes, and an
     /// HD pack's animated strip taller than the side limit decodes as a strip.
+    // A 48 megapixel RGBA photo fits the allocation limit.
+    const _: () = assert!(MAX_ALLOC >= 8000 * 6000 * 4);
+
     #[test]
     fn a_large_photo_and_a_tall_strip_decode() {
-        assert!(MAX_ALLOC >= 8000 * 6000 * 4, "a 48 megapixel RGBA photo is past the allocation limit");
         let strip = png(512, 512 * 32);
         assert!(dimensions(&strip).is_err(), "a picture past the side limit was read as a picture");
         let img = decode_strip(&strip).expect("an HD strip didn't decode");

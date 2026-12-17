@@ -2937,13 +2937,15 @@ fn is_cap_refusal(e: &bincode::Error) -> bool {
 
 /// The 2026-12 security review: whether opening `encoded` (a whole `world.dat`) would be refused by the
 /// decode budget. The save guard asks this of the exact bytes a writer is about to commit.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn world_dat_too_big_to_open(encoded: &[u8]) -> bool {
     let (payload, _) = crate::save_format::split_save_footer(encoded);
     let _ = deserialize_world_save_tolerant_reporting(payload);
     DECODE_CAPPED.with(std::cell::Cell::get)
 }
 
-/// What opening `encoded` (a whole current `world.dat`) charges to the decode budget, in bytes.
+/// What opening `encoded` (a whole current `world.dat`) charges to the decode budget, in bytes (tests).
+#[cfg(test)]
 pub(crate) fn world_dat_open_charge(encoded: &[u8]) -> Result<usize, WorldSaveError> {
     read_world_save_unscrubbed(encoded)?;
     Ok(world_decode_resident().saturating_sub(DECODE_LEFT.with(std::cell::Cell::get)))
