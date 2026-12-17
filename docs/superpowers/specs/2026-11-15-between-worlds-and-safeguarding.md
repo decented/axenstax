@@ -822,8 +822,10 @@ persona B it names, when B is J's own Kin or Kith contact.
   the line and its current contacts (fix round 1): a line retargeted or a standing revoked since the last packet 83 is
   what the ride says (`gate_travel::far_ride`). J's client: a ride told `LitForYou` is the way home (D8, unchanged); otherwise the check above,
   then (fix round 2 of the 2026-12 security review, R1-M3, C5) the question "Ride on to <name>?" with **Ride on** and
-  **Stay**, at most one at a time, gone after 20 s unanswered, none for 60 s after a Stay or an unanswered one
-  (`gate_travel::FarRideAsk`); nothing leaves without the press, so a host learns nothing from a guessed tag. On
+  **Stay**, at most one at a time, gone after 20 s unanswered, none at that arch for 60 s after an unanswered one or a
+  press, or 10 s after a Stay (`gate_travel::FarRideAsk`; the final security review, L5: the quiet time is the arch's, a
+  ride told in it toasts "Ride again in a moment.", and a controller answers, A Ride on, B Stay); nothing leaves
+  without the press, so a host learns nothing from a guessed tag. On
   Ride on the check runs again (still joined to A, the tag still matching B), then the ordinary joined leave and the contact join to B with `via_gate` and the new trailing
   `JoinRequestPacket.arriving_from = Some(A)` (A the verified host persona being left). The `Transit` is
   `{ persona, sign_in_generation, far_host, home_world: Option, came_from: Option }`: a joiner's has no home world and

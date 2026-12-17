@@ -217,7 +217,7 @@ impl crate::GameState {
                 // Fix round 1: from what the ride itself carried, not the last packet 83.
                 match gate_travel::far_ride(lamp, told) {
                     gate_travel::FarRide::Home => self.ride_home(),
-                    gate_travel::FarRide::On(told) => self.ride_on(told),
+                    gate_travel::FarRide::On(told) => self.ride_on(keystone, told),
                     gate_travel::FarRide::Nothing => log::info!("gate: the ride at {keystone:?} carried no line"),
                 }
             }
@@ -351,27 +351,42 @@ impl crate::GameState {
     /// S12d — this joined client rode the far arch at `keystone`, whose line does not name it: when the line runs
     /// to a contact of its own it may ride to (`joiner_lamp`), the player is asked "Ride on to <name>?" (fix
     /// round 2, R1-M3: nothing leaves without the press, so a host learns nothing from a guessed tag); at most
-    /// one prompt is up, and none for a while after the last ([`gate_travel::FarRideAsk`]). Otherwise a toast,
-    /// and nothing.
-    fn ride_on(&mut self, told: Option<([u8; 32], [u8; 32])>) {
-        let came_from = self.joined_host.as_ref().map(|h| h.persona);
-        let departure = match (Self::joiner_lamp(told), came_from) {
-            (Ok(departure), Some(came_from)) => (departure, came_from),
-            (Err(why), _) => {
+    /// one prompt is up, and none at that arch for a while after the last ([`gate_travel::FarRideAsk`]). Otherwise
+    /// a toast, and nothing.
+    ///
+    /// The final security review: whether a prompt could be shown is asked first, so a ride told while one is up
+    /// or in the quiet time reads no files (R3-L4); in the quiet time the player is told "Ride again in a moment."
+    /// (L5).
+    fn ride_on(&mut self, keystone: Cell, told: Option<([u8; 32], [u8; 32])>) {
+        let now = web_time::Instant::now();
+        let Some(came_from) = self.joined_host.as_ref().map(|h| h.persona) else {
+            log::info!("gate: no verified host to ride on from");
+            return;
+        };
+        match self.far_ride_ask.waits(came_from, keystone, now) {
+            Some(gate_travel::FarRideWait::Open) => {
+                log::info!("gate: a ride on was told while a prompt was up; not asked again");
+                return;
+            }
+            Some(gate_travel::FarRideWait::Quiet) => {
+                self.toast = Some((gate_travel::RIDE_AGAIN_SOON.to_string(), now + std::time::Duration::from_secs(4)));
+                return;
+            }
+            None => {}
+        }
+        let departure = match Self::joiner_lamp(told) {
+            Ok(departure) => departure,
+            Err(why) => {
                 self.toast = Some((why.to_string(), web_time::Instant::now() + std::time::Duration::from_secs(8)));
                 return;
             }
-            (Ok(_), None) => {
-                log::info!("gate: no verified host to ride on from");
-                return;
-            }
         };
-        let (departure, came_from) = departure;
         if departure.destination == came_from {
             // The line runs back to the host being left: nothing to ride to.
             return;
         }
         let prompt = gate_travel::FarRidePrompt {
+            keystone,
             told,
             destination: departure.destination,
             came_from,
@@ -420,7 +435,20 @@ impl crate::GameState {
         let Some(prompt) = self.far_ride_ask.open() else { return };
         let armed = now.saturating_duration_since(prompt.shown) >= gate_travel::FAR_RIDE_ARM;
         let line = gate_travel::ride_on_line(&prompt.name);
-        let press = crate::gate_travel_ui::draw_far_ride(&self.renderer.egui.ctx, &line, !self.input.cursor_captured, armed);
+        // The final security review, L5: seat 0's controller answers too (A rides on, B stays), as the respawn
+        // and plaque prompts take their pad's A; the press edge only, once the prompt is armed.
+        let gi = crate::local_join::owning_pad(0, self.p1_gamepad, self.players.len())
+            .filter(|&gi| self.gamepad.gamepads().get(gi).is_some_and(|g| g.connected));
+        let pad = gi.and_then(|gi| self.gamepad.gamepads().get(gi)).map(|g| (g.a_pressed, g.b_pressed));
+        let click = crate::gate_travel_ui::draw_far_ride(&self.renderer.egui.ctx, &line, !self.input.cursor_captured, armed, pad.is_some());
+        let press = click.or_else(|| crate::gate_travel_ui::far_ride_pad_press(pad, armed));
+        if let Some(gi) = gi
+            && pad.is_some_and(|(a, b)| a || b)
+        {
+            // While the prompt is up its pad's A and B are the prompt's: they must not also jump or open the
+            // inventory.
+            self.gamepad.consume_menu_actions(gi);
+        }
         self.answer_far_ride(press);
     }
 

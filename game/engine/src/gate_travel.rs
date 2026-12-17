@@ -217,16 +217,18 @@ pub fn far_ride(lamp: crate::gates::Lamp, told: Option<([u8; 32], [u8; 32])>) ->
     }
 }
 
-/// How recently this joined client's seat must have been seen riding a cart for a ride the far host tells
-/// of (packet 84) to be believed: the authority ends the ride at the park in the tick the cart enters the
-/// buffer, so the seat may already be off the cart when the packet is read.
-pub const FAR_RIDE_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+/// How recently (in the host's game ticks, 20 a second: 5 s) this joined client's seat must have been seen
+/// riding a cart for a ride the far host tells of (packet 84) to be believed: the authority ends the ride at the
+/// park in the tick the cart enters the buffer, so the seat may already be off the cart when the packet is read.
+/// The final security review, L5: counted in the ticks of the updates that carried the sighting and the ride,
+/// never the time they were read, so a frame hitch or a slow link does not drop an honest ride.
+pub const FAR_RIDE_WINDOW_TICKS: u64 = 5 * 20;
 /// How close (in blocks, to the centre of the arch's buffer cell) that cart must have been.
 pub const FAR_RIDE_REACH: f32 = 4.0;
 
 /// 2026-12 security review — a joined client's first filter on packet 84. A far host's word that this client
 /// rode one of its arches is believed only when this client saw it happen: seat 0 rode a cart (the server's
-/// mount, mirrored) within [`FAR_RIDE_WINDOW`], at most [`FAR_RIDE_REACH`] from the arch's buffer, and the arch
+/// mount, mirrored) within [`FAR_RIDE_WINDOW_TICKS`], at most [`FAR_RIDE_REACH`] from the arch's buffer, and the arch
 /// at that keystone was told in packet 83 with the tag the ride carries. All of that is the host's own word,
 /// so it is a filter and not the guard: a ride on never leaves without the player's press
 /// ([`FarRideAsk`], fix round 2, R1-M3), so a host learns nothing from a guessed tag. A ride not believed is
@@ -234,29 +236,30 @@ pub const FAR_RIDE_REACH: f32 = 4.0;
 /// a frame hitch) no longer ends Gate travel for the connection. Lives and dies with the connection's client.
 #[derive(Debug, Default)]
 pub struct FarRideWatch {
-    /// Where seat 0's cart was last reported, and when.
-    seen_cart: Option<(glam::Vec3, web_time::Instant)>,
+    /// Where seat 0's cart was last reported, and the host tick of the update that said so.
+    seen_cart: Option<(glam::Vec3, u64)>,
 }
 
 impl FarRideWatch {
-    /// Seat 0 rides a cart the authority last put at `at`.
-    pub fn saw_cart(&mut self, at: glam::Vec3, now: web_time::Instant) {
-        self.seen_cart = Some((at, now));
+    /// Seat 0 rides a cart the authority put at `at` in the update of host tick `tick`.
+    pub fn saw_cart(&mut self, at: glam::Vec3, tick: u64) {
+        self.seen_cart = Some((at, tick));
     }
 
     /// Whether to act on a packet 84 for `keystone` carrying `tag`, `told` being what packet 83 said of the
-    /// arch there ([`crate::gates_wire::RemoteGates::tag_at`]).
+    /// arch there ([`crate::gates_wire::RemoteGates::tag_at`]), and `tick` the host tick of the last update read
+    /// before it.
     pub fn believe(
         &self,
         keystone: crate::gates::Cell,
         tag: [u8; 32],
         told: Option<([u8; 32], [u8; 32])>,
-        now: web_time::Instant,
+        tick: u64,
     ) -> bool {
         let (bx, by, bz) = crate::gates::buffer_of(keystone);
         let buffer = glam::Vec3::new(bx as f32 + 0.5, by as f32 + 0.5, bz as f32 + 0.5);
-        let rode = self.seen_cart.is_some_and(|(at, when)| {
-            now.saturating_duration_since(when) <= FAR_RIDE_WINDOW && at.distance(buffer) <= FAR_RIDE_REACH
+        let rode = self.seen_cart.is_some_and(|(at, seen)| {
+            tick.saturating_sub(seen) <= FAR_RIDE_WINDOW_TICKS && at.distance(buffer) <= FAR_RIDE_REACH
         });
         rode && told.is_some_and(|(_, t)| t == tag)
     }
@@ -266,8 +269,14 @@ impl FarRideWatch {
 pub const FAR_RIDE_PROMPT_FOR: std::time::Duration = std::time::Duration::from_secs(20);
 /// How long the prompt is up before its buttons take a press (a click meant for the world is not an answer).
 pub const FAR_RIDE_ARM: std::time::Duration = std::time::Duration::from_millis(750);
-/// After a prompt is answered or left unanswered, how long before another is shown.
+/// After a prompt at an arch is left unanswered, or Ride on was pressed (and the ride did not leave), how long
+/// before another is shown for that arch.
 pub const FAR_RIDE_QUIET: std::time::Duration = std::time::Duration::from_secs(60);
+/// After Stay, how long before another is shown for that arch (the final security review, L5: a player who
+/// changes their mind rides again soon).
+pub const FAR_RIDE_QUIET_AFTER_STAY: std::time::Duration = std::time::Duration::from_secs(10);
+/// The toast for a ride told during the quiet time (no prompt is shown).
+pub const RIDE_AGAIN_SOON: &str = "Ride again in a moment.";
 /// The prompt's title.
 pub const FAR_RIDE_TITLE: &str = "The railway";
 /// Its buttons.
@@ -283,6 +292,8 @@ pub fn ride_on_line(name: &str) -> String {
 /// "Ride on to <name>?", and nothing leaves until the player presses Ride on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FarRidePrompt {
+    /// The arch the ride was told at (its keystone): the quiet time after the prompt is for this arch.
+    pub keystone: crate::gates::Cell,
     /// The salt and tag the ride carried, checked again at the press.
     pub told: Option<([u8; 32], [u8; 32])>,
     /// The contact the line runs to.
@@ -295,19 +306,44 @@ pub struct FarRidePrompt {
 }
 
 /// Fix round 2 (R1-M3, R1-L3) — the joined client's one "Ride on to <name>?" prompt. At most one is up at a
-/// time; once it is answered, or left for [`FAR_RIDE_PROMPT_FOR`], no other is shown for [`FAR_RIDE_QUIET`],
-/// so a host cannot keep a player busy with prompts.
+/// time; once it is answered, or left for [`FAR_RIDE_PROMPT_FOR`], no other is shown at that arch for a quiet
+/// time ([`FAR_RIDE_QUIET`], [`FAR_RIDE_QUIET_AFTER_STAY`] after Stay), so a host cannot keep a player busy with
+/// prompts there. The final security review, L5: the quiet time is the arch's (that host's arch at that cell), not
+/// every arch's.
 #[derive(Debug, Default)]
 pub struct FarRideAsk {
     open: Option<FarRidePrompt>,
-    quiet_until: Option<web_time::Instant>,
+    /// The arch the last prompt was for (the host that told it, and its keystone), and until when no other is
+    /// shown there.
+    quiet: Option<(crate::gates::Persona, crate::gates::Cell, web_time::Instant)>,
+}
+
+/// Why no prompt would be shown now ([`FarRideAsk::waits`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FarRideWait {
+    /// A prompt is up.
+    Open,
+    /// The quiet time after the last prompt at this arch has not run out.
+    Quiet,
 }
 
 impl FarRideAsk {
-    /// Show `prompt`, unless one is up or the quiet time after the last has not run out. Whether it is shown.
+    /// Whether a prompt for a ride told by `host` at its arch `keystone` would be refused at `now`, and why
+    /// (`None`: it would be shown). Asked before anything is read for the ride (the final security review, R3-L4).
+    pub fn waits(&self, host: crate::gates::Persona, keystone: crate::gates::Cell, now: web_time::Instant) -> Option<FarRideWait> {
+        if self.open.is_some() {
+            Some(FarRideWait::Open)
+        } else if self.quiet.is_some_and(|(h, arch, until)| h == host && arch == keystone && now < until) {
+            Some(FarRideWait::Quiet)
+        } else {
+            None
+        }
+    }
+
+    /// Show `prompt`, unless one is up or the quiet time after the last at its arch has not run out. Whether it
+    /// is shown.
     pub fn offer(&mut self, prompt: FarRidePrompt) -> bool {
-        let quiet = self.quiet_until.is_some_and(|until| prompt.shown < until);
-        if self.open.is_some() || quiet {
+        if self.waits(prompt.came_from, prompt.keystone, prompt.shown).is_some() {
             return false;
         }
         self.open = Some(prompt);
@@ -326,27 +362,27 @@ impl FarRideAsk {
         if joined != Some(p.came_from) {
             self.open = None;
         } else if now.saturating_duration_since(p.shown) >= FAR_RIDE_PROMPT_FOR {
-            self.close(now);
+            self.close(now + FAR_RIDE_QUIET);
         }
     }
 
-    /// Stay: the prompt goes and the quiet time starts.
+    /// Stay: the prompt goes and the (short) quiet time starts.
     pub fn stay(&mut self, now: web_time::Instant) {
-        self.close(now);
+        self.close(now + FAR_RIDE_QUIET_AFTER_STAY);
     }
 
     /// Ride on: the prompt, taken (the quiet time starts too, should the ride not leave).
     pub fn take(&mut self, now: web_time::Instant) -> Option<FarRidePrompt> {
         let p = self.open.take();
-        if p.is_some() {
-            self.quiet_until = Some(now + FAR_RIDE_QUIET);
+        if let Some(p) = &p {
+            self.quiet = Some((p.came_from, p.keystone, now + FAR_RIDE_QUIET));
         }
         p
     }
 
-    fn close(&mut self, now: web_time::Instant) {
-        if self.open.take().is_some() {
-            self.quiet_until = Some(now + FAR_RIDE_QUIET);
+    fn close(&mut self, until: web_time::Instant) {
+        if let Some(p) = self.open.take() {
+            self.quiet = Some((p.came_from, p.keystone, until));
         }
     }
 }
@@ -465,22 +501,34 @@ mod far_ride_ask_tests {
     use super::*;
     use std::time::Duration;
 
+    const ARCH: crate::gates::Cell = (10, 67, -4);
+    const HOST: crate::gates::Persona = [4; 32];
+
     fn prompt(shown: web_time::Instant) -> FarRidePrompt {
-        FarRidePrompt { told: Some(([1; 32], [2; 32])), destination: [3; 32], came_from: [4; 32], name: "Bo\nb".into(), shown }
+        prompt_at(ARCH, shown)
     }
 
-    /// Fix round 2 (R1-M3): one prompt at a time; after a Stay, an unanswered prompt or a press, none for the
-    /// quiet time; a prompt for a host this client has left goes at once.
+    fn prompt_at(keystone: crate::gates::Cell, shown: web_time::Instant) -> FarRidePrompt {
+        FarRidePrompt { keystone, told: Some(([1; 32], [2; 32])), destination: [3; 32], came_from: [4; 32], name: "Bo\nb".into(), shown }
+    }
+
+    /// Fix round 2 (R1-M3): one prompt at a time; after a Stay, an unanswered prompt or a press, none at that
+    /// arch for the quiet time; a prompt for a host this client has left goes at once. The final security review,
+    /// L5: the quiet time after a Stay is short, and another arch is not kept quiet.
     #[test]
     fn one_prompt_at_a_time_and_a_quiet_minute_after() {
         let t0 = web_time::Instant::now();
         let mut ask = FarRideAsk::default();
         assert!(ask.offer(prompt(t0)));
+        assert_eq!(ask.waits(HOST, ARCH, t0), Some(FarRideWait::Open));
         assert!(!ask.offer(prompt(t0 + Duration::from_secs(1))), "one is up");
         ask.stay(t0 + Duration::from_secs(2));
         assert!(ask.open().is_none());
-        assert!(!ask.offer(prompt(t0 + Duration::from_secs(30))), "quiet after a Stay");
-        assert!(ask.offer(prompt(t0 + Duration::from_secs(2) + FAR_RIDE_QUIET)));
+        assert_eq!(ask.waits(HOST, ARCH, t0 + Duration::from_secs(5)), Some(FarRideWait::Quiet), "quiet after a Stay");
+        assert!(!ask.offer(prompt(t0 + Duration::from_secs(5))), "quiet after a Stay");
+        assert_eq!(ask.waits(HOST, (0, 64, 0), t0 + Duration::from_secs(5)), None, "another arch is not kept quiet");
+        assert_eq!(ask.waits([9; 32], ARCH, t0 + Duration::from_secs(5)), None, "nor another host's arch at that cell");
+        assert!(ask.offer(prompt(t0 + Duration::from_secs(2) + FAR_RIDE_QUIET_AFTER_STAY)), "ten seconds after a Stay");
 
         // Left unanswered: gone after FAR_RIDE_PROMPT_FOR, then quiet.
         let t1 = t0 + Duration::from_secs(200);
@@ -503,6 +551,20 @@ mod far_ride_ask_tests {
         assert_eq!(ask.take(t1 + Duration::from_secs(2)).map(|p| p.destination), Some([3; 32]));
         assert!(ask.take(t1 + Duration::from_secs(2)).is_none());
         assert!(!ask.offer(prompt(t1 + Duration::from_secs(3))));
+        assert!(!ask.offer(prompt(t1 + Duration::from_secs(2) + FAR_RIDE_QUIET_AFTER_STAY)), "a press keeps the long quiet");
+        assert!(ask.offer(prompt_at((0, 64, 0), t1 + Duration::from_secs(3))), "but only at its arch");
+    }
+
+    /// The final security review, L5: the prompt answers seat 0's controller (A rides on, B stays) once armed.
+    #[test]
+    fn a_controller_answers_the_prompt() {
+        use crate::gate_travel_ui::{far_ride_pad_press as press, FarRidePress};
+        assert_eq!(press(None, true), None, "no controller");
+        assert_eq!(press(Some((true, false)), false), None, "not armed yet");
+        assert_eq!(press(Some((true, false)), true), Some(FarRidePress::RideOn));
+        assert_eq!(press(Some((false, true)), true), Some(FarRidePress::Stay));
+        assert_eq!(press(Some((true, true)), true), Some(FarRidePress::Stay), "B wins");
+        assert_eq!(press(Some((false, false)), true), None);
     }
 
     #[test]
@@ -517,13 +579,16 @@ mod far_ride_ask_tests {
         let keystone = (10, 67, -4);
         let (bx, by, bz) = crate::gates::buffer_of(keystone);
         let at = glam::Vec3::new(bx as f32 + 0.5, by as f32, bz as f32 + 0.5);
-        let now = web_time::Instant::now();
+        let seen = 1_000;
         let told = Some(([1; 32], [2; 32]));
         let mut watch = FarRideWatch::default();
-        assert!(!watch.believe(keystone, [2; 32], told, now), "never seen on a cart");
-        watch.saw_cart(at, now);
-        assert!(!watch.believe(keystone, [7; 32], told, now), "a tag the arch was not told with");
-        assert!(watch.believe(keystone, [2; 32], told, now), "the real ride after two misses");
-        assert!(!watch.believe(keystone, [2; 32], told, now + FAR_RIDE_WINDOW + Duration::from_millis(1)), "too late");
+        assert!(!watch.believe(keystone, [2; 32], told, seen), "never seen on a cart");
+        watch.saw_cart(at, seen);
+        assert!(!watch.believe(keystone, [7; 32], told, seen), "a tag the arch was not told with");
+        assert!(watch.believe(keystone, [2; 32], told, seen), "the real ride after two misses");
+        // The final security review, L5: the window is the host's ticks, 5 s of them, however late it is read.
+        assert!(watch.believe(keystone, [2; 32], told, seen + FAR_RIDE_WINDOW_TICKS), "five seconds of the host's ticks");
+        assert!(!watch.believe(keystone, [2; 32], told, seen + FAR_RIDE_WINDOW_TICKS + 1), "too late");
+        assert!(watch.believe(keystone, [2; 32], told, seen - 3), "a ride told before a later sighting");
     }
 }

@@ -1632,7 +1632,15 @@ fn rides_on(h: &mut Home, from: [u8; 32], to: [u8; 32]) {
     until(h, None, "the rider is asked to ride on", |s| s.far_ride_ask.open().is_some());
     {
         let s = &h.hg.state;
-        assert!(s.remote_client.is_some() && s.online_join.is_none() && s.transit.is_none(), "nothing left before the press");
+        // Still joined, nothing called and nothing under way. A rider who rode out of its own world still has
+        // that ride's Transit (its way home) here; what must not exist yet is the ride on's.
+        assert!(
+            s.remote_client.is_some()
+                && s.online_join.is_none()
+                && s.crossing.is_none()
+                && s.transit.as_ref().is_none_or(|t| t.far_host != persona_of(to)),
+            "nothing left before the press"
+        );
     }
     std::thread::sleep(gate_travel::FAR_RIDE_ARM + Duration::from_millis(50));
     painted_until(&mut h.hg.state, &[gate_travel::RIDE_ON]);

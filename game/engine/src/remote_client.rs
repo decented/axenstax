@@ -534,12 +534,17 @@ pub struct RemoteClient {
     /// yet taken by the game loop (`take_gate_entered`).
     /// The latest wins: a ride is acted on at the next frame boundary. Part of the connection. Native only:
     /// the web taster joins nobody (J4).
+    /// The final security review, L5: with the host tick of the last state update read before it.
     #[cfg(not(target_arch = "wasm32"))]
-    gate_entered: Option<crate::gates_wire::GateEnteredPacket>,
+    gate_entered: Option<(crate::gates_wire::GateEnteredPacket, u64)>,
     /// 2026-12 security review: what this client saw of its own cart rides, so a packet 84 is acted on
     /// only for a ride it made ([`crate::gate_travel::FarRideWatch`]). Per connection, as this client is.
     #[cfg(not(target_arch = "wasm32"))]
     far_ride_watch: crate::gate_travel::FarRideWatch,
+    /// The host tick of the last state update read (`StateUpdatePacket::tick`): what a packet 84 is stamped
+    /// with (the final security review, L5). Per connection.
+    #[cfg(not(target_arch = "wasm32"))]
+    last_state_tick: u64,
     /// Tier 3 S2 B5b (§7.4) — what this connection last saw of each Place for the player's own
     /// sign (`standing_show::SignMemory`). It is part of the connection: a reconnect starts it
     /// empty, so the first look at the first snapshot never toasts.
@@ -1112,6 +1117,8 @@ impl RemoteClient {
             gate_entered: None,
             #[cfg(not(target_arch = "wasm32"))]
             far_ride_watch: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            last_state_tick: 0,
             standing_sign: Default::default(),
             own_handle: None,
             keyless: req_keyless,
@@ -1232,6 +1239,8 @@ impl RemoteClient {
             gate_entered: None,
             #[cfg(not(target_arch = "wasm32"))]
             far_ride_watch: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            last_state_tick: 0,
             standing_sign: Default::default(),
             own_handle: None,
             keyless: false,
@@ -1439,6 +1448,10 @@ impl RemoteClient {
                             self.pending_peer_ropes.merge(clear.clone());
                         }
                         if let Ok(mut state) = decoded {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                self.last_state_tick = state.tick;
+                            }
                             // Deltas accumulate — see the pending_* field docs.
                             // Snapshot fields stay latest-wins via latest_state.
                             let deltas = crate::remote_entities::EntityDeltas::take_from(&mut state);
@@ -1973,7 +1986,7 @@ impl RemoteClient {
                     #[cfg(not(target_arch = "wasm32"))]
                     PacketType::GateEntered => {
                         if let Ok(packet) = protocol::safe_deserialize::<crate::gates_wire::GateEnteredPacket>(payload) {
-                            self.gate_entered = Some(packet);
+                            self.gate_entered = Some((packet, self.last_state_tick));
                         }
                     }
                     // Tier 3 S1 (§11.3): the answer to this client's Hearth window request. Only a
@@ -2570,10 +2583,14 @@ impl RemoteClient {
     /// Any other is dropped; a later real ride on the same connection is still handed on (fix round 2,
     /// R1-L3). A ride on leaves only on the player's press (`gate_travel::FarRideAsk`).
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn take_gate_entered(&mut self, now: web_time::Instant) -> Option<crate::gates_wire::GateEnteredPacket> {
-        let packet = self.gate_entered.take()?;
+    ///
+    /// The final security review, L5: "just now" is counted in the host's ticks (the tick of the update that
+    /// showed the seat on its cart against the tick of the last update read before packet 84), so a frame hitch
+    /// or a slow link does not drop an honest ride.
+    pub fn take_gate_entered(&mut self) -> Option<crate::gates_wire::GateEnteredPacket> {
+        let (packet, tick) = self.gate_entered.take()?;
         let told = self.remote_gates.tag_at(packet.keystone());
-        if self.far_ride_watch.believe(packet.keystone(), packet.dest_tag, told, now) {
+        if self.far_ride_watch.believe(packet.keystone(), packet.dest_tag, told, tick) {
             Some(packet)
         } else {
             log::warn!("gate: the host told of a ride at {:?} this client did not make; ignored", packet.keystone());
@@ -2581,18 +2598,19 @@ impl RemoteClient {
         }
     }
 
-    /// Seat 0 rides a cart the authority last put at `at` (the game loop reads it off the mirror each
-    /// state update): what [`RemoteClient::take_gate_entered`] needs to believe a ride.
+    /// Seat 0 rides a cart the authority put at `at` in the state update of host tick `tick` (the game loop
+    /// reads it off the mirror each state update): what [`RemoteClient::take_gate_entered`] needs to believe a
+    /// ride.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn saw_own_cart(&mut self, at: glam::Vec3, now: web_time::Instant) {
-        self.far_ride_watch.saw_cart(at, now);
+    pub(crate) fn saw_own_cart(&mut self, at: glam::Vec3, tick: u64) {
+        self.far_ride_watch.saw_cart(at, tick);
     }
 
     /// Tests (S12f): packet 84 as received and not yet taken, so a harness can read what the ride told. Also the
     /// scripted rider's event log (feature `scripted-rider`, never in a player build).
     #[cfg(all(any(test, feature = "scripted-rider"), not(target_arch = "wasm32")))]
     pub(crate) fn gate_entered_for_test(&self) -> Option<&crate::gates_wire::GateEnteredPacket> {
-        self.gate_entered.as_ref()
+        self.gate_entered.as_ref().map(|(packet, _)| packet)
     }
 
     /// The Places this server has told this client of (Tier 3 S1, §11.3).
@@ -3732,36 +3750,55 @@ mod tests {
             srv.send_to_client(&protocol::serialize_packet(PacketType::GateEntered, &packet));
             rc.poll();
         };
-        let now = web_time::Instant::now();
+        // The final security review, L5: a state update of host tick `tick`, read before what follows.
+        let update = |srv: &dyn ServerTransport, rc: &mut RemoteClient, tick: u64| {
+            let state = protocol::StateUpdatePacket { tick, ..Default::default() };
+            srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &state));
+            rc.poll();
+        };
+        let now = 0;
 
         // On foot: told the arch, then told of a ride it never made.
         let (srv, mut rc) = connected_client();
         tell(&*srv, &mut rc, tag);
         ride(&*srv, &mut rc, tag);
-        assert!(rc.take_gate_entered(now).is_none(), "a joiner on foot is not moved");
+        assert!(rc.take_gate_entered().is_none(), "a joiner on foot is not moved");
         // R1-L3: the miss spends nothing; a real ride later on this connection is handed on.
         rc.saw_own_cart(at_buffer, now);
         ride(&*srv, &mut rc, tag);
-        assert_eq!(rc.take_gate_entered(now).map(|p| p.keystone()), Some(keystone), "a real ride after a miss");
+        assert_eq!(rc.take_gate_entered().map(|p| p.keystone()), Some(keystone), "a real ride after a miss");
 
         // A cart far from the arch, or a tag the arch was not told with: not believed.
         let (srv, mut rc) = connected_client();
         tell(&*srv, &mut rc, tag);
         rc.saw_own_cart(at_buffer + glam::Vec3::new(20.0, 0.0, 0.0), now);
         ride(&*srv, &mut rc, tag);
-        assert!(rc.take_gate_entered(now).is_none(), "a cart elsewhere");
+        assert!(rc.take_gate_entered().is_none(), "a cart elsewhere");
         let (srv, mut rc) = connected_client();
         tell(&*srv, &mut rc, tag);
         rc.saw_own_cart(at_buffer, now);
         ride(&*srv, &mut rc, crate::gates_wire::dest_tag(&salt, &[0x78; 32]));
-        assert!(rc.take_gate_entered(now).is_none(), "a guessed tag the arch was not told with");
+        assert!(rc.take_gate_entered().is_none(), "a guessed tag the arch was not told with");
 
         // Control: just seen on a cart at the buffer, the arch told with the ride's tag.
         let (srv, mut rc) = connected_client();
         tell(&*srv, &mut rc, tag);
         rc.saw_own_cart(at_buffer, now);
         ride(&*srv, &mut rc, tag);
-        assert_eq!(rc.take_gate_entered(now + std::time::Duration::from_secs(1)).map(|p| p.keystone()), Some(keystone));
+        assert_eq!(rc.take_gate_entered().map(|p| p.keystone()), Some(keystone));
+
+        // L5: counted in the host's ticks: a ride told up to 5 s of them after the sighting is believed, however
+        // late it is read; one told later is not.
+        let (srv, mut rc) = connected_client();
+        tell(&*srv, &mut rc, tag);
+        update(&*srv, &mut rc, 500);
+        rc.saw_own_cart(at_buffer, 500);
+        update(&*srv, &mut rc, 500 + crate::gate_travel::FAR_RIDE_WINDOW_TICKS);
+        ride(&*srv, &mut rc, tag);
+        assert_eq!(rc.take_gate_entered().map(|p| p.keystone()), Some(keystone), "within the window");
+        update(&*srv, &mut rc, 501 + crate::gate_travel::FAR_RIDE_WINDOW_TICKS);
+        ride(&*srv, &mut rc, tag);
+        assert!(rc.take_gate_entered().is_none(), "past the window");
     }
 
     /// The block-change x's of the next `ClientInput` the server end holds.
