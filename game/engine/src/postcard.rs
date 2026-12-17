@@ -217,9 +217,10 @@ pub fn encode_png(rgba: &[u8], w: u32, h: u32, posterize_bits: u8) -> Option<Vec
     Some(png)
 }
 
-/// Decode a stored postcard to (width, height, RGBA).
+/// Decode a stored postcard to (width, height, RGBA), within `image_bounds` (the 2026-12 security review, B4:
+/// a stored postcard is read back from the browser's storage or a file, as on native).
 pub fn decode_png(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let img = image::load_from_memory(png).ok()?.to_rgba8();
+    let img = crate::image_bounds::decode(png).ok()?.to_rgba8();
     Some((img.width(), img.height(), img.into_raw()))
 }
 
@@ -745,6 +746,16 @@ mod tests {
         if let Some(v) = web_encode(&rgba, 1) {
             assert!(v.len() <= WEB_MAX_VALUE_CHARS);
         }
+    }
+
+    /// The 2026-12 security review (B4, the web half): a stored postcard is decoded within `image_bounds`, so a
+    /// file claiming a picture past its bounds is refused rather than decoded at any size.
+    #[test]
+    fn a_postcard_past_the_picture_bounds_is_not_decoded() {
+        let img = image::RgbImage::new(crate::image_bounds::MAX_SIDE + 1, 1);
+        let mut png = Vec::new();
+        img.write_with_encoder(image::codecs::png::PngEncoder::new(&mut png)).unwrap();
+        assert_eq!(decode_png(&png), None);
     }
 
     #[test]

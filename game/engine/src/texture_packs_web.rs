@@ -148,7 +148,8 @@ async fn fetch_decode(name: &str, desc: &WebPackDescriptor) -> Result<Applied, S
             }
         };
         let bytes = js_sys::Uint8Array::new(&val).to_vec();
-        match image::load_from_memory(&bytes) {
+        // The 2026-12 security review (B5): bounded as on native, so a crafted pack file can't claim a huge decode.
+        match crate::image_bounds::decode_strip(&bytes) {
             Ok(img) => {
                 let img = img.to_rgba8();
                 let (w, h) = img.dimensions();
