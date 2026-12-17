@@ -49,6 +49,7 @@ mod link;
 
 pub use error::Error;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use nostr::prelude::*;
@@ -178,6 +179,9 @@ struct PendingNostrConnect {
     secret: String,
     /// Remote signer pubkey, set once the handshake completes.
     remote_signer: OnceCell<PublicKey>,
+    /// Set once the handshake has seen a refusal (remembered, not final: [`ConnectWait`]), so a caller can
+    /// say so while the wait goes on ([`BunkerSession::signer_said_no`]).
+    said_no: AtomicBool,
 }
 
 impl BunkerSession {
@@ -269,6 +273,7 @@ impl BunkerSession {
                     relays: relay_urls,
                     secret,
                     remote_signer: OnceCell::new(),
+                    said_no: AtomicBool::new(false),
                 }),
                 timeout: opts.timeout,
                 original_uri: uri_string,
@@ -327,6 +332,13 @@ impl BunkerSession {
         self.signer_scoped
     }
 
+    /// For a `nostrconnect://` pairing still waiting: whether a reply refusing it has been seen. Such a
+    /// refusal is remembered, not final (anyone who sees the app key can send one), so the wait goes on and a
+    /// genuine scan still pairs; a caller can show that a signer said no meanwhile. `false` for other sessions.
+    pub fn signer_said_no(&self) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.said_no.load(Ordering::Relaxed))
+    }
+
     /// The ready rust-nostr client. For a `nostrconnect://` pairing the first call runs
     /// the client-initiated handshake (waits for the signer to scan + approve), then
     /// hands the discovered signer to rust-nostr as a secret-less `bunker://` session.
@@ -344,6 +356,7 @@ impl BunkerSession {
                             &pending.relays,
                             &pending.secret,
                             self.timeout,
+                            &pending.said_no,
                         )
                     })
                     .await?;
@@ -556,6 +569,11 @@ impl ConnectWait {
         }
     }
 
+    /// Whether a refusal has been seen (and is remembered for the timeout).
+    fn refused(&self) -> bool {
+        self.refusal.is_some()
+    }
+
     /// The error at the timeout: the last refusal seen, if any.
     fn timed_out(&self) -> Error {
         match &self.refusal {
@@ -586,6 +604,7 @@ async fn await_nostrconnect_handshake(
     relays: &[RelayUrl],
     secret: &str,
     timeout: Duration,
+    said_no: &AtomicBool,
 ) -> Result<PublicKey, Error> {
     let mut guard = PoolGuard(Some(RelayPool::default()));
     let pool = guard.0.clone().expect("pool just created");
@@ -613,6 +632,9 @@ async fn await_nostrconnect_handshake(
                     Ok(RelayPoolNotification::Event { event, .. }) => {
                         if let Some(remote) = seen.feed(&event, app_keys, secret) {
                             return Ok(remote);
+                        }
+                        if seen.refused() {
+                            said_no.store(true, Ordering::Relaxed);
                         }
                     }
                     Ok(_) | Err(RecvError::Lagged(_)) => continue,
@@ -907,8 +929,10 @@ mod tests {
         let secret = "0123456789abcdef0123456789abcdef";
         let mut wait = ConnectWait::default();
         assert!(matches!(wait.timed_out(), Error::Signer(m) if m.starts_with("timed out")));
+        assert!(!wait.refused());
         let refusal = reply_event(&Keys::generate(), &app.public_key(), r#"{"id":"x","error":"no\nthanks"}"#);
         assert_eq!(wait.feed(&refusal, &app, secret), None);
+        assert!(wait.refused(), "the refusal is remembered, so the wait can say so");
         assert!(matches!(wait.timed_out(), Error::Signer(m) if m == "signer refused the pairing: nothanks"));
     }
 

@@ -6662,7 +6662,11 @@ fn draw_signin_dialog(
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label("Waiting for your phone…");
+                            if native_signin::signer_said_no() {
+                                ui.label(native_signin::SIGNER_SAID_NO);
+                            } else {
+                                ui.label("Waiting for your phone…");
+                            }
                         });
                         ctx.request_repaint();
                     }

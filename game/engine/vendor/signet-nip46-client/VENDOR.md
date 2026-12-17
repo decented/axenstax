@@ -66,6 +66,13 @@ This is a **pinned, build-time mirror** of the canonical Forgesworn crate:
 > Run them in this directory with `cargo test`. This crate's `Cargo.lock` is a copy of the
 > engine's: `nostr-relay-pool` 0.44.1 is yanked on crates.io, and only a lockfile that
 > already names it lets the crate build on its own (the engine ignores this file).
+>
+> **Fifth divergence (2026-12-17) — saying a refusal while the wait goes on.** A refusal of a
+> `nostrconnect://` pairing is remembered, not final (anyone who sees the app key can send one),
+> so the QR stayed up with nothing said until the timeout. `BunkerSession::signer_said_no()` is
+> now `true` once the handshake has seen one, so the app can show that a signer said no while the
+> wait continues and a genuine scan still pairs. Test: `a_refusal_is_what_the_timeout_reports`.
+> Upstream with the others.
 
 ## Why vendored (not a path / git dependency)
 
