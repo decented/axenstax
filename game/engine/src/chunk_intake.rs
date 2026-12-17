@@ -390,6 +390,9 @@ impl ChunkIntake {
     /// a check is pending. After a forced mismatch a column is noted without a pending check, so a host that
     /// noted thousands of far columns and then changed one block in each used to have every one generated in a
     /// single frame. A column held but evicted is counted too (it may not generate): that only delays a step.
+    /// This applies in ordinary streaming as well, not only after a mismatch: when the server notes columns local
+    /// before this client has loaded them, a burst of changes in them is paced too, and every step behind the
+    /// cap (action receipts, fences, pack and quest results included) waits a frame in order, never dropped.
     pub fn plan_deltas_held(
         &mut self,
         chunks: Vec<(usize, StreamItem)>,
