@@ -2,7 +2,7 @@
 
 **Status:** CANON (design contract — sits above foundation specs)
 **Date:** 2026-06-09
-**Owner:** Staxolottle (worldbuilding) + Claude (structure)
+**Owner:** Staxolottle (worldbuilding)
 **Scope note:** Written in AxeNStax `docs/vision/` because AxeNStax is the live product
 and drives the canon. **Intended as Decented-platform canon** — promote to a
 platform-level doc once a second product consumes it. Glimkin is owned by the same

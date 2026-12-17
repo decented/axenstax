@@ -744,7 +744,7 @@ fn read_grapple(r: &mut Reader<'_>, sp: &mut ServerPlayer) -> Result<(), Malform
     Ok(())
 }
 
-/// S8g-2 fix round (Codex diff review, major 1) — the relations the server's own rope code keeps
+/// S8g-2 fix round (independent diff review, major 1) — the relations the server's own rope code keeps
 /// between a slot's fields, each of which reads on its own: refused when a slot breaks one, so a
 /// restored body is one a server could have left. `fence_body` starts an epoch at
 /// `last_input_tick + 1` and `last_input_tick` only rises, so an epoch never starts later. A rope

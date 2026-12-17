@@ -220,6 +220,5 @@ No changes to `block_shape.rs`, `save.rs`, `protocol.rs`, `cart.rs` movement, or
 
 ## Execution plan (agreed)
 
-Opus (this session) writes the spec + implementation plan and does the final diff
-review; a **Sonnet 5** subagent at `high` effort implements against this spec with
-`check.sh` as the gate. Fable not used (task is well-specified with a test gate).
+The session writes the spec + implementation plan and does the final diff
+review; a subagent implements against this spec with `check.sh` as the gate.

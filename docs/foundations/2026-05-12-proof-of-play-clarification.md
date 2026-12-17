@@ -3,7 +3,7 @@
 **Status**: Design clarification — drives spec edits to Spec 6 §2, Spec 8 §5, CLAUDE.md, marketing-and-branding. No engine code change required (Wave 13 ore blocks are *compatible* with this design; the missing piece is the chunk-stream obfuscation for buried ore, which is its own foundations brief if/when prioritised).
 **Date**: 2026-05-12
 **Trigger**: Cross-spec audit while answering "have you added diamonds?" surfaced a framing drift — the spec language ("Hash-on-Mine", "Bitcoin rewards on stone/deepslate") reads like the player is a commercial Bitcoin miner. Staxolottle clarified the actual design and the term branded for it.
-**Author bias**: Staxolottle (design call) + Claude (write-up).
+**Author bias**: Staxolottle (design call).
 
 ---
 

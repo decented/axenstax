@@ -1,5 +1,5 @@
 //! Tier 3 S6b-2 (Agent 1) — the authority's half of packet 86, `PlanUpload`: per-seat state and the frame gate
-//! that runs before any decode. Native only. Plan final §3.2 to §3.4, with the Codex recheck's two fixes:
+//! that runs before any decode. Native only. Plan final §3.2 to §3.4, with the recheck's two fixes:
 //!
 //! * **The sequence floor holds retired sequences only.** `retired_floor` is the highest seq retired (an upload
 //!   that ended, was cancelled, struck or retired at a freeze); `last_head_seq` is the highest head accepted, kept
@@ -399,7 +399,7 @@ mod tests {
 
     #[test]
     fn the_live_seqs_chunk_and_cancel_pass_the_floor() {
-        // Codex recheck blocker: after Head(7) is accepted, Chunk(7, 0) and Cancel(7) must reach their checks.
+        // recheck blocker: after Head(7) is accepted, Chunk(7, 0) and Cancel(7) must reach their checks.
         let mut s = UploadSeat::new(1, 0);
         assert_eq!(s.gate(&head(7), 1), Gate::Head);
         go_live(&mut s, 7);

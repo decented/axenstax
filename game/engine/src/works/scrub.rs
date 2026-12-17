@@ -1,4 +1,4 @@
-//! Tier 3 S9-1 fix round (the Codex diff review) — the one scrub of never-item stacks (`super::never_an_item`:
+//! Tier 3 S9-1 fix round (the independent diff review) — the one scrub of never-item stacks (`super::never_an_item`:
 //! the Work Plaque and the Ribbon) from everything a save stores. No path makes either an item (the wire decoder
 //! `inventory::item_from_ref` refuses both ids), so a stack of either can only come from a build before the fix or
 //! a hand-made file; wherever stored items are restored it is dropped: the one `world.dat` decoder every load and
@@ -207,7 +207,7 @@ mod tests {
         SavedVendor { x: 1, y: 64, z: 1, data }
     }
 
-    /// S9-1 recheck (Codex, Major) — a vendor offering planks for a Ribbon (only the dev build before the fix
+    /// S9-1 recheck (Major) — a vendor offering planks for a Ribbon (only the dev build before the fix
     /// could save one): clearing the request alone would leave the planks free for the taking. Either side of
     /// an offer being a never item drops the whole offer, so after a load nothing is handed out.
     #[test]
@@ -230,7 +230,7 @@ mod tests {
         assert!(crate::vendor::try_buy(kept, VendorMode::Barter, &policy, false, &buyer).is_ok(), "and still trades");
     }
 
-    /// S9-1 recheck (Codex, Minor) — a zero-count never-item stack is a removal too: the scrub counts what it
+    /// S9-1 recheck (Minor) — a zero-count never-item stack is a removal too: the scrub counts what it
     /// cleared by slot, so a receiver that writes the scrubbed save when anything was removed writes it here.
     #[test]
     fn a_zero_count_never_item_stack_counts_as_a_removal() {

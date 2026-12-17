@@ -511,7 +511,7 @@ fn garden_figures_from_before_the_step_are_cleared_when_it_begins() {
     assert!(r.planted.is_empty() && r.grown.is_empty(), "nothing from before counts");
 }
 
-// ── S9-6 carry-in (review s9-6-diff-codex; the builder's leftovers) ─────────────────────────
+// ── S9-6 carry-in (the S9-6 diff review; the builder's leftovers) ─────────────────────────
 
 /// Save `w` as `name`; open it in a `--no-lend` session (the Works asleep: the field carried, none in play), run
 /// `asleep` on that world and save it again; open it awake.

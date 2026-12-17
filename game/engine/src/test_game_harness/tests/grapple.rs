@@ -186,7 +186,7 @@ fn game_harness_grapple_cuts() {
     let _ = feet;
 }
 
-// ── Codex S8g-1 diff review (2026-12-03): pending presses and committed cuts ───────────────
+// ── S8g-1 diff review (2026-12-03): pending presses and committed cuts ───────────────
 
 /// Latch a fire on seat 0, as a press in play does (`frame_grapple`).
 fn latch_fire(hg: &mut HeadlessGame) {
@@ -405,7 +405,7 @@ fn game_harness_grapple_world_exit_lets_go() {
     assert!(!latched(&hg), "the exit dropped the press");
 }
 
-// ── Codex S8g-1 recheck (2026-12-03): presses across brief UI transitions ──────────────────
+// ── S8g-1 recheck (2026-12-03): presses across brief UI transitions ──────────────────
 
 /// Recheck N3: G and E on a zero-step frame, then Esc closes the inventory before the next
 /// frame (the real close, `esc_crafting`). The press was made as the inventory opened: it is
@@ -529,7 +529,7 @@ fn game_harness_grapple_a_second_seats_windows_hold_its_press() {
     assert!(hg.state.players[1].player.rope.is_some(), "the control press fires");
 }
 
-// ── Codex S8g-1 recheck 2 (2026-12-03): a raw press before its first frame ─────────────────
+// ── S8g-1 recheck 2 (2026-12-03): a raw press before its first frame ─────────────────
 
 /// Recheck 2: G pressed, then Esc pauses and Esc resumes, all before the next redraw. The press
 /// never reached a frame, so it was never latched: the raw key flag goes at the pause too, and
@@ -558,7 +558,7 @@ fn game_harness_grapple_a_raw_press_before_its_first_frame_does_not_survive_the_
     assert!(hg.state.players[0].player.rope.is_some(), "the control press fires");
 }
 
-/// Codex S8g-1 recheck 3 (minor): G tapped WHILE paused, then a resume before the next redraw.
+/// S8g-1 recheck 3 (minor): G tapped WHILE paused, then a resume before the next redraw.
 /// The tap came while the seat was out of play, so capturing the cursor again drops it.
 #[test]
 #[ignore = "needs a GPU adapter"]
@@ -583,7 +583,7 @@ fn game_harness_grapple_a_tap_while_paused_does_not_leak_through_the_resume() {
     assert!(hg.state.players[0].player.rope.is_some(), "the control tap fires");
 }
 
-/// Codex S8g-1 recheck 4 (minor): taking the cursor back on its own (the native focus
+/// S8g-1 recheck 4 (minor): taking the cursor back on its own (the native focus
 /// reconciliation) never drops a press made in play, keyboard or touch. A press made out of
 /// play never gets that far: the key handler refuses it then.
 #[test]

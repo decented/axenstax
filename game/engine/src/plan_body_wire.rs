@@ -3,7 +3,7 @@
 //!
 //! * Up, a [`PlanBodyRequest`]: the client's read number (strictly rising per connection), the plaque's cell, and
 //!   the design asked for when it is a Library's shelf being read. 17 bytes, or 49 with a design.
-//! * Up, a [`PlanBodyAck`] for each chunk the client has checked: the credit window (Codex review of B1 to B3,
+//! * Up, a [`PlanBodyAck`] for each chunk the client has checked: the credit window (independent review of B1 to B3,
 //!   fix 1). Six bytes, told apart from a request by its length.
 //! * Down, a [`PlanBodyReply`]: a [`PlanBodyReply::Head`] (the canonical unmarked copy's marker, the
 //!   host's price and the deflated length), then the body in [`PlanBodyReply::Chunk`]s of exactly

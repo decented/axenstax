@@ -83,7 +83,7 @@ pub fn state_of(w: &SavedWork) -> u8 {
 }
 
 /// The Works of Place `place` (its incarnation `incarnation`) as `viewer` (a participant key, or none) sees them.
-/// `visit` is a keyless joiner's visit token (S9-10a carry-in, Codex S9-9 minor 2): with no key, its own garland of
+/// `visit` is a keyless joiner's visit token (S9-10a carry-in, S9-9 minor 2): with no key, its own garland of
 /// this visit sets [`FLAG_YOU_GARLANDED`], as its plaque body already hides the button by it.
 pub fn place_works(world: &World, place: PlaceKey, incarnation: u32, viewer: Option<&WorkKey>, visit: Option<&crate::works::plaque::Giver>) -> [Option<WorkView>; WORKS_PER_PLACE] {
     let mut out = [None; WORKS_PER_PLACE];
@@ -301,12 +301,12 @@ impl WorkBody {
         self
     }
 
-    /// S9-10a carry-in (Codex S9-9 major 3) — the server's whole fit: [`Self::trimmed`], then, while the body is
+    /// S9-10a carry-in (S9-9 major 3) — the server's whole fit: [`Self::trimmed`], then, while the body is
     /// still past [`MAX_BODY_BYTES`], the last entry of the longer of the plaque's actionable lists (its received
     /// thanks, its people to thank) goes, and `keys` lose the slots behind it, so every slot sent still names the
     /// key it did. A legal full plaque (64 thanks, 64 people, every label at its cap) always fits once this returns.
     ///
-    /// S9 merge review (Codex minor 4) — when a list had to be cut, the opening `page` turns it: each list is rotated
+    /// S9 merge review (minor 4) — when a list had to be cut, the opening `page` turns it: each list is rotated
     /// (labels and keys together) by `page` pages of what fitted, so reopening the plaque shows the entries left out
     /// before. The same opening always shows the same page, so a refresh never moves a slot under the viewer.
     pub fn fitted(self, keys: &mut OfferKeys, page: u32) -> Self {
@@ -435,7 +435,7 @@ pub const FACES: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], 
 
 /// Is a joined view's `target` in reach (S9-9 piece 3): a Work Plaque within the Raise's 12 blocks of the plaque's
 /// centre (from `eye`), or with the body's `feet` within the Raise's 12 blocks of its Work's `stone` (S9 merge review,
-/// Codex major 2: so a raising-day window, which opens for anyone within 12 blocks of the stone, stands on any side
+/// Review major 2: so a raising-day window, which opens for anyone within 12 blocks of the stone, stands on any side
 /// of it, as a local seat's `PlaqueWindow.raising_day` reach does); anything else the container reach a chest uses.
 /// `server` reads the server's verdict (its slack).
 pub fn view_in_reach(target: WorkTarget, eye: glam::Vec3, feet: glam::Vec3, stone: Option<[i32; 3]>, server: bool) -> bool {
@@ -534,7 +534,7 @@ pub struct OpenWork {
     pub sent: Option<WorkBody>,
     pub sent_tick: u64,
     pub refreshed_tick: Option<u64>,
-    /// S9-10a carry-in (Codex S9-9 major 4) — the client closed the view while a typed op under it still waited in
+    /// S9-10a carry-in (S9-9 major 4) — the client closed the view while a typed op under it still waited in
     /// the seat's action queue: the offer stands for that op, nothing more is sent, and the view ends once no op
     /// under this opening waits.
     pub closing: bool,
@@ -883,7 +883,7 @@ mod tests {
         assert_eq!(text::<2>("héllo").as_str().unwrap(), "h", "never inside é");
     }
 
-    /// S9 merge review (Codex major 2): a raising day opens the plaque window for anyone within 12 blocks of the
+    /// S9 merge review (major 2): a raising day opens the plaque window for anyone within 12 blocks of the
     /// stone. The Lighthouse's plaque stands four blocks the other way, so a player 11.5 blocks out opposite it is
     /// 15.5 from the plaque: the window stands by the stone's reach, on the client and the server; past 12 (13 with
     /// the server's slack) from both it does not.
@@ -907,7 +907,7 @@ mod tests {
         assert!(!view_in_reach(WorkTarget::Ribbon([40, 80, 40]), eye(11.5), at(11.5), Some(stone), true));
     }
 
-    /// S9-10a carry-in (Codex S9-9 major 3): the worst legal plaque, every list full and every label at its cap, is
+    /// S9-10a carry-in (S9-9 major 3): the worst legal plaque, every list full and every label at its cap, is
     /// fitted under 8 KiB with its slots and their keys trimmed together, and the client takes it.
     #[test]
     fn a_full_plaque_with_every_label_at_its_cap_fits_with_its_slots() {
@@ -952,7 +952,7 @@ mod tests {
         assert_eq!(k.to.len(), 1);
     }
 
-    /// S9 merge review (Codex minor 4): a plaque cut to 8 KiB shows, over successive openings, every received
+    /// S9 merge review (minor 4): a plaque cut to 8 KiB shows, over successive openings, every received
     /// thanks and every person to thank; on each page every slot still names its own label and key, and the same
     /// opening always shows the same page.
     #[test]

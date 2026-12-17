@@ -171,7 +171,7 @@ impl Inbox {
 }
 
 impl crate::GameState {
-    /// Carrier fix (Codex Major 1) — a pack or quest flight can retire in
+    /// Carrier fix (review Major 1) — a pack or quest flight can retire in
     /// here, so a refill change held through it is settled at once, before
     /// any later tick spends from the window or any press reads its digest
     /// (`settle_held_auto_refill`).

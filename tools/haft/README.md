@@ -124,7 +124,7 @@ stay open.
 
 **Session-driven (the owner's preference, and no API key anywhere).**
 `tools/haft/session-join.sh '<room link>'` puts Haft in a room on KithMoot's
-`stdio` brain and lets a Claude Code session be his brain over a pair of pipes.
+`stdio` brain and lets a coding-agent session be his brain over a pair of pipes.
 Nothing is billed to a model key, nothing runs when nobody is home, and the
 model in the room is the same one you are already talking to. He answers at the
 speed the session notices, and goes quiet when it ends.

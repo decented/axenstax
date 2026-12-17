@@ -262,7 +262,7 @@ impl crate::GameState {
             let p = &mut self.players[0];
             p.player.pos = glam::Vec3::from(pos);
             p.player.velocity = glam::Vec3::ZERO;
-            // Tier 3 S8g (Codex S8g-1 diff review, major 4) — standing at the doorway is a
+            // Tier 3 S8g (S8g-1 diff review, major 4) — standing at the doorway is a
             // relocation: it lets go of a grapple rope here, so a failed save that keeps play
             // on the island never leaves the old rope on the moved body.
             p.let_go_grapple();

@@ -2,7 +2,7 @@
 
 **Date:** 2026-06-16
 **Status:** Approved (owner deferred remaining calls to recommendations, 2026-06-16)
-**Author:** Claude (Staxolottle directing)
+**Author:** Staxolottle (directing)
 
 ## Goal
 

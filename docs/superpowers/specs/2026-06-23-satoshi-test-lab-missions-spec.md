@@ -167,9 +167,9 @@ can glance at the lobby for the full list; Satoshi walks them through it in-worl
    generic kit so nothing blocks a mission.
 2. **Mission ordering** — fixed sequence, or Satoshi offers a menu? Default:
    sequence (pull-first), with "skip this one" always available.
-3. **Who authors `missions.json`** each build — Claude generates it from the
+3. **Who authors `missions.json`** each build — the build session generates it from the
    build's test sheet automatically (ties into daily-build-test), confirmed by
-   the owner. Default: Claude drafts, owner trims.
+   the owner. Default: the build session drafts, owner trims.
 
 ## 10. The honest guardrail
 

@@ -590,7 +590,7 @@ fn a_halo_answers_only_for_its_sources_incarnation() {
     assert!(w.places.halos.is_empty(), "and the rebuild gives the later Place no halo");
 }
 
-// ── S9-7 carry-in (Codex S9-7 review) ────────────────────────────────
+// ── S9-7 carry-in (S9-7 review) ────────────────────────────────
 
 /// Every stage Plan of the Lighthouse stands, cell for cell, at `STONE` (the finished stages, as the Build left them).
 fn stand_the_stage_plans(w: &mut World) {
@@ -848,7 +848,7 @@ fn hold_joined(w: &mut World, slot: usize, generation: u32, key: Option<[u8; 32]
     raise::hold_joined(w, slot, generation, STONE, CENTRE, key.map(person), tick)
 }
 
-/// S9-10a carry-in (Codex S9-9 major 2): a hold is taken or refreshed only from within 12 blocks of the stone, so
+/// S9-10a carry-in (S9-9 major 2): a hold is taken or refreshed only from within 12 blocks of the stone, so
 /// eight joiners from afar cannot fill the cap and lock out a player on site, and a hold refused from afar does not
 /// count after its body walks in without a fresh hold.
 #[test]

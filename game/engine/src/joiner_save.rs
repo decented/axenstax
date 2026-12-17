@@ -1909,7 +1909,7 @@ mod oc_tests {
         assert_eq!((back.health, back.hunger, back.spawn), (12.0, 5, [1.0, 70.0, 2.0]));
     }
 
-    /// Tier 3 S9-1 recheck (Codex, Major) — a record from the dev build before the never-item fix: a Work Plaque
+    /// Tier 3 S9-1 recheck (Major) — a record from the dev build before the never-item fix: a Work Plaque
     /// in an off-hand seed's off-hand (stone in its bag), and a Ribbon among a save's owed entries. The saved
     /// formats drop the never item and keep the record: the off-hand comes back empty (valid), the bag keeps its
     /// stone, and the debt keeps its other entries. (The wire's decoder still refuses either id outright.)

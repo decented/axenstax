@@ -2945,7 +2945,7 @@ impl GameState {
         self.input.cursor_captured = true;
     }
 
-    /// A key goes down. Tier 3 S8g (Codex S8g-1 rechecks 3 and 4): a grapple press made while
+    /// A key goes down. Tier 3 S8g (S8g-1 rechecks 3 and 4): a grapple press made while
     /// the seat is out of play (paused, a screen open, dead: `touch_suspended`, the same gate the
     /// touch buttons use) is refused here, where it is made, so no resume can let it through.
     /// Taking the cursor back clears nothing, so the native focus reconciliation never drops a
@@ -2962,13 +2962,13 @@ impl GameState {
         let _ = self.window.set_cursor_grab(CursorGrabMode::None);
         self.window.set_cursor_visible(true);
         self.input.cursor_captured = false;
-        // Tier 3 S8g (Codex S8g-1 recheck N3) — freeing the cursor (a screen, the pause, a lost
+        // Tier 3 S8g (S8g-1 recheck N3) — freeing the cursor (a screen, the pause, a lost
         // focus) drops the keyboard seat's pending grapple press at once, so a screen opened
         // and shut again between two frames never lets it through.
         if let Some(p) = self.players.first_mut() {
             p.grapple_edge = None;
         }
-        // And a press not yet latched (Codex S8g-1 recheck 2): G or the touch button pressed
+        // And a press not yet latched (S8g-1 recheck 2): G or the touch button pressed
         // since the last frame, before a pause and resume that both come before the next frame.
         self.input.grapple = false;
         self.touch.grapple_pressed = false;
@@ -2988,7 +2988,7 @@ impl GameState {
     }
 
     /// Pause play: free the cursor, show the pause buttons (never a stale "Your look" panel)
-    /// and drop every seat's pending grapple press (Tier 3 S8g, Codex S8g-1 recheck N3: an Esc
+    /// and drop every seat's pending grapple press (Tier 3 S8g, S8g-1 recheck N3: an Esc
     /// pause and an Esc resume both before the next frame let a press through). The one way in
     /// for Esc, Start, a lost controller and a frozen crafting window.
     pub(crate) fn pause_game(&mut self) {
@@ -3676,7 +3676,7 @@ impl ApplicationHandler for App {
                         state.p0_ui_modal_open(),
                     )
                 {
-                    // Tier 3 S8g (Codex S8g-1 recheck N3) — chat takes the keyboard seat's
+                    // Tier 3 S8g (S8g-1 recheck N3) — chat takes the keyboard seat's
                     // input without freeing the cursor: its pending grapple press goes now.
                     if let Some(p) = state.players.first_mut() {
                         p.grapple_edge = None;

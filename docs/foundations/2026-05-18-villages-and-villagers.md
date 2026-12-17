@@ -2,7 +2,7 @@
 
 **Status:** READY TO BUILD (Phase 1 — foundation spec only)
 **Date:** 2026-05-18
-**Author:** Staxolottle (design) + Claude (implementation)
+**Author:** Staxolottle (design)
 **Vision parent:** [Player-Driven Economies — Long-Run](../vision/economies-long-run.md) §6.4 (T3 Raid Defence)
 **Sibling specs:** Spec 11/12 (Farming), Spec 17/18 (Campfire), forthcoming Vendor Block
 

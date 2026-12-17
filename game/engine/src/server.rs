@@ -3919,7 +3919,7 @@ impl GameServer {
     pub fn forget_released_joiners(&mut self) {
         let released = std::mem::take(&mut self.released_joiners);
         Self::forget_released_in(&mut self.ecs, &released);
-        // S9 merge review (Codex major 1) — and its Raise holds go: no departed lease fills the cap of eight.
+        // S9 merge review (major 1) — and its Raise holds go: no departed lease fills the cap of eight.
         crate::works::raise::release_departed(&mut self.world, &released);
     }
 

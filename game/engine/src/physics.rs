@@ -72,18 +72,18 @@ pub(crate) const FOOT_INSET: f32 = 1e-3;
 // slab's end onto the floor) is allowed, a whole block is not (Spec 05 §1, "Edge sneaking").
 const SNEAK_STEP_DOWN: f32 = 0.6;
 // How far above or below the feet a rail ramp's tilted surface may be and still be ridden
-// (`apply_ramp_ride`), and so still count as sneak support (Codex S8g-1 recheck, N2).
+// (`apply_ramp_ride`), and so still count as sneak support (S8g-1 recheck, N2).
 const RAMP_REACH: f32 = 1.1;
 
 /// Tier 3 S8g step 8 (Spec 05 §1.10) — the one tuning knob: how steeply a rope must hang to
 /// hold you, in degrees from the vertical. Fall damage counts the distance since the last
 /// support (§1.5), as ladders, vines and water reset it; a rope that hangs this steeply above
 /// you is such a support (owner call 3: a taut catch means no fall damage). A shallower rope
-/// mostly drags you sideways and does nothing to the fall (Codex S8g-1 recheck 4).
+/// mostly drags you sideways and does nothing to the fall (S8g-1 recheck 4).
 pub(crate) const ROPE_SUPPORT_MAX_ANGLE: f32 = 60.0;
 
 /// The margin (blocks) by which a supporting rope's anchor must lie outside the player's hitbox
-/// (Codex S8g-1 recheck 5: an anchor inside the body is no support).
+/// (S8g-1 recheck 5: an anchor inside the body is no support).
 const ROPE_ANCHOR_CLEARANCE: f32 = 0.1;
 
 /// Does a rope to `anchor` hang steeply enough over a body centred at `centre` to hold it: the
@@ -102,7 +102,7 @@ pub(crate) fn rope_hangs_steep(centre: Vec3, anchor: Vec3) -> bool {
 /// anchor lies outside the hitbox by [`ROPE_ANCHOR_CLEARANCE`], and the segment from the hand
 /// (the rope's attachment, not the eye: the firing ray can clear a block the rope passes
 /// through) to the anchor crosses no solid block, by the firing ray's own voxel walk, ignoring
-/// the anchor's block and the cell the body stands in (Codex S8g-1 recheck 5). The walk runs
+/// the anchor's block and the cell the body stands in (S8g-1 recheck 5). The walk runs
 /// last, only when the rest holds: at most the rope's length in cells.
 pub(crate) fn rope_supports(foot: Vec3, rope: &crate::grapple::Rope, world: &World, registry: &BlockRegistry) -> bool {
     let anchor = rope.anchor();
@@ -122,7 +122,7 @@ pub(crate) fn rope_supports(foot: Vec3, rope: &crate::grapple::Rope, world: &Wor
     let len = to.length();
     let (anchor_cell, body_cell) = (rope.cell.to_array(), foot.floor().as_ivec3().to_array());
     let dir = to / len.max(1e-6);
-    // Shape-aware (Codex S8g-1 recheck 6): a cell blocks only where the segment crosses one of
+    // Shape-aware (S8g-1 recheck 6): a cell blocks only where the segment crosses one of
     // its collision boxes (`World::collision_boxes_at`, the boxes the body collides with), so a
     // rope through the empty side of a wall, fence, pane or slab cell is clear. The cell below
     // is asked too, for a box taller than its cell (a wall or fence post). Unloaded cells block.
@@ -164,7 +164,7 @@ fn segment_crosses_box(origin: Vec3, dir: Vec3, len: f32, b: &crate::block_shape
 }
 
 
-/// The ramp ride's direction gate, shared with the sneak guard's ramp support (Codex S8g-1
+/// The ramp ride's direction gate, shared with the sneak guard's ramp support (S8g-1
 /// recheck 2: the guard counted a ramp the ride refuses). A body moving at `(vx, vz)` takes a
 /// ramp ascending `dir` only heading up or down its axis: `off_axis` (|sin| of the angle) at
 /// most [`RAMP_SIDE_TOLERANCE`]. A body standing still takes it.
@@ -398,7 +398,7 @@ impl Player {
 
         // S8g step 8: a rope still out that was taut, pulled the body UP and hung steeply above
         // it ([`rope_supports`]) supported it this step, like a ladder: the fall resets (owner
-        // call 3). Any other step it does nothing to the fall (Codex S8g-1 recheck 4).
+        // call 3). Any other step it does nothing to the fall (S8g-1 recheck 4).
         let supported = supported && self.rope.is_some();
         self.track_fall(pre_y, world, mode, supported);
     }
@@ -687,7 +687,7 @@ impl Player {
         // sneak-jump off a ledge is still allowed. support_y is the block directly
         // below the feet — reliable because Y-collision snaps pos.y to the block
         // top each tick.
-        // Tier 3 S8g-1 (Codex recheck N2): and through the short descent of an allowed step
+        // Tier 3 S8g-1 (recheck N2): and through the short descent of an allowed step
         // down, so the walk cannot carry the feet past a narrow lower foothold before they land.
         if input.sneak && (self.on_ground || self.in_sneak_descent(world, registry)) {
             self.ledge_guard(world, registry);
@@ -700,7 +700,7 @@ impl Player {
     /// #2 — the sneak ledge guard: zero each horizontal velocity component that would carry the
     /// whole hitbox off every supporting box (per axis, so you can still slide along an edge),
     /// then check the two together (an inner corner can keep a support under each axis alone and
-    /// none under both: Codex S8g-1 diff review, major 2; the smaller part goes).
+    /// none under both: S8g-1 diff review, major 2; the smaller part goes).
     ///
     /// Support is a collision box under the footprint whose top lies within
     /// [`SNEAK_STEP_DOWN`] below the feet: the box the feet stand on, so a bottom slab or a
@@ -734,7 +734,7 @@ impl Player {
     /// a collision box under the footprint whose top lies within
     /// [`SNEAK_STEP_DOWN`] below the feet, or a rail ramp under it whose tilted surface is within
     /// the ramp ride's reach ([`ramp_under`]; the track has no collision box, and the ride holds
-    /// the feet up to a block above the step: Codex S8g-1 recheck, N2), and only one the ride
+    /// the feet up to a block above the step: S8g-1 recheck, N2), and only one the ride
     /// would take at `heading`, the horizontal velocity (recheck 2: a side-on ramp is a wall).
     fn sneak_support(foot: f32, x: f32, z: f32, heading: (f32, f32), world: &World, registry: &BlockRegistry) -> bool {
         // The same footprint the ground test uses (`FOOT_INSET`): with the full half-width the
@@ -755,7 +755,7 @@ impl Player {
         on_box || ramp_under(world, [x0, x1, z0, z1], foot - RAMP_REACH, foot + RAMP_REACH, heading)
     }
 
-    /// Codex S8g-1 recheck N2 — is this sneaking body in the short descent of an allowed step
+    /// S8g-1 recheck N2 — is this sneaking body in the short descent of an allowed step
     /// down? Airborne, not rising, no taut rope (a slack rope attached is like none: recheck 2),
     /// not in water, fallen no more than
     /// [`SNEAK_STEP_DOWN`] since it last stood, and support already under the feet within that
@@ -855,7 +855,7 @@ impl Player {
             let pz1 = prev_pos.z + half_w - FOOT_INSET;
 
             if self.velocity.y < 0.0 {
-                // Falling — land on the highest box top beneath the feet. Codex S8g-1 diff
+                // Falling — land on the highest box top beneath the feet. S8g-1 diff
                 // review (blocker 2): the cells the foot CROSSED this sub-move are swept too
                 // (only the swept rule there), so a thin box at the bottom of a cell the foot
                 // passed (a trapdoor, a snow layer) is not skipped at speed.
@@ -973,7 +973,7 @@ impl Player {
                 let mut best_left = f32::INFINITY;
                 for by in min_y..=max_y {
                     for bz in min_z..=max_z {
-                        // Codex S8g-1 diff review (blocker 2): the cells the leading face
+                        // S8g-1 diff review (blocker 2): the cells the leading face
                         // CROSSED this sub-move too, for a box face it started short of (a door
                         // panel at the far side of a cell was skipped at rope speed).
                         for cx in (prev_edge.floor() as i32)..edge_x {
@@ -1214,7 +1214,7 @@ impl Player {
                 }
                 // A body standing still has no heading for the gate, so it only holds on a
                 // ramp it is already on (gravity has dipped it under the surface): it is never
-                // pulled DOWN onto one, through the edge of the block it stands on. Codex S8g-1
+                // pulled DOWN onto one, through the edge of the block it stands on. S8g-1
                 // recheck 2: a sneaker the guard stopped beside a side-on ramp a block below
                 // was dropped onto it the step it stood still.
                 if speed <= 1e-4 && surface < self.pos.y - LAND_EPS {
@@ -1229,7 +1229,7 @@ impl Player {
     }
 }
 
-/// Codex S8g-1 recheck N2 — is there a rail ramp (a TRACK with an ascend direction,
+/// S8g-1 recheck N2 — is there a rail ramp (a TRACK with an ascend direction,
 /// `rail::rail_ascend_dir`) in a cell under the footprint `[x0, x1, z0, z1]` whose tilted
 /// surface over the footprint (`ry + frac`, as `apply_ramp_ride` and `emit_ramp_rail` take it)
 /// comes within `lo..=hi`, and that the ride would take at `heading` ([`ramp_heading_ok`])? A flat
@@ -2408,7 +2408,7 @@ mod mode_tests {
         }
     }
 
-    /// Codex S8g-1 diff review (minor): the sneak guard finds the box the feet stand on, so a
+    /// S8g-1 diff review (minor): the sneak guard finds the box the feet stand on, so a
     /// bridge of bottom slabs (or the lower tread of stairs) over a drop can be walked while
     /// sneaking, and it still stops the body at the bridge's end and side. Before, the guard
     /// read the cell under the slab (`floor(y) - 1`), found air everywhere and froze the body.
@@ -2468,7 +2468,7 @@ mod mode_tests {
         assert!(p.pos.x > 4.0 && p.pos.y == 64.0, "stepped down half a block onto the floor: {}", p.pos);
     }
 
-    /// Codex S8g-1 diff review, major 2: an inner corner (supports at (x, z) = (0, 1) and
+    /// S8g-1 diff review, major 2: an inner corner (supports at (x, z) = (0, 1) and
     /// (1, 0)) walked diagonally while sneaking. Each axis alone keeps a support under the feet;
     /// the two together lose both, so the guard must check the combined endpoint too.
     #[test]
@@ -2490,7 +2490,7 @@ mod mode_tests {
         }
     }
 
-    /// Codex S8g-1 recheck N2: sneaking up and down a rail ramp travels. The track has no
+    /// S8g-1 recheck N2: sneaking up and down a rail ramp travels. The track has no
     /// collision box and the ramp holds the feet up to a block above the step, so support taken
     /// from collision boxes alone found none and the guard zeroed the walk.
     #[test]
@@ -2517,7 +2517,7 @@ mod mode_tests {
         assert!(p.pos.x < -0.5 && (p.pos.y - 65.0).abs() < 0.3, "sneaked down the ramp to the base: {}", p.pos);
     }
 
-    /// Codex S8g-1 recheck N2: sneaking diagonally off a bottom slab onto the corner of a lower
+    /// S8g-1 recheck N2: sneaking diagonally off a bottom slab onto the corner of a lower
     /// trapdoor (a half-block step down, allowed). The guard passes the step that leaves the
     /// slab (the trapdoor's corner is under the feet), and it must keep checking through the
     /// short descent, or the walk carries the feet past the trapdoor before they reach it and
@@ -2560,7 +2560,7 @@ mod mode_tests {
         assert_eq!(tried, 144);
     }
 
-    /// Codex S8g-1 recheck 2: a rail ramp approached side-on is no sneak support, as the ramp
+    /// S8g-1 recheck 2: a rail ramp approached side-on is no sneak support, as the ramp
     /// ride itself refuses it (one direction test for both). On stone at (0, 65, 0), sneaking
     /// towards +Z, with a ramp ascending +X at (0, 64, 1): before, the probe counted its tilted
     /// surface (about Y 64.95), the ride refused the perpendicular approach, and the body walked
@@ -2588,7 +2588,7 @@ mod mode_tests {
         assert!(p.pos.z > 0.9, "and walked to the edge (z {})", p.pos.z);
     }
 
-    /// Codex S8g-1 recheck 2 (N2 leftover): a slack rope attached is like no rope for the
+    /// S8g-1 recheck 2 (N2 leftover): a slack rope attached is like no rope for the
     /// short step down. The slab and lower trapdoor of
     /// `sneaking_off_a_slab_onto_a_narrow_lower_foothold_never_misses_it`, with a slack hook
     /// to a block high overhead (about 16 away on a 26 rope).

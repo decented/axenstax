@@ -2215,7 +2215,7 @@ Where the build differs from its plan:
 5. Any new read spends the seat's offer, including one answered `Busy` or `NotNow`.
 6. A new life ends a send or offer with `None { NotNow }`; a new connection drops it without a word.
 7. Protocol pins outside the slice's own tests (and the park goldens) moved to 111.
-8. The Codex review of B1 to B3 added: the two-chunk credit window with a 6-byte ack (owner, 2026-12-04, instead of
+8. The independent review of B1 to B3 added: the two-chunk credit window with a 6-byte ack (owner, 2026-12-04, instead of
    a Fray queue accessor, which stays later hardening and an owner call); the freeze keeping read numbers and
    buckets; a held refusal for the current read only; the WebSocket writer giving back a dropped frame's charge; a
    rebound plaque judged by canonical marker and a free quote rechecked each tick and at the take; and the encoded
@@ -2343,9 +2343,9 @@ kinds over 24 cells, the Lamp room 13 x 13 x 8 at [-6, 32, -6] raised by 4 hands
 
 #### The S9 plan (final, 2026-12-03)
 
-Final revision of `s9-plan-v2.md` after the second and last Codex plan review (`reviews/s9-plan-codex-2.md`:
+Final revision of `s9-plan-v2.md` after the second and last independent plan review (in `axenstax-internal/work/tier3/reviews/`:
 9 PARTLY / 1 NOT RESOLVED among the round-1 items, 3 new blockers, 4 code checks, 1 minor; REVISE FIRST). Round 1
-is `reviews/s9-plan-codex.md`. Planning only: no code changed. Code read at `journey-spec` **fe7fdbcf** (worktree
+is the first one, in the same folder. Planning only: no code changed. Code read at `journey-spec` **fe7fdbcf** (worktree
 `.claude/worktrees/journey-spec`), the commit round 2 reviewed. Paths are under `game/engine/src/` unless stated.
 Spec W = `docs/superpowers/specs/2026-11-15-living-world-tier3-works-and-blimp.md`, Spec T = `...-the-turn.md`.
 
@@ -3202,7 +3202,7 @@ limits (no joined Keystones or Stones, no joined start, hand-made believed until
 - Refresh the protocol-dependent park fixtures (`handover/live/park/tests.rs`) at each protocol change.
 - Runs: the GPU batch (about 12 names, `--ignored --test-threads=1`, in batches); clippy; wasm; filters `works places
   plan site_board save handover protocol tick_determinism copy_lint socket_lint`; the mutation set (each named recheck
-  deleted, its test red); `./check.sh` before main; Codex diff review.
+  deleted, its test red); `./check.sh` before main; independent diff review.
 
 **Estimate: about 19 build days** (S9-1 1.5 + S9-2 2.5 + S9-3 2 + S9-4 2.5 + S9-5 2 + S9-6 1.5 + S9-7 2 + S9-8 2 + S9-9 2
 + S9-10 1). **Local-first slice** (S9-1 to S9-8 and S9-10, shipping without S9-9) is about **17**. v2's 18.5 included

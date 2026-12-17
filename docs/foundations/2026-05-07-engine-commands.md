@@ -260,7 +260,7 @@ Game-loop tick (`game_loop.rs:60` area): if a `ChatAction::Submit(line)` came ba
 - `↑` / `↓` walks history.
 - Output log fades after 8s.
 - No clippy warnings introduced.
-- Manual smoke (Claude can do this in a headless playwright pass against the lobby): paste `T` keypress event, paste `/help`, press Enter, assert log contains "Available commands".
+- Manual smoke (an agent can do this in a headless playwright pass against the lobby): paste `T` keypress event, paste `/help`, press Enter, assert log contains "Available commands".
 
 ---
 
@@ -350,7 +350,7 @@ Each command gets a `#[cfg(test)] mod tests` block. Use a mock `CommandContext` 
 - `cargo test --bin axenstax-engine commands::builtins::` green.
 - `./check.sh` green.
 - WASM build green.
-- Manual playwright smoke (Claude): in single-player, type `/help` → see command list; `/time set night` → sun moves; `/gamemode creative` → flying enabled.
+- Manual playwright smoke (agent): in single-player, type `/help` → see command list; `/time set night` → sun moves; `/gamemode creative` → flying enabled.
 
 ---
 

@@ -2,7 +2,7 @@
 
 - **Date:** 2026-06-29 (updated 2026-06-30)
 - **Status:** Live — full wardrobe + in-Workshop painter shipped (2026-06-30)
-- **Authors:** Staxolottle (direction) + Claude (design)
+- **Authors:** Staxolottle (direction)
 - **Supersedes/extends:** the avatar cosmetics in `docs/superpowers/specs/2026-05-24-player-avatars-viewmodel-design.md`
 - **Spec maintenance:** per CLAUDE.md, this is the source of truth for the skin editor + wardrobe. Update it when the design changes or a bug reveals a wrong assumption.
 

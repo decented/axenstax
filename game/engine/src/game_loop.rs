@@ -5885,7 +5885,7 @@ impl super::GameState {
 
     /// Tier 3 S8g — is seat `pidx` in play for the grapple: its cursor captured, alive, not
     /// seated (S8b P3b: or seated on a blimp), and no screen, chat, the Workshop, the skin painter or the Director over it.
-    /// Read by the frame path when a press is latched AND by the step that takes it (Codex
+    /// Read by the frame path when a press is latched AND by the step that takes it (independent
     /// S8g-1 diff review, major 3: a screen opened later in the latching frame, after the
     /// frame check, must still drop the press before the next frame's step).
     pub(crate) fn grapple_in_play(&self, pidx: usize, cursor_captured: bool) -> bool {
@@ -5894,7 +5894,7 @@ impl super::GameState {
             && !p.combat.dead
             && (!p.seated() || self.blimp_seat(pidx))
             && !self.seat_modal_open(pidx)
-            // Every per-seat window (Codex S8g-1 recheck N3: a second seat's dispenser was
+            // Every per-seat window (S8g-1 recheck N3: a second seat's dispenser was
             // missing): containers, trades, boards, the bell, Plans, dialogue, the explorer.
             && !p.hud_dialog_open()
             && !(pidx == 0 && self.p0_ui_modal_open())
@@ -5905,9 +5905,9 @@ impl super::GameState {
 
     /// Tier 3 S8g — after a local window commit that can move the off-hand (a click, a swap,
     /// an open or a close of a screen or a container): a rope whose hook is no longer in the
-    /// off-hand lets go here, at the commit (Codex S8g-1 diff review, major 4: a swap out and
+    /// off-hand lets go here, at the commit (S8g-1 diff review, major 4: a swap out and
     /// back between two samples kept the rope).
-    /// A pending press goes too (Codex S8g-1 recheck N3: a fire latched before a swap out and
+    /// A pending press goes too (S8g-1 recheck N3: a fire latched before a swap out and
     /// back fired after it).
     pub(crate) fn grapple_hands_committed(&mut self, pidx: usize) {
         if !crate::grapple::is_hook(self.players[pidx].hands_items().1) {
@@ -5915,7 +5915,7 @@ impl super::GameState {
         }
     }
 
-    /// Tier 3 S8g (Codex S8g-1 recheck N3) — at the end of every frame, after its input and its
+    /// Tier 3 S8g (S8g-1 recheck N3) — at the end of every frame, after its input and its
     /// UI: a seat no longer in play (outside play mode, or a screen, chat, dialog or the
     /// Director over it) drops its pending grapple press here. A screen opened in the latching
     /// frame and shut again by a key before the next frame (G and E, then Esc) never lets the
@@ -5972,7 +5972,7 @@ impl super::GameState {
         // pt1124 (0.2.43) — pausing ends every spyglass look too.
         for pidx in 0..self.players.len() {
             self.end_spyglass_look(pidx);
-            // Tier 3 S8g (Codex S8g-1 diff review, major 3) — and drops a pending grapple
+            // Tier 3 S8g (S8g-1 diff review, major 3) — and drops a pending grapple
             // press: one from before the menu never fires after Resume.
             self.players[pidx].grapple_edge = None;
         }
@@ -8679,7 +8679,7 @@ impl super::GameState {
         for (i, intent) in intents.iter().enumerate() {
             if i >= self.players.len() { break; }
             let grapple_gate = self.grapple_gate(i);
-            // Tier 3 S8g (Codex S8g-1 diff review, major 3) — a press is taken only by a seat
+            // Tier 3 S8g (S8g-1 diff review, major 3) — a press is taken only by a seat
             // still in play at its step (a screen opened after the latching frame's check).
             let grapple_in_play = self.grapple_in_play(i, intent.cursor_captured);
             // Tier 3 S8g-2 (recheck major) — on a joined seat a fire press made after a local
@@ -9414,7 +9414,7 @@ impl super::GameState {
             // we only ever MOVE items (to a grave, to keep-inventory, or, as a
             // last resort, scatter); never destroy or charge.
             if self.players[i].combat.just_died {
-                // Tier 3 S8g (Codex S8g-1 diff review, major 4) — a death lets go of a grapple
+                // Tier 3 S8g (S8g-1 diff review, major 4) — a death lets go of a grapple
                 // rope in the tick that kills, however late in it (a landing after the step's
                 // physics), before any frame draws the body.
                 self.players[i].let_go_grapple();
@@ -10246,7 +10246,7 @@ impl super::GameState {
         if !matches!(self.mode, GameMode::Playing) {
             self.silence_ambience();
         }
-        // Tier 3 S8g (Codex S8g-1 recheck N3) — after the whole frame, its UI included.
+        // Tier 3 S8g (S8g-1 recheck N3) — after the whole frame, its UI included.
         self.grapple_frame_end();
     }
 
@@ -16753,7 +16753,7 @@ impl super::GameState {
                     .filter(|(t, _)| crate::riding::may_mount(&self.ecs, *t).is_ok())
                 {
                     self.players[pidx].riding = Some(target);
-                    // Tier 3 S8g — a seat lets go of a grapple rope at the acceptance (Codex
+                    // Tier 3 S8g — a seat lets go of a grapple rope at the acceptance (independent
                     // S8g-1 diff review, major 4), not at the next step's check.
                     self.players[pidx].let_go_grapple();
                     // `Ridden`, and a fresh ride (the Nostrich winds up from a stop).
@@ -19033,7 +19033,7 @@ impl super::GameState {
                             self.write_clock(7000, self.world_time_step);
                             self.players[pidx].spawn_pos = crate::item_actions::bed_spawn(pos);
                             // Tier 3 S8g — a night in bed lets go of a grapple rope, and drops a
-                            // press made in the same frame (Codex S8g-1 diff review, major 3).
+                            // press made in the same frame (S8g-1 diff review, major 3).
                             self.players[pidx].let_go_grapple();
                             let max = self.players[pidx].combat.max_health;
                             self.players[pidx].combat.heal(max);
@@ -27488,7 +27488,7 @@ impl super::GameState {
         crate::hearth_game::show_refused_stone_mills_from(self.remote_client.as_mut(), &mut self.toast, &self.world);
     }
 
-    /// Carrier fix (Codex Major 1) — a pack or quest flight can retire in
+    /// Carrier fix (review Major 1) — a pack or quest flight can retire in
     /// here, so a refill change held through it is settled at once, before
     /// any later tick spends from the window or any press reads its digest
     /// (`settle_held_auto_refill`).

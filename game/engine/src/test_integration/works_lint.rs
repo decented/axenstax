@@ -386,7 +386,7 @@ fn works_lint_fails_sockets_above_eight() {
     assert!(check_def(&w, &bundled_plans).unwrap_err().contains("at most"));
 }
 
-/// S9-1 fix round (Codex minor) — four Keystones asked at one repeated AIR cell would leave four placements at one
+/// S9-1 fix round (review minor) — four Keystones asked at one repeated AIR cell would leave four placements at one
 /// physical socket: the lint asks for distinct sockets.
 #[test]
 fn works_lint_fails_duplicate_socket() {
@@ -400,7 +400,7 @@ fn works_lint_fails_duplicate_socket() {
     assert!(check_def(&w, &bundled_plans).unwrap_err().contains("more than once"));
 }
 
-/// S9-1 recheck (Codex, Minor) — a socket is one physical cell for the whole Work (offsets are from the stone):
+/// S9-1 recheck (Minor) — a socket is one physical cell for the whole Work (offsets are from the stone):
 /// a second Keystones step, in the same stage or another, may not mark a cell an earlier step marked.
 #[test]
 fn works_lint_fails_a_socket_marked_by_two_steps() {
@@ -490,7 +490,7 @@ fn works_lint_fails_a_second_keystones_step() {
     assert!(check_def(&w, &bundled_plans).unwrap_err().contains("a second Keystones step"));
 }
 
-/// S9-7 carry-in (Codex blocker) — a lamp with nothing under it in the finished stages would drop at the next support
+/// S9-7 carry-in (review blocker) — a lamp with nothing under it in the finished stages would drop at the next support
 /// pass: the lint asks for the support its block needs.
 #[test]
 fn works_lint_fails_a_lamp_with_no_support() {

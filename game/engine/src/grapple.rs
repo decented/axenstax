@@ -80,7 +80,7 @@ impl Rope {
 /// Does the world hold the chunk column of `(x, z)` LIVE? An unloaded cell reads as air, which is
 /// no evidence, so it stops the ray as a miss and lets an anchor go. A column streamed out into
 /// the evicted store is not live either, though its blocks still read through for the sims
-/// (Codex S8g-1 diff review, major 5: an anchor in it was held on an invisible block).
+/// (S8g-1 diff review, major 5: an anchor in it was held on an invisible block).
 pub fn column_loaded(world: &World, x: i32, z: i32) -> bool {
     let (cx, cz) = (x.div_euclid(crate::chunk::CHUNK_SIZE as i32), z.div_euclid(crate::chunk::CHUNK_SIZE as i32));
     world.column_holds_blocks(cx, cz) && !world.is_column_evicted(cx, cz)
@@ -204,7 +204,7 @@ pub struct Constrained {
     pub taut: bool,
     /// A genuine catch: the rope took downward speed away (it held the body UP). Only this
     /// arrests a fall (owner call 3). A rope pulling the body down (an anchor below the hand, a
-    /// reel into the floor) is taut but no catch (Codex S8g-1 diff review, blocker 1).
+    /// reel into the floor) is taut but no catch (S8g-1 diff review, blocker 1).
     pub held_up: bool,
 }
 
@@ -214,7 +214,7 @@ pub struct Constrained {
 ///   `max(length, r - PULL_MAX)`, where `r` is where the hand starts. An endpoint beyond that is
 ///   moved back onto that sphere along its own radius (the change is along the rope only,
 ///   nothing sideways). So a swing never ends a step past its length and never gains energy on
-///   a neutral step (Codex review, major 1: removing only the outward part at the START let a
+///   a neutral step (independent review, major 1: removing only the outward part at the START let a
 ///   tangent step lengthen the radius, which the next step's pull then paid back as energy);
 ///   a stretched rope pulls the hand in at most [`PULL_MAX`] a step, and not at all when the
 ///   body is already moving in fast enough.
@@ -295,7 +295,7 @@ pub fn is_hook(item: Option<&crate::item::Item>) -> bool {
 
 /// A latched press, typed by what it meant when it was pressed: a fire (no rope out) or a
 /// let-go (a rope out). A let-go whose rope something else took first (a night in bed, a
-/// death, a seat) does nothing; it never comes back as a fire (Codex S8g-1 diff review, major 3).
+/// death, a seat) does nothing; it never comes back as a fire (S8g-1 diff review, major 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
     Fire,

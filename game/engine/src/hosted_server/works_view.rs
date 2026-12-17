@@ -217,7 +217,7 @@ impl HostedServer {
             self.close_work_view(i);
             return;
         };
-        // S9-10a carry-in (Codex S9-9 minor 1) — a replacement Work under a new Place incarnation is never shown
+        // S9-10a carry-in (S9-9 minor 1) — a replacement Work under a new Place incarnation is never shown
         // under the old opening (its buttons would fail the incarnation check): the opening closes, told once.
         if self.incarnation_moved(i, inc) {
             self.close_work_view(i);

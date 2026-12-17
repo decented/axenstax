@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Put Haft in a room and let a Claude Code session be his brain.
+# Put Haft in a room and let a coding-agent session be his brain.
 #
 # WHY THIS RATHER THAN AN API KEY
 #
@@ -8,7 +8,7 @@
 #   standing room nobody is watching.
 #
 #   This route is the owner's preference and is different in kind: no API key
-#   exists anywhere, and Haft's replies come from whatever Claude session is
+#   exists anywhere, and Haft's replies come from whatever agent session is
 #   driving him. Hand a session the room link, it runs this, and it speaks and
 #   listens through the pipes below. Nothing is billed to a key, nothing runs
 #   when nobody is home, and the model in the room is the same one you are

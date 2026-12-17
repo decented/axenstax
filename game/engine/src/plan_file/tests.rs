@@ -155,7 +155,7 @@ fn admission_refuses_an_unsound_body() {
     assert_eq!(unsound(&|p| p.kind = PlanKind::Art).map(|a| a.plan.kind), Ok(PlanKind::Art), "the kind stays");
 }
 
-/// S9-1 fix round (Codex major) — a Work Plaque or a Ribbon is never an item, so no Plan carries one: admission
+/// S9-1 fix round (review major) — a Work Plaque or a Ribbon is never an item, so no Plan carries one: admission
 /// strips both from a file's body (as capture leaves them out), and a body of nothing else is refused as unsound;
 /// an export writes the body without them.
 #[test]

@@ -475,7 +475,7 @@ fn a_strict_seats_typed_take_is_refused_and_the_seat_stays() {
     assert_eq!((out.accepted, ItemNote::from_wire(out.note)), (false, ItemNote::NotHere));
 }
 
-// ── Codex review of B1 to B3, fix 5: an equivalent replacement, whatever the tick order ──────────
+// ── Independent review of B1 to B3, fix 5: an equivalent replacement, whatever the tick order ──────────
 
 /// `typed_plan(1)` with another lineage hash: another kept body (another source marker), the same canonical copy.
 fn relineaged() -> crate::plan::PlanData {

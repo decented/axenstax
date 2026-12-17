@@ -212,7 +212,7 @@ fn a_free_block_standing_at_a_commissioned_cell_is_refunded_once() {
     assert_eq!(refunded, vec![(block::STONE, 1)], "the free block's unit comes back once; the paid block keeps its unit");
 }
 
-/// Tier 3 S9-1 recheck (Codex, item 1) — a saved Plan body holding a Ribbon cell (only the dev build before the
+/// Tier 3 S9-1 recheck (item 1) — a saved Plan body holding a Ribbon cell (only the dev build before the
 /// fix could save one reaches a commission without a Plan file's admission). The stamp skips the Ribbon cell, and
 /// neither the skipped-cell refund nor a refund of locked materials hands a Ribbon or a Work Plaque back
 /// (`works::never_an_item`, the shared skip).

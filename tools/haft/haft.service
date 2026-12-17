@@ -28,7 +28,7 @@
 # (docs/foundations/2026-09-05-world-chat.md §4.3 — an unowned agent in a
 # room with a child is an anonymous stranger with a language model attached,
 # and the whole point of the tier system is that there are no anonymous
-# strangers). It talks to Anthropic's API to answer, and to the room's
+# strangers). It talks to its model provider's API to answer, and to the room's
 # relays over TCP. It does not hold the room's traffic secret and cannot
 # remove anyone or close the room.
 #

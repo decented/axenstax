@@ -168,7 +168,7 @@ For repositories, documentation, developer-facing content.
 
 The logo kit under `docs/brand/logo/` (icon SVG, lockups, app icons, favicons)
 was produced in commit `7d60de8f` ("branding: Axe'n'Stax logo, favicons + PWA
-manifest") — AI-assisted design work (co-authored by Claude), not
+manifest") — AI-assisted design work, not
 hand-drawn from scratch. The specific image-generation model used for the
 source art isn't recorded against that commit; if exact model provenance is
 needed for a licence/attribution record, confirm with the owner before

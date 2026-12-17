@@ -1,5 +1,5 @@
 //! Tier 3 S9-3 — keys and the participant rule, the site, the pick, the stone window's holder, the works phase and
-//! its order, `--no-lend`, and the Site Board's derived row (plan §S9-3, §3; Codex round 2 B1, M7, New 1).
+//! its order, `--no-lend`, and the Site Board's derived row (plan §S9-3, §3; review round 2 B1, M7, New 1).
 
 use crate::authorship::AuthorKey;
 use crate::block::{self, BlockRegistry};

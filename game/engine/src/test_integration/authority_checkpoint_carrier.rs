@@ -49,7 +49,7 @@ fn checkpoint_of_a_quiet_joined_seat_still_succeeds() {
     h.server.checkpoint().expect("a quiet joined seat checkpoints");
 }
 
-/// Codex diff review blocker (N5): the gate refuses a fresh capture only. An
+/// Independent diff review blocker (N5): the gate refuses a fresh capture only. An
 /// image an older build wrote with a Plan in a joined seat must still restore
 /// (restore re-encodes the rebuilt state for its canonical-bytes check) and
 /// re-encode byte for byte, the seat and its Plan back as they were.
@@ -70,7 +70,7 @@ fn an_older_image_with_a_plan_in_a_joined_seat_restores_byte_for_byte() {
     assert!(matches!(seat.inventory.slot(4).map(|s| &s.item), Some(Item::Plan(_))), "with its Plan");
 }
 
-/// Codex diff review Major 3: a grant the safety valve forced onto the
+/// Independent diff review Major 3: a grant the safety valve forced onto the
 /// server's copy is still owed by the client, so the checkpoint is refused
 /// until the client reports it applied.
 #[test]

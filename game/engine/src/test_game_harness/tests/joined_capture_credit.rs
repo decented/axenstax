@@ -1,4 +1,4 @@
-//! Tier 3 S6b-2 fix F1 (Codex review blocker 1) — a joined Mirror seat confirms a capture through the
+//! Tier 3 S6b-2 fix F1 (independent review blocker 1) — a joined Mirror seat confirms a capture through the
 //! production client path (`GameState::confirm_capture`): the Plan in its bag is marked, the ordered
 //! `PlanMinted` parks the host's pending capture, and the client's file-form `Capture { mint_seq }` upload
 //! follows it, so the host's maker row names the joiner's key. Spec 04 §4.2k, Spec 08 §9.0.4.

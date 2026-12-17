@@ -709,7 +709,7 @@ fn a_server_of_pipe_protocol_1_says_ready_as_it_always_did_and_refuses_a_pass() 
     drop(joined);
 }
 
-/// Codex review of B1 to B3, fix 1: a peer's transport reports the pipe's shared queue (what every peer and the
+/// Independent review of B1 to B3, fix 1: a peer's transport reports the pipe's shared queue (what every peer and the
 /// Keep's own frames have queued and the Keep has not read), so Plan bodies are held at its headroom.
 #[test]
 fn a_peer_transport_reports_the_pipes_shared_queue() {

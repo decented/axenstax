@@ -328,7 +328,7 @@ pub fn refund_locked_materials(
 ) -> Vec<(BlockId, u32)> {
     let mut overflow = Vec::new();
     for &(id, count) in locked {
-        // Tier 3 S9-1 recheck (Codex) — a Work Plaque or a Ribbon is never an item (`works::never_an_item`, the
+        // Tier 3 S9-1 recheck — a Work Plaque or a Ribbon is never an item (`works::never_an_item`, the
         // shared skip): a refund hands none back, whatever a saved commission or Plan says.
         if count == 0 || crate::works::never_an_item(id) {
             continue;
@@ -740,7 +740,7 @@ pub fn process_builder_commissions(
                 crate::plan::spill_recovered(ecs, step.recovered);
                 // The cells it skipped (a claim, or someone else's work in a
                 // Commons) cost nothing: their materials go back to the commissioner.
-                // Tier 3 S9-1 recheck (Codex) — a skipped Work Plaque or Ribbon cell (a saved Plan from the dev
+                // Tier 3 S9-1 recheck — a skipped Work Plaque or Ribbon cell (a saved Plan from the dev
                 // build before the fix) cost nothing and is never an item: nothing comes back for it.
                 for block_id in step.skipped.into_iter().filter(|b| !crate::works::never_an_item(*b)) {
                     match skipped_materials.iter_mut().find(|(b, _)| *b == block_id) {

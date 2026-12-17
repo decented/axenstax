@@ -303,7 +303,7 @@ fn a_joined_raise_hold_is_served_lapses_and_lets_go_in_both_modes() {
     }
 }
 
-/// S9-10a carry-in (Codex S9-9 major 2): the server reads its own body's feet; from beyond 12 blocks a hold is
+/// S9-10a carry-in (S9-9 major 2): the server reads its own body's feet; from beyond 12 blocks a hold is
 /// refused `OutOfReach` and takes nothing, in both modes.
 #[test]
 fn a_joined_hold_from_beyond_twelve_blocks_is_refused_in_both_modes() {
@@ -332,7 +332,7 @@ fn a_joiner_raises_a_lighthouse_on_a_dedicated_server_by_its_hold() {
     }
 }
 
-/// S9 merge review (Codex major 1): eight joiners on site take holds through the keyed core the dispatcher calls and
+/// S9 merge review (major 1): eight joiners on site take holds through the keyed core the dispatcher calls and
 /// then leave by the real release path. Their leases go with them: a ninth joiner on site is accepted, in both modes,
 /// with the Raise still waiting (nothing left from the departed counts).
 #[test]
@@ -380,7 +380,7 @@ fn eight_departed_joiners_leave_no_hold_and_a_ninth_on_site_is_accepted() {
     }
 }
 
-/// S9 merge review (Codex major 2): a joiner 11.5 blocks from a raised Lighthouse's stone on the side opposite its
+/// S9 merge review (major 2): a joiner 11.5 blocks from a raised Lighthouse's stone on the side opposite its
 /// plaque (15.5 blocks from the plaque) opens the plaque window and is given a body, in both modes; past the Raise's
 /// reach of the stone (plus the server's slack) it is not.
 #[test]

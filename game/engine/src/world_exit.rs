@@ -820,7 +820,7 @@ impl crate::GameState {
         // The edge toasts and Satoshi's Place lines (T §11.4) end with the world too.
         self.place_edges.clear();
         for seat in &mut self.players {
-            // Tier 3 S8g (Codex S8g-1 diff review, major 4) — the hang ends with the world:
+            // Tier 3 S8g (S8g-1 diff review, major 4) — the hang ends with the world:
             // the retained seat keeps no rope and no pending press.
             seat.let_go_grapple();
             seat.struck_hostile_tick = None;

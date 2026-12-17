@@ -712,7 +712,7 @@ impl rustls::client::danger::ServerCertVerifier for PinnedCert {
 mod tests {
     use crate::hosted_server::{HostedServer, RemoteTransport};
 
-    /// Codex review of B1 to B3, fix 4: a socket that fails gives back the charge of the frame it failed on
+    /// Independent review of B1 to B3, fix 4: a socket that fails gives back the charge of the frame it failed on
     /// and of every frame still queued behind it, and a frame queued after it is refused (its charge given
     /// back by `send_to_client`), so the count is the bytes that can still be written: none.
     #[test]

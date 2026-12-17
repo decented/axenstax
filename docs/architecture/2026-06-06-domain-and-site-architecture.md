@@ -78,7 +78,7 @@ anything:**
 |---|---|---|
 | **Web page** (`learn.axenstax.com`, phone or desktop) | ~free | The companion *today*: open it on the phone they already signed in with, prop it beside the screen/TV. Needs only good phone-first CSS. |
 | **PDF / printout** | minimal | Repurposes the same markdown; reuses the existing docs print pattern (`/print/...` + `print-sheet.js`). Paper beside the screen. |
-| **External / BYO AI assistant** | ~free | Kid or parent asks their own ChatGPT/Claude/Gemini "how do I … in Axe'n'Stax" → it reads the markdown and guides them. See AI appendix §3. |
+| **External / BYO AI assistant** | ~free | Kid or parent asks their own an AI assistant "how do I … in Axe'n'Stax" → it reads the markdown and guides them. See AI appendix §3. |
 | **In-game Guide tab** (egui overlay) | moderate | The engine renders the *same markdown* natively (e.g. `egui_commonmark`), bundled with the build → offline, cross-platform, **no second device**. Open / read / close / play. (A real web page can't be embedded in the painted game canvas; the in-game UI is egui, not a browser. A web-only iframe-over-canvas hack exists but breaks on native.) |
 | **In-character NPC walkthrough** | north star | An in-world guide character. Real engineering + the AI-companion idea. Deferred. |
 
@@ -137,7 +137,7 @@ switched on when real installers ship:
 | `axenstax.com` = game login wall | `axenstax.com` = marketing; game → `play.axenstax.com` |
 | `axenstax.org` = marketing landing | `axenstax.org` = open-source project home (**new content needed**) |
 | `docs.axenstax.com` = wiki + tutorials + specs + internal, all in one nav | Splits 3 ways: reference → `wiki.axenstax.com`; tutorials → re-voiced as the guided journey on `learn.axenstax.com`; specs/ADRs/roadmap → `docs.axenstax.org` |
-| Internal / "Claude's working docs" publicly browsable | Drops to repo-only — off the public sites |
+| Internal / "the agent's working docs" publicly browsable | Drops to repo-only — off the public sites |
 | Native download under docs | Player client → `.com`; server/source → `.org` |
 
 Redirects to preserve so links don't rot:
@@ -246,7 +246,7 @@ coding agents.
 
 This is the cheapest and highest-leverage AI surface, and it's **near-term, not
 exploratory** (sharpened 2026-06-06). You don't build a chatbot — **the kid and
-the parent bring their own** (ChatGPT / Claude / Gemini on the phone already in
+the parent bring their own** (an AI assistant on the phone already in
 their hand from signing in). Your only job is to be the **best possible thing for
 that AI to read.** A kid says "go to learn.axenstax.com and tell me how to make a
 workbench" → the assistant reads the markdown and guides them. It's the

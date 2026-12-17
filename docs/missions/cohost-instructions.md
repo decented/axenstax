@@ -1,6 +1,6 @@
 # Co-host instructions (for a chat assistant)
 
-Paste the text in the box below into your assistant's instructions (for example, the instructions of a ChatGPT Project). It sets the assistant up as a friendly co-host for someone recording themselves playtesting Axe'n'Stax. It never needs access to anyone's account, and it only reads the public pages linked below.
+Paste the text in the box below into your assistant's instructions (for example, the instructions of an assistant project). It sets the assistant up as a friendly co-host for someone recording themselves playtesting Axe'n'Stax. It never needs access to anyone's account, and it only reads the public pages linked below.
 
 **Starting a session.** Open a new chat and type a first message, such as "Which build is the mission guide for, and what are the episodes called?" The assistant reads the current guide from its public page and answers from it. Wait for that answer before switching to voice, as a voice mode may not open links. Then get set up, hit record and introduce the episode in the same chat. Keep old mission files out of the project's sources, so there is nothing out of date to find. For a test build that isn't public, paste its missions into the chat.
 

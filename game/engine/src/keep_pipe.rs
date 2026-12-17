@@ -703,7 +703,7 @@ impl ServerTransport for PipeServerTransport {
         Some(self.binding)
     }
 
-    /// Codex review of B1 to B3, fix 1 — the pipe's own queue, shared by every peer and the server's frames:
+    /// Independent review of B1 to B3, fix 1 — the pipe's own queue, shared by every peer and the server's frames:
     /// Plan bodies are held at its headroom, so they never take a stalled Keep's pipe to its cap.
     fn queued_bytes(&self) -> Option<usize> {
         Some(self.out.queued_bytes())

@@ -909,7 +909,7 @@ impl super::GameState {
     /// this client doesn't hold is dropped (Phase B1 review): applying it
     /// would conjure a stray chunk that its own generation later skips — the
     /// push brings such columns whole.
-    /// Carrier fix (Codex Major 1) — a pack or quest flight can retire in
+    /// Carrier fix (review Major 1) — a pack or quest flight can retire in
     /// here, so a refill change held through it is settled at once, before
     /// any later tick spends from the window or any press reads its digest
     /// (`settle_held_auto_refill`).

@@ -489,7 +489,7 @@ fn game_harness_a_joiner_thanks_and_hangs_a_ribbon_at_the_plaque() {
     assert_eq!(work_row(&server.server.world, stone).ribbons, vec![(spot, person(OTHER))]);
 }
 
-/// S9 merge review (Codex minor 6) — a joiner thanks at the plaque and leaves the world (`GameState::leave_world`,
+/// S9 merge review (minor 6) — a joiner thanks at the plaque and leaves the world (`GameState::leave_world`,
 /// the real teardown) while the served thanks' body-bearing reply is in flight: the joined window and the client go
 /// with the visit, the server's view ends with the slot, and the thanks stands.
 #[test]

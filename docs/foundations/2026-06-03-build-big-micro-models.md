@@ -92,7 +92,7 @@ rigging — that is owner-inbox item **#19**, a separate future foundation doc, 
 
 ## Context pointers (verified against the tree 2026-06-03)
 
-- **Design authority:** `docs/backlog/owner-inbox.md` §#18 — the owner+Claude design
+- **Design authority:** `docs/backlog/owner-inbox.md` §#18 — the owner's design
   conversation this doc expands. Shares the schematic lineage with §#1/#2/#3 (paper-thin
   surface) and §#19 (animated authoring). The do-ocracy framing sits in
   `docs/vision/economies-long-run.md` §9 (Knowledge & Creator economy) + §9.4 (custom

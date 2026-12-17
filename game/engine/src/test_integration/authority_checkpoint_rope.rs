@@ -366,7 +366,7 @@ fn save_sidecar_export_never_carry_a_rope() {
     }
 }
 
-/// S8g-2 fix round (Codex diff review, major 1) — the checkpoint with its players record changed
+/// S8g-2 fix round (independent diff review, major 1) — the checkpoint with its players record changed
 /// by `edit` on the climber's slot, bound and resealed (the digests and the seal all vouch for
 /// it), restored. Every field still reads on its own; only the slot as a whole is impossible.
 fn restore_edited(
@@ -394,7 +394,7 @@ fn assert_restores(h: &TestHost, bytes: &[u8], slot: usize, what: &str, edit: im
     }
 }
 
-/// S8g-2 fix round (Codex diff review, major 1) — a restore refuses a rope or a fence the
+/// S8g-2 fix round (independent diff review, major 1) — a restore refuses a rope or a fence the
 /// server's own rope code could never have left: a rope on a dead body or a fenced one, on a body
 /// the server does not step, on a joiner with no hook in its copy's effective off-hand, or
 /// stretched past the break (`grapple::breaks`, the final rope check every tick ends with); and a
@@ -451,7 +451,7 @@ fn restore_refuses_a_rope_or_fence_no_server_could_hold() {
     });
 }
 
-/// S8g-2 fix round (Codex diff review, major 3, pre-existing) — step credit past the bank
+/// S8g-2 fix round (independent diff review, major 3, pre-existing) — step credit past the bank
 /// (`MAX_STEP_CREDIT`) is refused at restore, cleanly; the bank itself restores.
 #[test]
 fn restore_refuses_step_credit_past_the_bank() {
@@ -466,7 +466,7 @@ fn restore_refuses_step_credit_past_the_bank() {
     }
 }
 
-/// S8g-2 fix round (Codex diff review, major 3, defence in depth) — a body holding the most
+/// S8g-2 fix round (independent diff review, major 3, defence in depth) — a body holding the most
 /// credit a `u32` can hold steps without an overflow panic, and the bank is clamped.
 #[test]
 fn a_body_with_credit_at_u32_max_steps_without_overflow() {

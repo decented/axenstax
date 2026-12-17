@@ -506,7 +506,7 @@ fn server_queued_fires(hs: &HostedServer, slot: usize) -> usize {
     sp.pending_intent.iter().chain(sp.intent_queue.iter()).filter(|q| q.intent.grapple_fire).count()
 }
 
-/// S8g-2 fix round (Codex diff review, major 2) — the overflow in production. The host stalls
+/// S8g-2 fix round (independent diff review, major 2) — the overflow in production. The host stalls
 /// about a second while its joiner keeps stepping and sending, one input a step: twenty inputs
 /// wait in the slot's inbound queue, G pressed on the sixth. The host wakes and reads
 /// `MAX_PACKETS_PER_TICK` (10) a tick: the first tick admits ten and steps at most
@@ -569,7 +569,7 @@ fn a_host_stall_that_evicts_a_queued_fire_cancels_it_and_the_client_converges() 
     assert_eq!(j.body.rope, j.server_rope(&hs), "and on the client, the same rope");
 }
 
-/// S8g-2 fix round (Codex diff review, minor 2; plan §14 `mount_and_dismount_in_one_poll_fence_replay`)
+/// S8g-2 fix round (independent diff review, minor 2; plan §14 `mount_and_dismount_in_one_poll_fence_replay`)
 /// — a fire goes out, and before the server steps it the body is seated and set down again, two
 /// ticks the client hears in ONE poll (only the later update, unseated, two epochs on). The fire
 /// was authored for the old body: the server never runs it, the client's replay drops it, and

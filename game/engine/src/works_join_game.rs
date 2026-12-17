@@ -111,7 +111,7 @@ pub fn joined_outcome(body: &crate::works::plaque::WorkBody, offer: u32, outcome
 }
 
 /// The window's title for what it was opened on.
-/// S9-10a carry-in (Codex S9-9 major 4) — the toast for a refused joined Work op: a plaque op (`on_plaque`: the op
+/// S9-10a carry-in (S9-9 major 4) — the toast for a refused joined Work op: a plaque op (`on_plaque`: the op
 /// sent was one, `WorkItemOp::at_plaque`, whatever stands at its cell when the refusal lands) refused `LookAgain` says the plaque changed; any other note
 /// its own toast. A hold refused `LookAgain` (eight others hold) says nothing.
 pub fn work_note_toast(note: crate::item_actions::ItemNote, on_plaque: bool) -> Option<&'static str> {
@@ -520,7 +520,7 @@ mod tests {
     use crate::works_plaque_ui::PlaqueOutcome;
     use crate::works_wire::{text, WorkBody};
 
-    /// S9-10a carry-in (Codex S9-9 major 4): a refused plaque op's `LookAgain` reaches the joined player as a toast;
+    /// S9-10a carry-in (S9-9 major 4): a refused plaque op's `LookAgain` reaches the joined player as a toast;
     /// a hold's (eight others hold the stone) stays quiet; other notes keep their own toast.
     #[test]
     fn a_refused_plaque_op_says_look_again() {
@@ -530,7 +530,7 @@ mod tests {
         assert_eq!(work_note_toast(ItemNote::OutOfReach, false), Some("That's too far away."));
     }
 
-    /// S9 merge review (Codex minor 5): the toast is keyed to the op that was sent, never to what stands at its cell
+    /// S9 merge review (minor 5): the toast is keyed to the op that was sent, never to what stands at its cell
     /// when the refusal lands, so a stale thanks or Ribbon whose plaque has gone still says to look again.
     #[test]
     fn a_stale_plaque_op_whose_plaque_has_gone_still_says_look_again() {

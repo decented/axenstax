@@ -562,11 +562,11 @@ whole path, from arena to end card, is driven without a window by
 
 | Slice | Content | Rung |
 |---|---|---|
-| S1 | `bloom` module: §1 math, BloomField, region scan, mob census, probes, stages, creative floor, PlaceWentGrey; wired into `GameState::tick` (all client modes). Calibration tests for §1.2's bands. | build (sonnet) |
-| S2 | §2 colour, sound and life layer. | build (sonnet) |
-| S3 | §3 Feast and §4 Commons: blocks, recipes, shared use rule, authority wiring, layout and protocol bumps, bloom hooks, events. | build (sonnet), then **independent review** (saves + multiplayer) |
-| S4 | §6 Grey Quarry and the engine additions, lint, spec and authoring docs. | build (sonnet) |
-| S5 | §5 Tally and world bloom (F3 panel, settings switch, ConsoleSnapshot). | build (sonnet) |
+| S1 | `bloom` module: §1 math, BloomField, region scan, mob census, probes, stages, creative floor, PlaceWentGrey; wired into `GameState::tick` (all client modes). Calibration tests for §1.2's bands. | build |
+| S2 | §2 colour, sound and life layer. | build |
+| S3 | §3 Feast and §4 Commons: blocks, recipes, shared use rule, authority wiring, layout and protocol bumps, bloom hooks, events. | build, then **independent review** (saves + multiplayer) |
+| S4 | §6 Grey Quarry and the engine additions, lint, spec and authoring docs. | build |
+| S5 | §5 Tally and world bloom (F3 panel, settings switch, ConsoleSnapshot). | build |
 
 Every slice:
 - builds with its own `CARGO_TARGET_DIR` (never the shared main one), `CARGO_INCREMENTAL=0` and `TMPDIR` on the main disk, one cargo job at a time;

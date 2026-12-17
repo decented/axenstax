@@ -5385,7 +5385,7 @@ mod tests {
         }
     }
 
-    /// Codex diff review (Major 1, 2): a joined Mirror client with an empty
+    /// Independent diff review (Major 1, 2): a joined Mirror client with an empty
     /// kept pack open on both sides, auto-refill OFF on both copies, one stone
     /// in hotbar slot 0 and five in bag slot 10. Returns the steed's target.
     fn refill_retirement_fixture(tag: &str) -> (HeadlessGame, crate::hosted_server::HostedServer, usize, crate::container_window::ContainerTarget) {
@@ -5437,7 +5437,7 @@ mod tests {
         assert!(!hg.state.remote_client.as_ref().unwrap().pack_request_pending(), "network intake alone retired the Close");
     }
 
-    /// Codex diff review Major 1 + 2a: the held refill change is in effect
+    /// Independent diff review Major 1 + 2a: the held refill change is in effect
     /// the moment the flight retires, before the first simulation tick, so
     /// the next placement of the last stone in the selected slot refills it.
     #[test]
@@ -5457,7 +5457,7 @@ mod tests {
         assert_eq!(hg.state.players[0].inventory.slot(10), None);
     }
 
-    /// Codex diff review Major 2b/2c: retired by intake alone, then a
+    /// Independent diff review Major 2b/2c: retired by intake alone, then a
     /// digest-checked press (Open checks the digest; Close does not) through
     /// the real client entry point at once. The setting goes on the wire
     /// before the press, so the host judges equal windows: Accepted.
@@ -5476,7 +5476,7 @@ mod tests {
         assert!(server.server.players[slot].inventory.auto_refill, "the host copy took the setting");
     }
 
-    /// Codex diff review minor: the client guard on the production path
+    /// Independent diff review minor: the client guard on the production path
     /// (`GameState::apply_pack_result`), not a rig. A Mirror client holds 21
     /// bread the host's copy never saw. A drifted Close (no digest,
     /// `NormalisedAcceptedNoop`) and then a refused Open (`Updated`) each keep

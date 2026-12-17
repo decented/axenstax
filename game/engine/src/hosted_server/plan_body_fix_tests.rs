@@ -1,4 +1,4 @@
-//! Tier 3 S6b-1 — the Codex review of B1 to B3, fixes 1 (the credit window, the Keep pipe's queue), 2 (a freeze
+//! Tier 3 S6b-1 — the independent review of B1 to B3, fixes 1 (the credit window, the Keep pipe's queue), 2 (a freeze
 //! keeps each connection's read numbers and read bucket), 3 (a held refusal is the current read's) and 6 (the
 //! canonical encoding's size is known before it is built), on rig D. Fix 4 is in `ws_transport.rs`, fix 5 in
 //! `plan_take_tests.rs`.

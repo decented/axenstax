@@ -139,7 +139,7 @@ fn a_forced_mirror_or_strict_plaque_or_ribbon_placement_is_refused() {
             assert_eq!(j.server_cell(CELLS[0]).0, AIR, "{mode:?} {b}: the authority alone writes it");
             assert_eq!(j.client_cell(CELLS[0]).0, AIR, "{mode:?} {b}: the prediction is sent back");
             assert_eq!(j.ground(b), 0, "{mode:?} {b}: and no item of it appears");
-            // S9-1 recheck (Codex) — the refusal is the authority-only guard's (`Protected`), not an ordinary
+            // S9-1 recheck — the refusal is the authority-only guard's (`Protected`), not an ordinary
             // empty-hand one: the server's rule, asked with the block in the hand (as a copy that held it would),
             // still refuses it as protected, in both modes.
             let [x, y, z] = CELLS[0];
@@ -154,7 +154,7 @@ fn a_forced_mirror_or_strict_plaque_or_ribbon_placement_is_refused() {
 }
 
 
-/// S9-1 fix round (Codex blocker) — a Strict seat in a Creative world asks for a Work Plaque or a Ribbon: the
+/// S9-1 fix round (review blocker) — a Strict seat in a Creative world asks for a Work Plaque or a Ribbon: the
 /// stack does not decode (`inventory::item_from_ref`, the one chokepoint), so the give is refused as an
 /// unreadable stack, and neither copy of the window holds one.
 #[test]

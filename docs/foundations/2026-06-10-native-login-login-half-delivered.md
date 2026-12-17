@@ -161,4 +161,3 @@ Sign-in UI + fullscreen: `src/native_signin.rs`, `src/menu.rs`, `src/main.rs`,
 - **[[feedback_autonomy_to_playtest_boundary]]** — stopped cleanly at the
   live-bunker / device boundary, harnesses pointed to.
 
-🤖 Generated with [Claude Code](https://claude.com/claude-code)

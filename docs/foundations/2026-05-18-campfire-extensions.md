@@ -2,7 +2,7 @@
 
 **Status:** READY TO BUILD
 **Date:** 2026-05-18
-**Author:** Staxolottle (design) + Claude (implementation)
+**Author:** Staxolottle (design)
 **Parent:** Spec 17 — [Campfire](2026-05-18-campfire.md) (delivered)
 
 ## TL;DR

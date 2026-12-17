@@ -2,7 +2,7 @@
 
 **Date:** 2026-05-24
 **Status:** Approved (design) — ready for implementation plan
-**Author:** Claude (brainstormed with Staxolottle)
+**Author:** Staxolottle (brainstormed)
 
 This is **Spec 1 of 2**. Spec 2 — *Networked 3-Tier Spectator System* (Spec 04 §8) —
 builds on the avatar rendering delivered here and gets its own design + plan once

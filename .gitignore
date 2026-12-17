@@ -24,7 +24,7 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Local Claude Code session state
+# Local coding-agent session state
 .claude/
 
 # Environment

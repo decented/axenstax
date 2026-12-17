@@ -77,7 +77,7 @@ fn quest_mirror_drifted_unfit_grant_then_refused_is_one_stone() {
     assert_eq!(count(&rig.actor.inventory, &Item::Block(block::DIRT)), 35 * 64, "the client's own dirt is untouched");
 }
 
-/// Codex diff review minor: the quest twin of the accepted prefix with
+/// Independent diff review minor: the quest twin of the accepted prefix with
 /// deferred feedback. Windows agree when the Talk is built; then the client
 /// fills slot 0 (a change only it knows) and one stone is granted before the
 /// Talk is served. The client cannot fit the grant and reports it unfit after

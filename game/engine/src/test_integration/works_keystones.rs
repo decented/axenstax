@@ -1029,7 +1029,7 @@ fn a_handover_copy_carries_no_socket_seat_and_the_receiver_refuses_one() {
     assert_eq!(crate::works::save::check_neutral(&tampered), Err("a Work carries a working figure"), "a seat is refused");
 }
 
-// ── S9-5 carry-in (reviews/s9-5-fix-recheck-codex.md) ─────────────────────────────────────────
+// ── S9-5 carry-in (the S9-5 fix recheck) ─────────────────────────────────────────
 
 /// `row` refused by the decode, by the awake restore (the field starts empty) and by a table write to `w`'s row.
 fn refused_everywhere(w: &mut World, bad: &crate::works::state::SavedWork, why: &str) {

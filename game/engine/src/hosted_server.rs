@@ -3025,7 +3025,7 @@ impl HostedServer {
                 self.server.released_mounts.push(mount);
             }
         }
-        // S9 merge review (Codex major 1) — its Raise holds go now when the world is the authority's (a dedicated
+        // S9 merge review (major 1) — its Raise holds go now when the world is the authority's (a dedicated
         // server, or inside the lend window), and at the top of the next tick either way (`released_joiners`).
         if let Some(generation) = self.server.players.get(i).map(|sp| sp.attach_gen)
             && (!self.lends_host_world() || self.server.lent)

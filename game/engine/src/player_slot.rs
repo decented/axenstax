@@ -626,7 +626,7 @@ impl PlayerSlot {
     /// On a mount or cart: one in this client's own sim ([`Self::riding`])
     /// or, joined, the server's ([`Self::mirror_mount`]).
     /// Tier 3 S8g — let go of the grapple rope and drop a pending press, at the commit of a
-    /// transition that ends the hang (Codex S8g-1 diff review, major 4: cuts are committed at
+    /// transition that ends the hang (S8g-1 diff review, major 4: cuts are committed at
     /// the transition, not found by a later sample). Also hides the drawn hook's flight.
     pub fn let_go_grapple(&mut self) {
         // S8g-2 (plan §3.1) — a let-go with a rope out is owed to a joined seat's server.

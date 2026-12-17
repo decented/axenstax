@@ -255,7 +255,7 @@ pub struct WindowEvents {
     /// later `GrantUnfit` for it returns only overflow it never landed
     /// ([`return_unfit`]).
     last_canonical: u32,
-    /// Carrier fix (Codex Major 3) — the highest boundary the client has
+    /// Carrier fix (review Major 3) — the highest boundary the client has
     /// reported applying (`apply_through`, the personal fold). The valve can
     /// apply events past it to the server's copy (`last_applied`); the client
     /// still owes those ([`Self::has_unapplied`]). In memory only.
@@ -603,7 +603,7 @@ fn queue_unwatched(sp: &mut ServerPlayer, event: WindowEvent, now: u64) -> u32 {
 /// a packet's `events_applied`), oldest first, before that packet is
 /// processed. A number past the last sent applies all of them, and counts as
 /// the last sent: no event after it has been issued, so the client cannot
-/// have applied one (Codex carrier recheck: an unbounded report let
+/// have applied one (carrier recheck: an unbounded report let
 /// `client_through` cover a grant issued and valve-forced later).
 pub fn apply_through(sp: &mut ServerPlayer, acked: u32, now: u64) {
     let acked = acked.min(sp.window_events.last_sent);
@@ -1839,7 +1839,7 @@ mod tests {
         ItemStack::new_material(MaterialId::Bread, n)
     }
 
-    /// Codex diff review minor: the canonical fence's boundary. A grant
+    /// Independent diff review minor: the canonical fence's boundary. A grant
     /// numbered before an installed canonical window gives back nothing
     /// landed; one numbered after it (the next number) gives back what landed
     /// as before; a canonical window that was not installed is no fence.
@@ -1872,7 +1872,7 @@ mod tests {
         assert_eq!(return_unfit(&mut sp, grant, 4, 0), Some(bread(4)), "no fence");
     }
 
-    /// Codex diff review Major 3: the safety valve applies an overdue grant to
+    /// Independent diff review Major 3: the safety valve applies an overdue grant to
     /// the server's copy without the client's word. The client still owes its
     /// application, so `has_unapplied` stays true until the client reports a
     /// boundary at or past it.
@@ -1891,7 +1891,7 @@ mod tests {
         assert!(!sp.window_events.has_unapplied(), "the client reported it applied");
     }
 
-    /// Codex carrier recheck (new issue): a reported boundary past the last
+    /// carrier recheck (new issue): a reported boundary past the last
     /// event sent applies everything sent, but records no more than that. A
     /// grant sent afterwards and forced by the valve is still owed.
     #[test]

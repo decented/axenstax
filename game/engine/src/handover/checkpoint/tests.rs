@@ -2247,7 +2247,7 @@ fn a_handover_never_carries_a_kept_body_that_names_an_author() {
     }
 }
 
-/// Tier 3 S9-1 fix round (Codex major) — a received `world.dat` whose containers hold a Work Plaque or a Ribbon
+/// Tier 3 S9-1 fix round (review major) — a received `world.dat` whose containers hold a Work Plaque or a Ribbon
 /// (a sender from before the fix) lands without them: the receiver's one transform drops them before it writes
 /// the `received` and `working` copies (read here by the bounded decoder, which does not scrub), the stones beside
 /// them stay, and the receipt binds the scrubbed `world.dat` on resume.

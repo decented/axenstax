@@ -216,7 +216,7 @@ fn a_dispenser_tosses_a_keystone_and_a_foundation_stone_and_places_neither() {
     }
 }
 
-// ── S9-1 fix round (the Codex diff review) ──────────────────────────────────────────────────────────────────
+// ── S9-1 fix round (the independent diff review) ──────────────────────────────────────────────────────────────────
 
 use super::block_use::Rig;
 use crate::protocol;

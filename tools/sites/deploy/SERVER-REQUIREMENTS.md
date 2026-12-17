@@ -8,7 +8,7 @@ Pairs with the cutover steps in `README.md`. Decisions current as of 2026-06-06.
 - **Run:** the **seven FastAPI sites** + the **WASM game bundle** + **Caddy**. That's it.
 - **Need at build time:** Rust + trunk (WASM bundle), Python 3.11 + venv, `libudev-dev`.
 - **External (browser-side):** the Signet relay for sign-in; Primal's Blossom for cloud save.
-- **Do NOT spin up:** the voice server, Node/npm, or the Groq/OpenAI keys. **Removed.**
+- **Do NOT spin up:** the voice server, Node/npm, or the transcription API keys. **Removed.**
 
 ## Sites — all WANTED (not deferred)
 

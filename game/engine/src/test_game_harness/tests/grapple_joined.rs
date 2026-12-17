@@ -648,7 +648,7 @@ fn game_harness_grapple_strict_refused_on_no_lend_before_a_body() {
     assert_eq!(hs.server.players.len(), bodies, "and no body was made");
 }
 
-/// S8g-2 fix round (Codex diff review, major 2) — the overflow in production, through the real
+/// S8g-2 fix round (independent diff review, major 2) — the overflow in production, through the real
 /// client. The steady fixture above steps one to one; here the host stalls about a second while
 /// the client keeps stepping and sending (20 inputs, G taken by the sixth). The host wakes,
 /// admits them (`MAX_PACKETS_PER_TICK` a tick, more on a catch-up read) and its queue overflows:
@@ -704,7 +704,7 @@ fn game_harness_grapple_joined_host_stall_evicts_a_fire_and_the_client_converges
     j.hook_ceiling();
 }
 
-/// S8g-2 fix round (Codex diff review, minor 2; plan §14 `mount_and_dismount_in_one_poll_fence_replay`)
+/// S8g-2 fix round (independent diff review, minor 2; plan §14 `mount_and_dismount_in_one_poll_fence_replay`)
 /// — through the real client: a fire is sent, and before the server steps it the body is seated
 /// and set down again, two server ticks whose updates the client takes in ONE poll (the later,
 /// unseated, two epochs on). The old shot never runs on the server, the client's replay drops

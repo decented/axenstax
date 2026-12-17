@@ -46,7 +46,7 @@ pub(crate) const READS_DEEP: u32 = 6;
 /// ... and one back every this many ticks (10 s).
 pub(crate) const READ_REFILL_TICKS: u32 = 200;
 
-/// Codex review of B1 to B3, fix 1 — a seat's credit window: chunk bytes sent and not yet acked
+/// Independent review of B1 to B3, fix 1 — a seat's credit window: chunk bytes sent and not yet acked
 /// (`PlanBodyAck`). Two chunks (32 KiB): see the notes for the number.
 pub(crate) const PLAN_WINDOW_BYTES: usize = 2 * crate::plan_body_wire::CHUNK;
 
@@ -183,7 +183,7 @@ impl PlanBodies {
 /// inflates to and decodes) within `max_encoded`, and the deflated bytes (what the wire carries) within
 /// `max_deflated`.
 pub(crate) fn wire_blob(canonical: &crate::plan::PlanData, max_encoded: u64, max_deflated: u64) -> Option<Box<[u8]>> {
-    // Codex review of B1 to B3, fix 6: the size is known before the encoding is built (rebuilding a kept body's
+    // Independent review of B1 to B3, fix 6: the size is known before the encoding is built (rebuilding a kept body's
     // lineage can lengthen its names past the bound its kept body was within).
     if crate::plan_wash::encoded_len(canonical) > max_encoded {
         return None;
@@ -281,7 +281,7 @@ impl HostedServer {
         Still::Good
     }
 
-    /// [`Self::plan_still`], with a rebound plaque judged by its canonical copy (Codex review of B1 to B3, fix 5):
+    /// [`Self::plan_still`], with a rebound plaque judged by its canonical copy (independent review of B1 to B3, fix 5):
     /// a body of another lineage whose canonical copy has the quoted `marker` is the same Plan, so the read, send
     /// or offer goes on under the new source (returned); any other is `Changed`. The take judges the same way, so
     /// what a reader gets never depends on whether the host ticked between the rebuild and the take.
@@ -361,7 +361,7 @@ impl HostedServer {
 
     /// Answer read `seq` of slot `i` with `None { why }` now if its queue has room, else hold it. Only the seat's
     /// current read (its last read number) is held, one per seat: the refusal of a read a newer one superseded is
-    /// dropped and never replaces the current read's (Codex review of B1 to B3, fix 3).
+    /// dropped and never replaces the current read's (independent review of B1 to B3, fix 3).
     fn plan_refuse(&mut self, i: usize, seq: u32, why: NoBody) {
         let pkt = protocol::serialize_packet(PacketType::PlanBody, &PlanBodyReply::None { seq, why: why.to_wire() });
         let fits = self.plan_frame_fits(i, pkt.len());
@@ -409,7 +409,7 @@ impl HostedServer {
         self.plan_bodies.fifo.push_back(Read { slot: i, who, seq: req.seq, of, queued_at: now });
     }
 
-    /// Codex review of B1 to B3, fix 1, with both fix rounds — slot `i` acks a chunk (the client acks on receipt).
+    /// Independent review of B1 to B3, fix 1, with both fix rounds — slot `i` acks a chunk (the client acks on receipt).
     /// Acks are cumulative over the chunks this connection still owes, oldest first, whatever read they were and
     /// whether it has ended: an ack naming an owed chunk gives back the credit of it and of every chunk owed before
     /// it (a lost ack is covered by a later one, fix round 2); an ack naming no owed chunk (a repeat, another
@@ -726,7 +726,7 @@ impl HostedServer {
 
     /// §4.5 — the handover freeze: every read, send and offer is dropped, each told `NotNow` once (if its queue
     /// has room; the client's own timeout covers one that has not). Nothing of this follows the world. Each
-    /// connection's last read number and read bucket stay (Codex review of B1 to B3, fix 2): a handover that is
+    /// connection's last read number and read bucket stay (independent review of B1 to B3, fix 2): a handover that is
     /// aborted resumes the same connections, which may not reuse a read number or start with a full bucket.
     pub(super) fn freeze_plan_bodies(&mut self) {
         let bodies = &mut self.plan_bodies;

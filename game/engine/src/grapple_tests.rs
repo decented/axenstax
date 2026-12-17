@@ -263,7 +263,7 @@ fn slack_rope_moves_as_untethered_control() {
     }
 }
 
-/// The air rule (Codex S8g-1 diff review, major 1, replacing "remove the outward part at the
+/// The air rule (S8g-1 diff review, major 1, replacing "remove the outward part at the
 /// start"): the step's endpoint is held on the rope's sphere, moved back along its own radius
 /// (nothing sideways); inward motion is untouched; a tangent step never lengthens the rope.
 #[test]
@@ -852,7 +852,7 @@ fn route_frontier_backstop() {
     assert_eq!(p.rope, None);
 }
 
-// ── Codex S8g-1 diff review (2026-12-03): each test is the review's own scenario ───────────
+// ── S8g-1 diff review (2026-12-03): each test is the review's own scenario ───────────
 
 /// Review major 3 (the rule): a latched let-go whose rope something else took first (a night
 /// in bed, a death, a seat) does nothing; it never comes back as a fire. A fire latched while
@@ -1243,7 +1243,7 @@ fn an_evicted_edited_column_holds_no_anchor_and_takes_no_shot() {
     assert_eq!(fire(eye, Vec3::X, eye - Vec3::Y * 1.62, &w, &r), None, "a streamed-out column takes no shot");
 }
 
-// ── Fix round 2 (Codex S8g-1 recheck) ───────────────────────────────────────
+// ── Fix round 2 (S8g-1 recheck) ───────────────────────────────────────
 
 /// Recheck N1, the review's exact case: at terminal speed, feet at (0.5, 64.2, 0.5) over the
 /// stone top at Y 64, fire and reel at the west face of (3, 65, 0) (anchor (3, 65.5, 0.5)).
@@ -1332,7 +1332,7 @@ fn a_catch_keeps_an_already_queued_landing() {
 }
 
 
-// ── Fix round 3 (Codex S8g-1 recheck 2) ─────────────────────────────────────
+// ── Fix round 3 (S8g-1 recheck 2) ─────────────────────────────────────
 
 /// A west-face rope from feet at `x`, `above` the stone top at Y 64, at terminal speed with 40
 /// banked: fire and reel at the west face of (3, `wall_y`, 0), then `then` each step until it
@@ -1385,7 +1385,7 @@ fn a_closer_side_wall_pull_never_erases_a_lethal_fall() {
     }
 }
 
-/// Recheck 2 (medium): Codex's case, feet at (0.5, 65.0, 0.5), the wall at (3, 66, 0). Under
+/// Recheck 2 (medium): the review's case, feet at (0.5, 65.0, 0.5), the wall at (3, 66, 0). Under
 /// recheck 3's smooth rule nothing but a real drop ever adds to the bank, so Shift after the
 /// pull never adds damage: it keeps the share the pull left and pays out rope (the rope goes
 /// slack, so it brakes no more), never worse than no rope at all. Holding no key keeps the rope
@@ -1424,9 +1424,9 @@ fn a_supported_landing_step_is_reset() {
     assert!(b >= 20 && a == 0, "a steep, taut rope on the landing step: {a} vs {b}");
 }
 
-// ── Fix round 4 (Codex S8g-1 recheck 3): one smooth rule ───────────────────────────────────
+// ── Fix round 4 (S8g-1 recheck 3): one smooth rule ───────────────────────────────────
 
-/// Codex recheck 3's swing: from (23.4, 84, 0.5) on a ledge whose west edge is X 23, walk west
+/// recheck 3's swing: from (23.4, 84, 0.5) on a ledge whose west edge is X 23, walk west
 /// to the first airborne step, fire at the underside of (0, 86, 0) and hold no key. The swing
 /// comes down to the floor (top `floor_top`) taut and slow. Returns the landing damage, the
 /// most the rope was taut, and the untethered control's damage.
@@ -1494,7 +1494,7 @@ fn a_taut_swing_that_touches_down_slowly_takes_no_damage() {
 }
 
 
-// ── Fix round 5 (Codex S8g-1 recheck 4): a steep, taut rope supports the body ──────────────
+// ── Fix round 5 (S8g-1 recheck 4): a steep, taut rope supports the body ──────────────
 
 /// The angle in degrees between the line from the body's centre to the anchor and the vertical,
 /// and whether the anchor is above the centre. Worked out here, apart from the engine's rule.
@@ -1523,7 +1523,7 @@ fn checked_step(p: &mut Player, input: &PlayerIntent, c: &Camera, w: &World, r: 
     (fell, true)
 }
 
-/// Codex recheck 4's traces: drop from rest at (0.5, 110, 0.5) towards the floor at Y 64; on the
+/// recheck 4's traces: drop from rest at (0.5, 110, 0.5) towards the floor at Y 64; on the
 /// first step below Y 71, fire at the west face of (18, 77, 0); then `keys(step, body)` each step
 /// until the body lands. Every step is checked ([`checked_step`]). Returns the landing damage,
 /// the untethered control's, and how many steps were supported.
@@ -1679,9 +1679,9 @@ fn rope_supports_is_above_and_within_sixty_degrees() {
     assert!(!rope_supports(Vec3::ZERO, Vec3::ZERO), "no rope length, no support");
 }
 
-// ── Fix round 6 (Codex S8g-1 recheck 5): a rope must run clear and hang outside the body ───
+// ── Fix round 6 (S8g-1 recheck 5): a rope must run clear and hang outside the body ───
 
-/// Codex recheck 5: feet at `feet` (just above the stone top at Y 64), terminal speed, 40
+/// recheck 5: feet at `feet` (just above the stone top at Y 64), terminal speed, 40
 /// banked; fire at `face` of `cell` (after placing `blocks`), then fall on until both land.
 /// Returns the landing damage and the untethered control's.
 fn recheck5_shot(feet: Vec3, blocks: &[(IVec3, crate::block::BlockId)], cell: IVec3, face: u8) -> (u32, u32) {
@@ -1737,7 +1737,7 @@ fn an_anchor_inside_the_body_never_supports() {
     assert_eq!(hurt, control, "an anchor inside the body saved the fall");
 }
 
-// ── Fix round 7 (Codex S8g-1 recheck 6): the clearance walk sees shapes, not cells ──────────
+// ── Fix round 7 (S8g-1 recheck 6): the clearance walk sees shapes, not cells ──────────
 
 /// Recheck 6 (high): a rope through the EMPTY side of a lone cobblestone wall's cell is clear.
 /// Round 6's stone fixture with the wall at (1, 66, 0) in place of the stone, feet at

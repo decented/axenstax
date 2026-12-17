@@ -18,7 +18,7 @@ vanishing that limiter: a kid can point an LLM at the game and have it write the
 extension. That is a once-in-a-platform shift. AxeNStax's differentiator over
 Minecraft is not merely "open source = freedom to fork" — it's **designed for the
 freedom to mod with your LLM**. Some mods will one-shot; some will need a
-Cursor/Claude Code session. Either way the barrier is gone.
+Cursor-style AI coding session. Either way the barrier is gone.
 
 The risk that rides in with that opportunity is **fragmentation**. If the easiest
 thing for an LLM to do is fork the whole engine, the ecosystem splinters and the
@@ -83,7 +83,7 @@ An LLM only one-shots cleanly against a **small, stable, documented surface**:
 - Machine-readable API description (`llms.txt` / structured API doc).
 - Mod **manifest schema** + explicit **capability list**.
 - Fillable **scaffolds / templates** an LLM drops code into.
-- Worked examples spanning "one-shot in the browser" up to "Claude Code session".
+- Worked examples spanning "one-shot in the browser" up to "an AI coding session".
 
 Design so the *modded* path is what one-shots — forking the whole engine is
 *harder* for an LLM than filling a plugin template. **The friction gradient does

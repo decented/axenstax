@@ -212,7 +212,7 @@ fn game_harness_trials_island_doorway_launches_a_trial_and_comes_back_to_it() {
     assert!(matches!(hg.state.mode, GameMode::Menu(_)), "and stays in the lobby");
 }
 
-/// Tier 3 S8g-1, Codex diff review major 4: Play from a doorway stands the player at the
+/// Tier 3 S8g-1, independent diff review major 4: Play from a doorway stands the player at the
 /// doorway before the save. When that save fails, play stays on the island, and the grapple
 /// rope the player had out is let go at that relocation (not carried to the doorway).
 #[test]

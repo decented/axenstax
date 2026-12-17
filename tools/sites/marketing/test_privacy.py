@@ -92,7 +92,7 @@ def test_safety_page_says_a_great_works_plaque_names_who_helped():
     assert "A world does remember which signed-in player placed each block" in text
     assert "When a place raises a Great Work, its plaque names who helped" in text
     assert "never with a number" in text
-    # S9 merge review (Codex major 3): a hung Ribbon shows its giver's name to anyone who uses it, so the page
+    # S9 merge review (major 3): a hung Ribbon shows its giver's name to anyone who uses it, so the page
     # says so (`works::plaque::ribbon_text`), and never that only a plaque's opener sees a name.
     assert "a ribbon hung for a thanks names the player who gave it" in text
     assert "seen by anyone in that world who opens that plaque or uses that ribbon" in text
@@ -115,7 +115,7 @@ def test_privacy_page_discloses_the_great_works_plaque():
     start = text.index("Who helped raise a Great Work.")
     row = text[start:text.index("</li>", start)]
     assert "keeps their keys, not their names" in row
-    # S9 merge review (Codex major 3): a ribbon shows its giver's name too (`works::plaque::ribbon_text`).
+    # S9 merge review (major 3): a ribbon shows its giver's name too (`works::plaque::ribbon_text`).
     assert "Names are shown to anyone in that world who opens the plaque or uses a hung ribbon" in row
     assert "names are shown only to someone who opens" not in row
     assert "that player can hang a ribbon in the world that names who gave the thanks" in row

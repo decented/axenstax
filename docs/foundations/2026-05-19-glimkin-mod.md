@@ -2,7 +2,7 @@
 
 **Status:** READY TO BRAINSTORM (pre-build; engine prerequisites unwritten)
 **Date:** 2026-05-19
-**Author:** Staxolottle (design) + Claude (technical translation)
+**Author:** Staxolottle (design)
 **Vision parent:** [Player-Driven Economies — Long-Run](../vision/economies-long-run.md) §9.5 (Plugin / Mod Marketplace, T5+)
 **Sibling project:** [Glimkin](../../../Decented/Glimkin) — physical-NFC creature game (Decented platform)
 **Sibling specs:** Spec 1 §8 (Plugin Architecture), Spec 6 (Bitcoin / Charter), `2026-05-14-engine-signing-bridge.md`

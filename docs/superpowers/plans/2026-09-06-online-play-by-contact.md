@@ -31,10 +31,6 @@ Every task's requirements implicitly include this section.
   must never enter the tree (the OPSEC pre-commit hook rejects them).
 - **This laptop crashes when the CPU is maxed.** Every cargo command in this plan is written `CARGO_BUILD_JOBS=4 nice -n 10 cargo …`. Run **one at a time**. Never background two builds. Run `./check.sh` in the **foreground**.
 - **`core.filemode=false`.** Commits are path-restricted: `git add <paths> && git commit -m "…" -- <paths>`. Never `git add -A` or `git add .` (a concurrent agent shares this tree).
-- **Every commit message ends with this trailer line in the body:**
-  ```
-  Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
-  ```
 - **Concrete, not cards** (CLAUDE.md). Files stay under ~500 lines; anything temporary is marked `// BRIDGE: <what this becomes> — replace when <trigger>`.
 - **Never write the private Signet repo's name** anywhere in the tree — refer to its issues as "upstream Signet ticket 187" / "ticket 188". An OPSEC pre-commit hook rejects the literal name.
 
@@ -538,7 +534,6 @@ runtime pubkey, relay list, 16-byte bearer, expiry, world name. Pure and
 native-gated; the forbidden-symbol gate now proves it stays out of the web
 bundle.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/invite.rs game/engine/src/main.rs tools/smoke/forbidden-symbol.mjs
 ```
@@ -1099,7 +1094,6 @@ once by the player's Signet persona as a kind-30420 event carrying role=player.
 verify_structural now reads the role tag; absent still means server, so a
 server delegation can never be replayed as a player's and vice versa.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/runtime_identity.rs game/engine/src/server_identity/attestation.rs game/engine/src/main.rs
 ```
@@ -1583,7 +1577,6 @@ load_local_book() is now the union of the Kenspeckle export and the mirror;
 upsert never loosens a tier and keeps the earliest added_at. Tier gains serde
 (lowercase) but deliberately NOT Ord.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/comms.rs game/engine/src/contacts.rs
 ```
@@ -1943,7 +1936,6 @@ one-way recognition is hear-only in comms and is not a key to the house.
 Strangers get silence — only ProtocolMismatch and Full are ever answered.
 Named online_admission because admission.rs already means capacity.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/online_admission.rs game/engine/src/main.rs
 ```
@@ -2176,7 +2168,6 @@ npub only, never hex. The lead line is pinned by a unit test so it can't drift
 into discovery or social-network framing. draw_qr becomes pub(crate) so
 friends_ui reuses it rather than growing a second QR renderer.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/friends_ui.rs game/engine/src/menu.rs game/engine/src/main.rs
 ```
@@ -2629,7 +2620,6 @@ to the peer's. Everything that identifies a person, a world, or an address is
 inside the ciphertext — pinned by a test that greps the serialised event for
 the addresses, the persona and the session id.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/Cargo.toml game/engine/Cargo.lock game/engine/src/rendezvous game/engine/src/main.rs
 ```
@@ -3177,7 +3167,6 @@ attestation (must name the OUTER SIGNER as its runtime key), persona agreement,
 ±120s freshness, session-seen-once. Every failure is a silent drop at the call
 site — the host never answers a stranger.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/rendezvous/verify.rs
 ```
@@ -3739,7 +3728,6 @@ machine above this trait is testable with no network while still exercising the
 filter. The live worker holds one socket per relay, replays the standing
 subscription on reconnect, and backs off to 60s.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/rendezvous/relay_client.rs
 ```
@@ -4044,7 +4032,6 @@ an empty relay list rather than leaving online play silently impossible.
 Neither field enters preset detection — they are not GPU load. The panel says
 plainly that relays are setup-only and never carry the game.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/graphics_settings.rs game/engine/src/menu.rs
 ```
@@ -4548,7 +4535,6 @@ the v4 one must decode to 192.0.2.1:32853; the v6 path is checked by XOR-ing a
 known address in the test rather than by a hand-copied constant. Unknown
 attributes are skipped, which is what makes the real vectors parse.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/nat game/engine/src/main.rs
 ```
@@ -4925,7 +4911,6 @@ stun) and an unrecognised future kind sorts last rather than being dropped.
 Outbound IP is found by the routing-table trick, which picks the right
 interface on a multi-homed box; link-local and unique-local v6 are rejected.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/nat/candidates.rs
 ```
@@ -5210,7 +5195,6 @@ often than demanding a port. The lease is finite (2h) and renewed hourly, and
 removed when hosting stops — a game must not leave a permanent hole in
 somebody's router. A router that refuses is one fewer candidate, not an error.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/Cargo.toml game/engine/Cargo.lock game/engine/src/nat/upnp.rs
 ```
@@ -5578,7 +5562,6 @@ order with an 8s deadline. ConnectRace is pure — no sockets, no clock — so
 late failure can't undo a win" is a unit test rather than a hope. A race with
 no candidates fails at once instead of waiting out the deadline.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/nat/punch.rs
 ```
@@ -6177,7 +6160,6 @@ connect_to_server_on_socket punches, then races the candidates and reports the
 outcome on a channel. The TLS/QUIC configs and the datagram bridge loop are
 extracted so none of this is a second copy.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/network.rs game/engine/src/hosted_server.rs game/engine/src/remote_client.rs game/engine/src/test_integration/handshake.rs
 ```
@@ -6936,7 +6918,6 @@ both get SILENCE — asserted by checking the joiner's inbox is empty. An invite
 admission writes the new Kith contact, with the runtime key learned from the
 rendezvous, straight into the mirror.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/online_host.rs game/engine/src/runtime_identity.rs game/engine/src/main.rs
 ```
@@ -7645,7 +7626,6 @@ candidate, relay) and Americanisms — these four sentences are the whole of wha
 a child sees when this doesn't work. An answer from anybody but the host we
 called is ignored and the wait continues.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/online_join.rs game/engine/src/main.rs
 ```
@@ -8188,7 +8168,6 @@ admits_play rule), so the button never promises a refusal. The reachability line
 says places, not protocols, and carries no addresses. Add-a-friend takes an
 invite link or an npub and refuses hex with a reason.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/friends_ui.rs game/engine/src/menu.rs
 ```
@@ -8842,7 +8821,6 @@ blocking; the winning transport goes through the SAME authed handshake
 native_join_sign_driver already drives. The router mapping is renewed hourly and
 released when hosting stops.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/game_loop.rs game/engine/src/commands
 ```
@@ -9176,7 +9154,6 @@ both get silence that resolves into the "didn't answer" copy; a full world is
 explained; and an observer subscribed to both kinds sees no world name, no
 address, no persona, no bearer.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/src/test_integration
 ```
@@ -9487,7 +9464,6 @@ operate neither. The player page explains what the relays do and do not see, in
 words a kid can read. Test sheet covers the two-machine live path, including the
 one that must NOT happen — a retired bearer being told it expired.
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- docs/player-guide/play-with-a-friend-online.md docs/player-guide/index.md docs/test-sheets/2026-09-06-online-play.md docs/spec/04-networking.md docs/operators/host-overview.md docs/foundations/README.md tools/sites/wiki/app.py CLAUDE.md
 ```
@@ -9551,7 +9527,6 @@ step and the download page advertised the wrong version for four days.
 git add game/engine/Cargo.toml game/engine/Cargo.lock tools/packaging/packager.toml && git commit -m "$(cat <<'EOF'
 chore(release): v0.2.25 — online play by contact
 
-Claude-Session: https://claude.ai/code/session_011gW6q5QFBTbF1BNMHiayce
 EOF
 )" -- game/engine/Cargo.toml game/engine/Cargo.lock tools/packaging/packager.toml
 ```

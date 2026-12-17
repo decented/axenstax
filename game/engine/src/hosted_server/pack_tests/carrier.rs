@@ -335,7 +335,7 @@ fn checkpoint_refuses_a_seat_with_an_open_carrier() {
     rig.apply(&deposited);
 }
 
-/// Codex carrier recheck (new issue), through the real legacy ingress: a
+/// carrier recheck (new issue), through the real legacy ingress: a
 /// window op reporting a boundary past every event sent must not let a later
 /// valve-forced grant pass the checkpoint before the client reports it. (Kept
 /// here, not in `test_integration/authority_checkpoint_carrier.rs`, because
@@ -386,7 +386,7 @@ fn refill_change_ordered_before_a_press_in_one_frame_is_done() {
     assert_eq!(rig.hs.server.players[rig.joiner.i].inventory.auto_refill, on);
 }
 
-/// Codex diff review minor: `Superseded` on a live path, not only in the
+/// Independent diff review minor: `Superseded` on a live path, not only in the
 /// matrix. A press built on a base before the join `Replace` is superseded
 /// on the current life; Mirror installs nothing and the server's queued
 /// canonical event is marked not installed, so neither copy moves.

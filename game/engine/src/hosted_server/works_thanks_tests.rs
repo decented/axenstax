@@ -191,7 +191,7 @@ fn a_stale_offer_after_a_wash_or_restore_answers_look_again() {
     }
 }
 
-/// S9-10a carry-in (Codex S9-9 minor 3): a served thanks' body-bearing reply is in flight when the seat dies (the
+/// S9-10a carry-in (S9-9 minor 3): a served thanks' body-bearing reply is in flight when the seat dies (the
 /// server's own view lifecycle closes it and says so once) or its world changes (the client's window closes as a
 /// world change closes it); arriving after, it attaches nothing.
 #[test]
@@ -215,7 +215,7 @@ fn a_thanks_reply_arriving_after_death_or_world_change_attaches_nothing() {
         assert!(j.rc.work_target().is_none() && j.rc.work_body().is_none(), "{mode:?}: the body arrived, then the close; no window");
         assert_eq!(thanks_from(&j, GIVER), 1, "{mode:?}: the thanks itself stands");
 
-        // A world change (S9 merge review, Codex minor 6): the client leaves the world as `GameState::leave_world`
+        // A world change (S9 merge review, minor 6): the client leaves the world as `GameState::leave_world`
         // tears a joined session down (the client says `Disconnect` and is dropped, unread) while the served
         // thanks' body-bearing reply is in flight. The server ends the view with the slot and sends nothing more;
         // the GPU twin `game_harness_a_joined_world_change_with_a_thanks_reply_in_flight_attaches_nothing` drives
@@ -246,7 +246,7 @@ fn a_thanks_reply_arriving_after_death_or_world_change_attaches_nothing() {
     }
 }
 
-/// S9-10a carry-in (Codex S9-9 major 4): a Strict `HangRibbon` queued behind a spent item budget keeps the view it
+/// S9-10a carry-in (S9-9 major 4): a Strict `HangRibbon` queued behind a spent item budget keeps the view it
 /// was made under past the client's `Close` at the next sync, is judged on it and hangs; the view then ends.
 #[test]
 fn a_queued_strict_ribbon_keeps_its_view_past_the_close() {
@@ -270,7 +270,7 @@ fn a_queued_strict_ribbon_keeps_its_view_past_the_close() {
     assert!(j.rc.work_target().is_none(), "the client's window stays closed");
 }
 
-/// S9-10a carry-in (Codex S9-9 minor 1): a replacement Work under a new Place incarnation at the same plaque cell
+/// S9-10a carry-in (S9-9 minor 1): a replacement Work under a new Place incarnation at the same plaque cell
 /// closes the open opening (told once, `None`), never shows under it.
 #[test]
 fn a_new_incarnation_under_an_open_view_closes_the_opening() {

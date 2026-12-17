@@ -1,5 +1,5 @@
 //! Tier 3 S9-2 — `WorldSave` field 69 (`works`): its writers, its bounds and reservation, the washes at every
-//! copy that leaves the owner, and the restore order (plan §S9-2; Codex round 2 B2, B9, M1's stone line, M9 and
+//! copy that leaves the owner, and the restore order (plan §S9-2; review round 2 B2, B9, M1's stone line, M9 and
 //! the footer-84 minor).
 
 use super::plan_keep_save::{fresh, open_as, reopen, saved, write_saved};
@@ -984,7 +984,7 @@ fn no_saved_field_carries_a_number_about_a_person() {
     for state::SavedSpill { anchor: _, lock: _ } in spills {}
 }
 
-// ── S9-2 fix round (reviews/s9-2-diff-codex.md) ─────────────────────
+// ── S9-2 fix round (the S9-2 diff review) ─────────────────────
 
 /// The room a table has left.
 fn room(t: &Works) -> u64 {

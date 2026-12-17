@@ -127,7 +127,7 @@ the deliberate sync window.
 > sync-flush remain the source of truth. Wide-screen lobby only (mirrors where the
 > Friends panel lived); narrow/mobile still uses `/bug`·`/idea`.
 | 6 | Sync integration (`cloud.js`) | edit | At stash-sync, after the world blob, call `mailbox.flush({signer, relay})` on the same signer + relay | `mailbox.js`, existing sync |
-| 7 | Thin dev reader + ledger (new local tool, e.g. `tools/feedback-reader/`) | ✓ | Subscribe to relay, decrypt reports with the **AxeNStax key**, write each to a **parseable local ledger** (id, persona npub, type, text, ts, status), and send NIP-17 replies it's handed. No triage logic of its own — triage is the Claude-assisted step below | AxeNStax secret key, relay, nip59 helper |
+| 7 | Thin dev reader + ledger (new local tool, e.g. `tools/feedback-reader/`) | ✓ | Subscribe to relay, decrypt reports with the **AxeNStax key**, write each to a **parseable local ledger** (id, persona npub, type, text, ts, status), and send NIP-17 replies it's handed. No triage logic of its own — triage is the agent-assisted step below | AxeNStax secret key, relay, nip59 helper |
 
 **Trust boundary:** component 7 holds the AxeNStax secret and therefore is **not** a
 public web page — it runs on a trusted machine (Staxolottle's). Confirmed (a).
@@ -151,7 +151,7 @@ public web page — it runs on a trusted machine (Staxolottle's). Confirmed (a).
 **Dev side**
 4. The reader subscribes for wraps to `AXENSTAX_NPUB` → decrypt with the AxeNStax key →
    append each report to the **parseable local ledger** (`status: new`). Triage is a
-   separate, on-demand Claude-assisted step (next section), not done by the reader. Replies
+   separate, on-demand agent-assisted step (next section), not done by the reader. Replies
    the triage step produces are handed back to the reader → wrapped to the kid's persona
    pubkey → published. (Reports are also readable/repliable in any modern Nostr DM client =
    the "native" half of *both*.)
@@ -220,9 +220,9 @@ minimum that proves the signing-at-sync loop.
 - **Screenshot-on-`P`** (carried over from the 2026-05-28 spec; add as a later phase).
 - **Player↔player messaging** (the primitive supports it; no second channel wired in v1).
 - **Automated LLM triage / dedup / priority board** (died with the voice-server). Triage is
-  now **Claude-assisted on demand, internal-only** (see the triage-workflow section) — a
+  now **agent-assisted on demand, internal-only** (see the triage-workflow section) — a
   human-in-the-loop session updating the local ledger, never an external system. Auto-dedup of
-  near-duplicate reports is deferred; Claude merges by eye at triage time.
+  near-duplicate reports is deferred; the triager merges by eye at triage time.
 - **Voice/audio capture** (text-first; Whisper went with the voice-server).
 - **Stash-mirrored outbox** (IndexedDB only in v1; mirror later if eviction bites).
 - **NIP-46 permission-grant ("pre-approved") UX** beyond consuming it if the bunker offers it.
@@ -236,7 +236,7 @@ minimum that proves the signing-at-sync loop.
 3. The dev reader (and a generic Nostr client) decrypt and display the reports.
 4. A dev reply is received, decrypted, and shown threaded in the lobby inbox on the next sync.
 5. With no capable signer, reports queue and the lobby explains why; nothing is lost.
-6. A Claude session can read the ledger (npub + handle + content), mark `new` reports
+6. An agent session can read the ledger (npub + handle + content), mark `new` reports
    `triaged` with an internal `verdict` (bug/idea/discard) — never filing to GitHub — and
    queue resolution replies that reach the kid on their next sync.
 7. `check.sh` green after the engine changes.

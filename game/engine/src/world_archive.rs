@@ -910,7 +910,7 @@ pub(crate) mod tests {
         assert_eq!(restored.writer, Some(crate::writing::Writer::Game));
     }
 
-    /// Tier 3 S9-1 fix round (Codex major) — a Work Plaque or a Ribbon is never an item: an export writes none
+    /// Tier 3 S9-1 fix round (review major) — a Work Plaque or a Ribbon is never an item: an export writes none
     /// that a save's containers hold (its `world.dat` is byte for byte the export of the save without them), and
     /// an import of a file that still carries them restores none; the stones beside them travel.
     #[test]
