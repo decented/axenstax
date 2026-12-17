@@ -24,7 +24,8 @@ pub const SYNC_NOW: &str = "Sync now";
 pub const DISCONNECT: &str = "Disconnect";
 pub const DISCONNECT_HINT: &str = "Also remove \"Axe'n'Stax\" in Signet.";
 pub const TRUNCATED: &str = "Your Signet list may be incomplete.";
-pub const STALE: &str = "Your Signet list is out of date, so it isn't used until it syncs.";
+/// A stale snapshot adds no Kin or Kith rows, but its blocks still apply (`book::book_part`).
+pub const STALE: &str = "Your Signet list is out of date. Until it syncs, only its blocks are used.";
 pub const REVOKED_NOTICE: &str = "Signet disconnected this game.";
 pub const UNREADABLE_SHORT: &str = "Your Signet contacts can't be read.";
 pub const UNREADABLE: &str =

@@ -138,10 +138,17 @@ pub fn unpack_world_for_import(
     crate::gates::scrub(&mut save.gates);
     // Tier 3 S9-2 — and no incoming person in the Works (field 69): washed as a fork washes it.
     crate::works::save::wash(&mut save.works, crate::works::save::Boundary::Import);
-    // An external file cannot vouch for a sign, even one marked as the game's.
-    // Trials reinstates its own signs from the local layout on each visit.
-    save.sign_writers.clear();
+    // An external file cannot vouch for a sign, even one marked as the game's: the mark stays only on
+    // words this build writes itself (the 2026-12 security review; a handover receive washes the same
+    // way). Trials reinstates its own signs from the local layout on each visit.
+    crate::world_export::book_writers::keep_vouched_game_marks(&mut save);
     crate::world_export::book_writers::wash_writers(&mut save);
+    // A waypoint's name is typed text with no writer on record: the markers come in under the game's
+    // own names (the 2026-12 security review). An exhibit's label comes in as it is (a gallery's
+    // labels are its point) and is shown as a Plan's name is (`display_text::typed_label`).
+    crate::waypoint::rename_for_import(&mut save.waypoints);
+    // A scenario's names are text too: a resumable one comes in only as this build ships it.
+    meta.scenario_def = meta.scenario_def.filter(|json| crate::scenario::is_builtin_def_json(json));
     Ok((meta, save, images))
 }
 
@@ -803,6 +810,58 @@ pub(crate) mod tests {
             assert!(!Reader::blocked(Some(me)).shows(sign.writer.as_ref()));
             assert!(!Reader::approved(Some(me), vec![me]).shows(sign.writer.as_ref()));
         }
+    }
+
+    /// The 2026-12 security review (B6): a waypoint's name is typed text with no writer on record, so an import
+    /// keeps the markers under the game's own names.
+    #[test]
+    fn an_import_carries_no_typed_waypoint_name() {
+        use crate::waypoint::{Waypoint, WaypointKind};
+        let mut save = minimal_world_save(1);
+        let pin = |id, name: &str, kind| Waypoint { id, name: name.into(), pos: [10, 64, -3], colour: [1, 2, 3], kind };
+        save.waypoints = vec![
+            pin(0, "meet me at the oak", WaypointKind::Manual),
+            pin(1, "Death but really a message", WaypointKind::Death),
+            pin(2, "home", WaypointKind::Manual),
+        ];
+        let bytes = pack_world(&WorldMeta::new("pins"), &save, &World::new(), &[]).unwrap();
+        let (_, local, _) = unpack_world_to_play(&bytes, &mut World::new()).unwrap();
+        assert_eq!(local.waypoints, save.waypoints, "a world of this machine's keeps its names");
+        let (_, imported, _) = unpack_world_for_import(&bytes, &mut World::new()).unwrap();
+        let names: Vec<&str> = imported.waypoints.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["Pin 1", "Death (10, -3)", "Pin 2"]);
+        assert_eq!(imported.waypoints.iter().map(|w| (w.id, w.pos, w.kind)).collect::<Vec<_>>(),
+            save.waypoints.iter().map(|w| (w.id, w.pos, w.kind)).collect::<Vec<_>>(), "the markers themselves stay");
+    }
+
+    /// The 2026-12 security review (fable-E1 2): a "the game's" mark from a file stays only on words this build
+    /// writes itself (a handover receive keeps it the same way), and a scenario comes in only as this build ships
+    /// it, since its names are drawn on the challenge board.
+    #[test]
+    fn an_import_keeps_the_game_mark_only_on_the_builds_own_words() {
+        use crate::save::{SavedSign, SavedSignWriter};
+        use crate::writing::Writer;
+        let ours = crate::millrace::SIGN_TEXTS[0];
+        let mut save = minimal_world_save(1);
+        for (x, text) in [(1, ours), (2, "meet me at the oak")] {
+            let mut data = crate::sign::SignData::new();
+            data.set_text(text);
+            save.signs.push(SavedSign { x, y: 80, z: 0, data });
+            save.sign_writers.push(SavedSignWriter { x, y: 80, z: 0, writer: Writer::Game });
+        }
+        let mut meta = WorldMeta::new("marks");
+        let mut theirs = crate::scenario::satori_rush_def();
+        theirs.display_name = "meet me at the oak".into();
+        meta.scenario_def = Some(theirs.to_json().unwrap());
+        let bytes = pack_world(&meta, &save, &World::new(), &[]).unwrap();
+        let (meta_in, imported, _) = unpack_world_for_import(&bytes, &mut World::new()).unwrap();
+        assert_eq!(imported.sign_writers, vec![SavedSignWriter { x: 1, y: 80, z: 0, writer: Writer::Game }]);
+        assert_eq!(meta_in.scenario_def, None, "a changed scenario is not the build's");
+
+        meta.scenario_def = Some(crate::scenario::satori_rush_def().to_json().unwrap());
+        let bytes = pack_world(&meta, &save, &World::new(), &[]).unwrap();
+        let (meta_in, _, _) = unpack_world_for_import(&bytes, &mut World::new()).unwrap();
+        assert_eq!(meta_in.scenario_def, meta.scenario_def, "the build's own scenario comes in");
     }
 
     #[test]

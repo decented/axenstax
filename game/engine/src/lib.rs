@@ -1838,6 +1838,10 @@ pub(crate) struct GameState {
     /// When the consent window first showed (L7: its buttons arm later).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) handover_consent_shown: Option<web_time::Instant>,
+    /// When an offer to hand a world over was last declined here, or cancelled by the host before
+    /// it was answered (`handover_game::offer_quiet`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) handover_offer_closed: Option<web_time::Instant>,
     /// CP12 (CP10 review MEDIUM-1): the one exit function (`exit_app`) let
     /// the process end; the event loop exits after this frame.
     #[cfg(not(target_arch = "wasm32"))]
@@ -2751,6 +2755,8 @@ impl GameState {
             handover_click: None,
             #[cfg(not(target_arch = "wasm32"))]
             handover_consent_shown: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            handover_offer_closed: None,
             #[cfg(not(target_arch = "wasm32"))]
             exit_now: false,
             #[cfg(test)]

@@ -869,7 +869,10 @@ fn apply_side_data(
                 sign.set_text(text);
                 // A joiner never writes a sign, so a player's words are always another player's
                 // (no writer on record); the game's are marked so a blocked reader still sees them.
-                sign.writer = (!*player).then_some(crate::writing::Writer::Game);
+                // The host's "the game's" is believed only on words this build writes itself (the
+                // 2026-12 security review): any other sign is a player's, not on record.
+                sign.writer = (!*player && crate::writing::is_game_sign_text(&sign.text))
+                    .then_some(crate::writing::Writer::Game);
                 world.insert_sign(pos, sign);
             }
             PushedEntity::ItemFrame { item_kind, item_id, full_item, rotation } => {
@@ -976,6 +979,31 @@ mod tests {
         assert_eq!(bytes.len(), 1);
         let (_, payload) = protocol::deserialize_header(&bytes[0]).unwrap();
         protocol::safe_deserialize(payload).unwrap()
+    }
+
+    /// The 2026-12 security review (B2 path 3): the host says whether a sign's words are a player's or the
+    /// game's, and "the game's" lets words past a reader whose chat is off. A joined client believes it only on
+    /// words this build writes itself; any other sign is a player's, not on record.
+    #[test]
+    fn a_hosts_game_mark_is_not_believed_for_a_blocked_reader() {
+        use crate::writing::{Reader, Writer};
+        let mut host = World::new();
+        let ours = crate::millrace::SIGN_TEXTS[1];
+        for (pos, text) in [((18, 20, 2), "meet me at the oak"), ((19, 20, 2), ours)] {
+            host.set_block(pos.0, pos.1, pos.2, block::OAK_SIGN);
+            host.insert_sign(pos, crate::sign::SignData { text: text.into(), writer: Some(Writer::Game) });
+        }
+        let pkt = packet_of(&host, (1, 1, 0));
+        assert!(pkt.entities.iter().all(|e| matches!(e.entity, PushedEntity::Sign { player: false, .. })), "both sent as the game's");
+        let mut joined = World::new();
+        apply_side_data(&mut joined, &reg(), (1, 1, 0), &pkt);
+        let theirs = joined.sign_at((18, 20, 2)).expect("the host's sign");
+        assert_eq!(theirs.text, "meet me at the oak");
+        assert_eq!(theirs.writer, None);
+        assert!(!Reader::blocked(Some([7; 32])).shows(theirs.writer.as_ref()));
+        let built = joined.sign_at((19, 20, 2)).expect("the build's sign");
+        assert_eq!(built.writer, Some(Writer::Game));
+        assert!(Reader::blocked(Some([7; 32])).shows(built.writer.as_ref()), "the game's own words still show");
     }
 
     /// Living world Tier 2 S7 — a push replaces its chunk, so a Site Board list this

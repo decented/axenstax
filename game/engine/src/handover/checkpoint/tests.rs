@@ -2278,6 +2278,56 @@ fn a_received_never_item_stack_lands_scrubbed() {
     assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the receipt binds the scrubbed world.dat");
 }
 
+/// The 2026-12 security review (fable-E1 2, B2 path 4): a sender cannot vouch for a sign. A checkpoint whose
+/// `world.dat` marks a sign with any words as the game's lands with that mark gone (so a reader whose chat is off
+/// does not see them), as a file import keeps it: only words this build writes itself keep it. A scenario whose
+/// names are the sender's lands without it. The receipt binds the washed `world.dat` on resume.
+#[test]
+fn a_neutral_copy_carries_no_game_marked_sign() {
+    use crate::save::{SavedSign, SavedSignWriter};
+    use crate::writing::Writer;
+    let mut save = neutral_save(42);
+    let ours = crate::millrace::SIGN_TEXTS[2];
+    for (x, text) in [(1, "meet me at the oak"), (2, ours)] {
+        save.signs.push(SavedSign { x, y: 80, z: 0, data: crate::sign::SignData { text: text.into(), writer: None } });
+        save.sign_writers.push(SavedSignWriter { x, y: 80, z: 0, writer: Writer::Game });
+    }
+    assert!(validate_neutral(&save).is_ok(), "the neutral check lets the game's mark through");
+    let dat = world_dat_bytes(&save);
+    let mut meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+    let mut theirs = crate::scenario::satori_rush_def();
+    theirs.display_name = "meet me at the oak".into();
+    meta.scenario_def = Some(theirs.to_json().unwrap());
+    let meta_bytes = serde_json::to_vec(&meta).unwrap();
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = simple_pack(&f, &t.0);
+    let (file, manifest) = altered_archive(
+        &packed,
+        |rows| {
+            let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+            rows[at].bytes = dat.clone();
+            let at = rows.iter().position(|r| r.path == "world_meta.json").unwrap();
+            rows[at].bytes = meta_bytes.clone();
+        },
+        true,
+    );
+    let mut import = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+    feed(&mut import, &file);
+    let receipt = import.complete(0, &mut import::NoFault).expect("the checkpoint lands");
+    for dir in [receipt.received_world(), receipt.working_world()] {
+        let back = bounded_decode::world(&fs::read(dir.join("world.dat")).unwrap()).expect("world.dat decodes");
+        assert_eq!(back.sign_writers, vec![SavedSignWriter { x: 2, y: 80, z: 0, writer: Writer::Game }], "{dir:?}");
+        let mut w = World::new();
+        crate::save::apply_world_save_state(&mut w, &back);
+        let sign = w.sign_at((1, 80, 0)).expect("the sign stands");
+        assert!(!crate::writing::Reader::blocked(Some([7; 32])).shows(sign.writer.as_ref()), "{dir:?}");
+    }
+    let working: WorldMeta =
+        serde_json::from_slice(&fs::read(receipt.working_world().join("world_meta.json")).unwrap()).unwrap();
+    assert_eq!(working.scenario_def, None, "the sender's scenario text does not land");
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the receipt binds the washed world.dat");
+}
+
 /// Tier 3 S6a, review 2 (the receiver MAJOR) — a checkpoint from a sender that did not wash its keep (a
 /// round-one sender: its `world.dat` hand-packed here, signed with correct member hashes, not packed by this
 /// sender) carries an author's npub in a kept body's derivation link while the body's title is canonical. The

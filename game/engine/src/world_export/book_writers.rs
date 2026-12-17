@@ -102,6 +102,25 @@ pub(crate) fn wash_writers(save: &mut WorldSave) -> u32 {
     (before - save.sign_writers.len()) as u32 + walk_books(save, wash_book)
 }
 
+/// A world from outside this machine (a file import, a live handover's checkpoint) keeps a sign's
+/// "the game's" mark only where the sign's words are words this build writes itself
+/// (`writing::is_game_sign_text`); every other writer row goes, so those words are not on record
+/// and a reader whose chat is off or limited does not see them (the 2026-12 security review). The
+/// trial island writes its own signs again from its local layout on each visit. Returns how many
+/// rows went.
+pub(crate) fn keep_vouched_game_marks(save: &mut WorldSave) -> usize {
+    let vouched: std::collections::HashSet<(i32, i32, i32)> = save
+        .signs
+        .iter()
+        .filter(|s| crate::writing::is_game_sign_text(&s.data.text))
+        .map(|s| (s.x, s.y, s.z))
+        .collect();
+    let before = save.sign_writers.len();
+    save.sign_writers
+        .retain(|w| w.writer == crate::writing::Writer::Game && vouched.contains(&(w.x, w.y, w.z)));
+    before - save.sign_writers.len()
+}
+
 /// Tier 3 books, review finding 3 — the web build's share (a backup download, a profile bundle): its
 /// writing was done with no persona, so no writer is on record and nobody could judge it. A shared world
 /// carries none of it: every sign but the game's loses its words, and every book whose words name no

@@ -44,6 +44,12 @@ pub const ROOM_ATTACHED_LINE: &str = "This world's chat is now shared with a roo
 pub const ROOM_DETACHED_LINE: &str = "This world's chat is no longer shared outside the game.";
 /// The system line a player gets on joining a world whose chat is shared with a room.
 pub const ROOM_SHARED_ON_JOIN_LINE: &str = "This world's chat is shared with a room outside the game.";
+/// The system line a player gets when their chat can't be sent without a verified sign-in.
+pub const CHAT_NEEDS_SIGN_IN_LINE: &str = "Chat needs a verified sign-in.";
+/// The system line a player gets the first time their chat is over the rate.
+pub const CHAT_TOO_FAST_LINE: &str = "You're chatting too fast \u{2014} slow down a moment.";
+/// The system line the world's operator gets on joining without a direct connection.
+pub const OPERATOR_NEEDS_DIRECT_LINE: &str = "Operator tools need a direct connection.";
 const INPUT_ID: &str = "engine_chat_input";
 
 pub struct ChatState {

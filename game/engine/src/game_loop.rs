@@ -25455,12 +25455,10 @@ impl super::GameState {
         // required→disconnect path via resource_pack::resolve_suggestion_outcome) is
         // the infra-gated follow-up; today we announce the suggestion so a
         // configured server's intent is visible.
+        // The 2026-12 security review: the line is the game's own words (never the pack's name, the
+        // server's text), and a connection gets at most one (`RemoteClient::pack_suggested`).
         if let Some(suggest) = pending_pack {
-            let note = if suggest.required {
-                format!("This server requires texture pack '{}'.", suggest.name)
-            } else {
-                format!("This server suggests texture pack '{}'.", suggest.name)
-            };
+            let note = crate::resource_pack::suggestion_line(suggest.required);
             self.chat.push_log(crate::commands::ChatLine::system(note, self.tick_counter));
         }
 
@@ -25844,14 +25842,20 @@ impl super::GameState {
             // with a room outside the game; the notice follows it, heard or not.
             self.chat.note_room_flags(pending_chat.iter().map(|d| d.room_shared));
             let hearing = (!pending_chat.is_empty()).then(|| crate::chat_rules::Hearing::now(self.players.len()));
+            // The 2026-12 security review: what a line shows is this screen's gate's answer
+            // (`Hearing::heard`), never the host's labels.
             for deliver in &pending_chat {
-                if hearing.as_ref().is_some_and(|h| h.keeps(deliver.kind, deliver.from_pubkey)) {
-                    let warning = hearing.as_ref().and_then(|h| h.look_alike(deliver.from_pubkey, &deliver.from_name));
-                    let line = Self::chat_line_for_delivery(deliver, self.tick_counter, warning.as_deref());
-                    self.chat.push_log(line);
-                    if let Some(copied) = crate::guardian_copy::heard_line(deliver, self.tick_counter) {
-                        self.copy_chat(copied);
+                let Some(heard) = hearing.as_ref().and_then(|h| h.heard(deliver)) else { continue };
+                let warning = match &heard {
+                    crate::chat_rules::Heard::Said { from, name, .. } => {
+                        hearing.as_ref().and_then(|h| h.look_alike(*from, name))
                     }
+                    crate::chat_rules::Heard::Game(_) => None,
+                };
+                let line = Self::chat_line_for_delivery(&heard, self.tick_counter, warning.as_deref());
+                self.chat.push_log(line);
+                if let Some(copied) = crate::guardian_copy::heard_line(&heard, self.tick_counter) {
+                    self.copy_chat(copied);
                 }
             }
         }
@@ -27934,32 +27938,33 @@ impl super::GameState {
         }
     }
 
-    /// World chat (Phase 2) — turn one delivered line into a `ChatLine` of
-    /// the right kind for the HUD. `System` lines carry their own text
-    /// verbatim (there's no speaker to prefix); `Player`/`Room` lines are
-    /// prefixed with the server-chosen `from_name`. Native-only — the web
-    /// build never receives a `ChatDeliverPacket` to convert (see
-    /// `send_chat_line`).
+    /// World chat (Phase 2) — turn one delivered line, as this screen hears it
+    /// ([`crate::chat_rules::Hearing::heard`]), into a `ChatLine` of the right kind
+    /// for the HUD. The game's lines are this build's own words (there's no speaker
+    /// to prefix); a player's or the room's line is prefixed with the name this
+    /// screen gives its speaker. Native-only — the web build never receives a
+    /// `ChatDeliverPacket` to convert (see `send_chat_line`).
     #[cfg(not(target_arch = "wasm32"))]
     ///
     /// `look_alike` is the speaker's look-alike warning (Tier 3 S10 decision 12,
     /// [`crate::chat_rules::Hearing::look_alike`]); it sits between the name and the words, on the
     /// same line, so it hides with the line when the seats change.
     pub(crate) fn chat_line_for_delivery(
-        deliver: &crate::protocol::ChatDeliverPacket,
+        heard: &crate::chat_rules::Heard,
         tick: u64,
         look_alike: Option<&str>,
     ) -> crate::commands::ChatLine {
-        let said = || format!("{}: {}", crate::look_alike::with_note(&deliver.from_name, look_alike), deliver.text);
-        match deliver.kind {
-            crate::protocol::ChatWireKind::System => {
-                crate::commands::ChatLine::system(deliver.text.clone(), tick)
+        match heard {
+            crate::chat_rules::Heard::Game(words) => crate::commands::ChatLine::system(*words, tick),
+            crate::chat_rules::Heard::Said { room, name, text, copied, .. } => {
+                let said = format!("{}: {}", crate::look_alike::with_note(name, look_alike), text);
+                if *room {
+                    crate::commands::ChatLine::room(said, tick)
+                } else {
+                    // Guardian copy GC-2 — the speaker's name mark, as the server stamped it.
+                    crate::commands::ChatLine::player(said, tick).with_copied(*copied)
+                }
             }
-            // Guardian copy GC-2 — the speaker's name mark, as the server stamped it.
-            crate::protocol::ChatWireKind::Player => {
-                crate::commands::ChatLine::player(said(), tick).with_copied(deliver.from_copied)
-            }
-            crate::protocol::ChatWireKind::Room => crate::commands::ChatLine::room(said(), tick),
         }
     }
 

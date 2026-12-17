@@ -26,6 +26,17 @@ mod shore;
 mod tests;
 
 pub(crate) const NAME: &str = "Millrace Crossing";
+/// Every sign the Crossing writes, word for word. These are the game's own words, so a "the game's"
+/// mark from outside this build (a host's pushed chunk, a received or imported world) is believed
+/// only on a sign whose words are one of these (`writing::is_game_sign_text`).
+pub(crate) const SIGN_TEXTS: [&str; 6] = [
+    "Millrace Crossing\nBoards and bread by the fire. The left bank goes round.\nTo settle, craft a Hearth and Use it.",
+    "Freight\nCarts take the load in the\nbox beside the last rail.",
+    "Landing left, mill right.\nRail on one pale board runs\nthrough. Both park the cart.",
+    "Mill spring\nOne cobble holds it back.\nOnly a current turns the wheel.",
+    "Quarry steps\nCobble gathers in the box\non top of the mill.\n8 round a campfire make a Hearth.",
+    "Sailmaker's beds\nPull grey hemp. Sow a mix.\nHemp for canvas. Poppy for red.",
+];
 /// A create-dialog choice only. It never becomes a world type on disk or on the wire.
 pub(crate) const OPTION: &str = "millrace";
 
@@ -144,6 +155,7 @@ impl Site<'_> {
     }
 
     fn sign(&mut self, at: Cell, text: &'static str) {
+        debug_assert!(SIGN_TEXTS.contains(&text), "a Crossing sign's words belong in SIGN_TEXTS: {text:?}");
         self.put(at, block::OAK_SIGN);
         let mut sign = crate::sign::SignData::new();
         sign.set_text(text);

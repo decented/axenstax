@@ -37,6 +37,18 @@ pub(crate) const CERTIFICATE_SECS: u64 = 3600;
 /// click already under way (a chest open mid-play) can't land on Accept.
 pub(crate) const CONSENT_ARM: Duration = Duration::from_millis(750);
 
+/// After an offer is declined here or cancelled by the host before it was answered, how long a new
+/// offer is declined unseen. An offer opens a window on the screen at once, so a host that offers
+/// and cancels over and over would otherwise put a stream of windows (and of its world's name) in
+/// front of the player (the 2026-12 security review).
+pub(crate) const OFFER_QUIET: Duration = Duration::from_secs(60);
+
+/// Whether an offer arriving `now` is declined unseen: the last offer closed unanswered (or
+/// declined) at `closed`, less than [`OFFER_QUIET`] ago.
+pub(crate) fn offer_quiet(closed: Option<Instant>, now: Instant) -> bool {
+    closed.is_some_and(|t| now.saturating_duration_since(t) < OFFER_QUIET)
+}
+
 /// The one handover this machine is part of.
 pub(crate) enum Handover {
     Source { session: Box<SourceSession>, world: String },
@@ -193,25 +205,27 @@ pub(crate) fn draw(ctx: &egui::Context, handover: Option<&Handover>, host_paused
     let (title, lines, buttons): (&str, Vec<String>, &[(&str, UiAction)]) = match handover {
         Some(Handover::Recipient(s)) => {
             let p = s.proposal();
+            // The 2026-12 security review: the world's name is the sender's text (hidden while typed chat is off).
+            let world = copy::Offered::new(&p.world_name, crate::writing::plan_names_hidden());
             match s.stage() {
                 RecipientStage::AwaitingConsent => (
                     copy::CONSENT_TITLE,
-                    copy::consent_lines(&p.world_name, &p.source_npub).to_vec(),
+                    copy::consent_lines(&world, &p.source_npub).to_vec(),
                     &[(copy::ACCEPT, UiAction::Accept), (copy::DECLINE, UiAction::Decline)],
                 ),
                 RecipientStage::Draining => (
                     "World handover",
-                    vec![format!("Waiting for \u{201c}{}\u{201d} to pause before storing the copy.", p.world_name)],
+                    vec![copy::recipient_draining(&world)],
                     &[(copy::CANCEL, UiAction::Cancel)],
                 ),
                 RecipientStage::Ready => {
-                    ("World handover", vec![copy::recipient_stored(&p.world_name)], &[(copy::CANCEL, UiAction::Cancel)])
+                    ("World handover", vec![copy::recipient_stored(&world)], &[(copy::CANCEL, UiAction::Cancel)])
                 }
-                RecipientStage::Prepared => ("World handover", vec![copy::recipient_finishing(&p.world_name)], &[]),
+                RecipientStage::Prepared => ("World handover", vec![copy::recipient_finishing(&world)], &[]),
                 RecipientStage::Aborted(_) | RecipientStage::Quarantined(_) | RecipientStage::Activated => return None,
                 _ => (
                     "World handover",
-                    vec![copy::recipient_copying(&p.world_name, &p.source_npub)],
+                    vec![copy::recipient_copying(&world, &p.source_npub)],
                     &[(copy::CANCEL, UiAction::Cancel)],
                 ),
             }
@@ -506,6 +520,7 @@ impl crate::GameState {
                     {
                         if s.stage() == RecipientStage::AwaitingConsent {
                             self.handover = None;
+                            self.handover_offer_closed = Some(Instant::now());
                             self.handover_toast("The host cancelled the handover.");
                         } else if s.stage() == RecipientStage::Draining {
                             s.abort("The host cancelled the handover.");
@@ -536,6 +551,10 @@ impl crate::GameState {
     fn on_handover_proposal(&mut self, payload: &[u8], transfer: Id, now: u64) {
         if self.handover.is_some() {
             self.decline_over_joined(transfer, DeclineReason::Busy);
+            return;
+        }
+        if offer_quiet(self.handover_offer_closed, Instant::now()) {
+            self.decline_over_joined(transfer, DeclineReason::Player);
             return;
         }
         let Some(host) = self.joined_host else {
@@ -733,7 +752,7 @@ impl crate::GameState {
         }
         if s.stage() == RecipientStage::Activated {
             // The source retired its copy: the joined world is gone for good.
-            let msg = copy::recipient_activated(&s.proposal().world_name);
+            let msg = copy::recipient_activated(&copy::Offered::new(&s.proposal().world_name, crate::writing::plan_names_hidden()));
             self.handover = None;
             if self.remote_client.as_ref().is_some_and(|rc| rc.is_parked()) {
                 self.leave_world_with_notice(crate::world_exit::SaveChoice::Discard, msg);
@@ -839,6 +858,7 @@ impl crate::GameState {
                     rc.send_raw(&pkt);
                 }
                 self.handover = None;
+                self.handover_offer_closed = Some(Instant::now());
                 self.handover_toast(copy::DECLINED);
             }
             (UiAction::Cancel, Some(Handover::Recipient(s))) => {
@@ -1068,6 +1088,22 @@ pub(crate) fn capture_lent_for_test(
         clock: hs.server.saved_clock(),
     };
     capture_and_offer(session, hs, live, now, frozen)
+}
+
+#[cfg(test)]
+mod offer_tests {
+    use super::*;
+
+    /// The 2026-12 security review (fable-E1 1): a host cannot put a stream of offer windows on the screen by
+    /// offering and cancelling; a new offer within a minute of the last unanswered close is declined unseen.
+    #[test]
+    fn a_new_offer_soon_after_a_closed_one_is_declined_unseen() {
+        let closed = Instant::now();
+        assert!(!offer_quiet(None, closed), "the first offer opens");
+        assert!(offer_quiet(Some(closed), closed + Duration::from_secs(1)));
+        assert!(offer_quiet(Some(closed), closed + OFFER_QUIET - Duration::from_millis(1)));
+        assert!(!offer_quiet(Some(closed), closed + OFFER_QUIET), "a minute later an offer opens again");
+    }
 }
 
 #[cfg(test)]

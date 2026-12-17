@@ -400,6 +400,9 @@ fn extract(
             let mut meta = super::bounded_decode::metadata(&bytes)?;
             validate_metadata(&meta)?;
             meta.pop_secret = Some(crate::proof_of_play::gen_world_secret());
+            // The 2026-12 security review: a scenario's names are the sender's text, shown when the world is
+            // entered; a resumable one comes across only as this build ships it (a file import does the same).
+            meta.scenario_def = meta.scenario_def.filter(|json| crate::scenario::is_builtin_def_json(json));
             // Receiver's persona is established by the signed offer; runtime
             // keys never enter metadata. Legacy owner field stores hex internally.
             meta.owner_pubkey = Some(hex::encode(a.core().successor_persona));
@@ -524,7 +527,11 @@ fn washed_world_dat(bytes: Vec<u8>, expected: &Member) -> Result<Vec<u8>> {
     // Tier 3 S9-1 fix round — and a Work Plaque or a Ribbon stack a sender's containers hold is dropped
     // (`works::scrub`), so neither copy written holds one.
     let scrubbed = crate::works::scrub::scrub_save(&mut save) > 0;
-    if !washed_keep && !washed_shelves && !dropped_tables && !scrubbed {
+    // The 2026-12 security review: a sender cannot vouch for a sign, even one it marks as the game's.
+    // The mark stays only on words this build writes itself, as a file import keeps it
+    // (`world_archive::unpack_world_for_import`).
+    let unvouched = crate::world_export::book_writers::keep_vouched_game_marks(&mut save) > 0;
+    if !washed_keep && !washed_shelves && !dropped_tables && !scrubbed && !unvouched {
         return Ok(bytes);
     }
     let washed = crate::save_format::encode_world_save(&save).map_err(|_| Error::Invalid("save encode"))?;

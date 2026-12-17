@@ -134,12 +134,15 @@ impl Hearing {
         Hearing::of(store.household(), &screen, crate::contacts::load_local_book(), file, crate::keeps::unix_now())
     }
 
-    /// Whether a delivered line of `kind` from `from` is shown on this screen.
+    /// Whether a delivered line of `kind` from `from` is shown on this screen, by its speaker. A
+    /// `System` line names no speaker: it is judged by its words ([`Self::heard`], [`game_line`]),
+    /// so by this rule it is nobody's and is not kept.
     pub fn keeps(&self, kind: ChatWireKind, from: Option<[u8; 32]>) -> bool {
         match kind {
-            ChatWireKind::System => true,
+            ChatWireKind::System => false,
             _ if self.level == CommsLevel::Blocked => false,
-            // The world room is untouched: its lines come from the room's own members.
+            // The world room is untouched: its lines come from the room's own members (while the
+            // world says its chat is shared with the room, `Self::heard`).
             ChatWireKind::Room => true,
             ChatWireKind::Player => match from {
                 None => false,
@@ -147,6 +150,42 @@ impl Hearing {
                 Some(pk) => self.level == CommsLevel::Anyone || self.hears(&pk),
             },
         }
+    }
+
+    /// What a delivered line shows on this screen, or `None` when it is dropped (the 2026-12 security
+    /// review). The host writes every label on a line (its kind, its speaker's key and name), so no
+    /// label it writes lets words past this screen's gate:
+    ///
+    /// - a `System` line is shown only when its words are words this build itself sends as the
+    ///   game's ([`game_line`]), and then in this build's own copy of them. Any other words are judged
+    ///   as a player's line with no speaker on record, which no level hears;
+    /// - words an honest host would have refused (`comms::sanitize_chat_text`: empty, too long, or
+    ///   with a control character such as a line break) are dropped;
+    /// - a `Room` line is kept below `Anyone` only while the line says the world's chat is shared
+    ///   with a room (so the room notice is on this screen, `chat_ui::ChatState::note_room_flags`);
+    /// - a speaker this screen's book holds is shown by the book's name for that key, never by the
+    ///   name the host wrote; anyone else by the host's name, cleaned and cut to a display line.
+    pub fn heard(&self, d: &crate::protocol::ChatDeliverPacket) -> Option<Heard> {
+        if d.kind == ChatWireKind::System {
+            // Other words are a player's line with no speaker on record: `keeps(Player, None)` at every level.
+            return game_line(&d.text).map(Heard::Game);
+        }
+        if !self.keeps(d.kind, d.from_pubkey) {
+            return None;
+        }
+        if d.kind == ChatWireKind::Room && !d.room_shared && self.level != CommsLevel::Anyone {
+            return None;
+        }
+        let text = crate::comms::sanitize_chat_text(&d.text).ok()?;
+        let book_name = d
+            .from_pubkey
+            .filter(|pk| Some(*pk) != self.me)
+            .and_then(|pk| crate::contacts::find(&self.book, &pk))
+            .and_then(|c| c.display_name.as_deref())
+            .map(crate::display_text::sanitise_line)
+            .filter(|n| !n.is_empty());
+        let name = book_name.unwrap_or_else(|| crate::display_text::sanitise_line(&d.from_name));
+        Some(Heard::Said { room: d.kind == ChatWireKind::Room, from: d.from_pubkey, name, text, copied: d.from_copied })
     }
 
     /// The look-alike warning for a delivered line (Tier 3 S10 decision 12): `Some` when the speaker's
@@ -178,6 +217,37 @@ impl Hearing {
         crate::contacts::find(&self.book, pk)
             .is_some_and(|c| !matches!(c.tier, Tier::Stranger) && approval_allows(c, &self.approvals))
     }
+}
+
+/// A delivered line as this screen shows it ([`Hearing::heard`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// The game speaking: this build's own words for the line the host sent.
+    Game(&'static str),
+    /// A player's line (or, `room`, the world room's): its speaker's key as the host gave it, the
+    /// name this screen shows, the words, and the guardian-copy name mark the host stamped.
+    Said { room: bool, from: Option<[u8; 32]>, name: String, text: String, copied: bool },
+}
+
+/// The words a host sends as the game's own (a wire `System` line), as this build writes them:
+/// the world room notices, and the answers to a player's own chat (a refusal, the rate warning,
+/// the operator notice). `Some` is this build's copy of `text`; any other words are not the game's.
+pub fn game_line(text: &str) -> Option<&'static str> {
+    use crate::chat_ui as ui;
+    use crate::comms::ChatReject;
+    [
+        ui::ROOM_ATTACHED_LINE,
+        ui::ROOM_DETACHED_LINE,
+        ui::ROOM_SHARED_ON_JOIN_LINE,
+        ui::CHAT_NEEDS_SIGN_IN_LINE,
+        ui::CHAT_TOO_FAST_LINE,
+        ui::OPERATOR_NEEDS_DIRECT_LINE,
+        ChatReject::Empty.message(),
+        ChatReject::TooLong.message(),
+        ChatReject::ControlChar.message(),
+    ]
+    .into_iter()
+    .find(|line| *line == text)
 }
 
 /// Remembers who was at the screen, to hide the visible history when the seats change.

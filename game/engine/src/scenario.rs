@@ -1872,6 +1872,21 @@ const NAMED_BUILTINS: &[(&[&str], fn() -> Option<ScenarioDef>)] = &[
     (&["onboarding", "getting-started"], || load_scenario_def(ONBOARDING_JSON).ok()),
 ];
 
+/// Whether `json` (a world's saved `WorldMeta.scenario_def`) is a scenario this build ships, as this
+/// build writes it. A scenario's names are drawn on the challenge board and the results card, so a
+/// world from outside this machine (a file import, a live handover) keeps its scenario only when it
+/// is one of the build's own (the 2026-12 security review); any other is dropped and the world opens
+/// without it.
+pub fn is_builtin_def_json(json: &str) -> bool {
+    let Ok(def) = load_scenario_def(json.as_bytes()) else { return false };
+    let Ok(theirs) = def.to_json() else { return false };
+    NAMED_BUILTINS
+        .iter()
+        .filter_map(|(_, load)| load())
+        .chain(EXPLORER_CHALLENGES.iter().filter_map(|(_, bytes)| load_scenario_def(bytes).ok()))
+        .any(|ours| ours.to_json().is_ok_and(|j| j == theirs))
+}
+
 /// Every canonical name `named_builtin_def` accepts (what `/scenario` Tab
 /// completion offers), without loading any scenario.
 pub fn builtin_names() -> Vec<&'static str> {

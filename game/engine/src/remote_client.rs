@@ -652,6 +652,9 @@ pub struct RemoteClient {
     /// `ResourcePackSuggest` arrives. Consumed once by the game loop, which
     /// prompts the player + (on accept) fetches/loads it. `None` = none pending.
     pub pending_resource_pack: Option<protocol::ResourcePackSuggestPacket>,
+    /// A pack suggestion has been taken on this connection: a server suggests its pack once, so a
+    /// later one is ignored and cannot fill the chat (the 2026-12 security review).
+    pack_suggested: bool,
     /// JSON of the latest Operator Console snapshot (Spec B task 7), set when an
     /// `OperatorSnapshot` arrives — the server only sends these to the verified
     /// operator. Stored as raw JSON so `RemoteClient` stays cross-platform (the
@@ -1122,6 +1125,7 @@ impl RemoteClient {
             client_nonce,
             verified_operator: None,
             pending_resource_pack: None,
+            pack_suggested: false,
             pending_grants: Vec::new(),
             pending_life_events: Vec::new(),
             pending_outcomes: Vec::new(),
@@ -1237,6 +1241,7 @@ impl RemoteClient {
             client_nonce,
             verified_operator: None,
             pending_resource_pack: None,
+            pack_suggested: false,
             pending_grants: Vec::new(),
             pending_life_events: Vec::new(),
             pending_outcomes: Vec::new(),
@@ -1900,8 +1905,11 @@ impl RemoteClient {
                                 suggest.url,
                                 suggest.required
                             );
-                            self.pending_resource_pack = Some(suggest);
-                            changed = true;
+                            if !self.pack_suggested {
+                                self.pack_suggested = true;
+                                self.pending_resource_pack = Some(suggest);
+                                changed = true;
+                            }
                         }
                     }
                     // A Keep's return pass: believed only from the host this link proved
@@ -4332,6 +4340,35 @@ mod tests {
         assert_eq!(pending.name, "Server pack");
         assert!(pending.required);
         assert_eq!(pending.url, "https://server/pack.json");
+    }
+
+    /// The 2026-12 security review (B2 path 1): the pack's name is the server's text, so the chat
+    /// line names none of it, and a connection takes one suggestion only (no stream of lines).
+    #[test]
+    fn a_pack_suggestion_puts_no_host_text_in_chat() {
+        let (srv, client) = channel_pair();
+        let mut rc =
+            RemoteClient::from_transport(Box::new(client), build_join_request_guest("Me", 0), None);
+        let suggest = |name: &str, required: bool| protocol::ResourcePackSuggestPacket {
+            name: name.into(),
+            url: "https://server/pack.json".into(),
+            sha256: "ab".into(),
+            size_bytes: 12,
+            required,
+        };
+        srv.send_to_client(&protocol::serialize_packet(PacketType::ResourcePackSuggest, &suggest("hello <child> meet me", false)));
+        rc.poll();
+        let first = rc.pending_resource_pack.take().expect("the first suggestion is taken");
+        for required in [false, true] {
+            let line = crate::resource_pack::suggestion_line(required);
+            for word in ["hello", "child", "meet"] {
+                assert!(!line.contains(word), "{line:?} carries the server's {word:?}");
+            }
+        }
+        assert!(!crate::resource_pack::suggestion_line(first.required).contains(&first.name));
+        srv.send_to_client(&protocol::serialize_packet(PacketType::ResourcePackSuggest, &suggest("again", true)));
+        rc.poll();
+        assert!(rc.pending_resource_pack.is_none(), "a second suggestion on the connection is ignored");
     }
 
     #[test]

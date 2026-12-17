@@ -25,6 +25,11 @@ fn hidden(c: char) -> bool {
             | '\u{FEFF}')             // BOM / zero-width no-break space
 }
 
+/// Whether `c` is one [`sanitise`] takes out (a control, bidirectional or invisible character).
+pub fn is_hidden(c: char) -> bool {
+    hidden(c)
+}
+
 /// `text` with hidden characters removed, trimmed, and cut at a character
 /// boundary to at most `max_chars` characters and at most `max_bytes` bytes
 /// (whichever is shorter), trimmed again so a cut never leaves trailing space.
@@ -54,6 +59,14 @@ pub fn plan_name(name: &str) -> String {
     } else {
         sanitise_line(name)
     }
+}
+
+/// A typed label (an exhibit's) as this screen shows it: the Plan-name rule ([`plan_name`]), so a
+/// screen whose typed chat is off sees none of it (`None`); otherwise the label, cleaned and cut to
+/// a display line. Labels can come in from a file, with no writer on record (the 2026-12 security
+/// review).
+pub fn typed_label(label: &str) -> Option<String> {
+    (!crate::writing::plan_names_hidden()).then(|| sanitise_line(label))
 }
 
 /// An author or commissioner npub as shown on a screen: sanitised FIRST

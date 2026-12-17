@@ -470,7 +470,7 @@ const KICK_REASON: &str = "You were removed from this world by its operator.";
 /// binding (WebSocket — TLS ends at the proxy). Such a join could be a relayed
 /// replay of the operator's signature, so it never carries operator privileges
 /// (Spec 08 §9.0.1, T-JOIN-RELAY). Normal play is unaffected.
-const OPERATOR_NEEDS_DIRECT_NOTICE: &str = "Operator tools need a direct connection.";
+const OPERATOR_NEEDS_DIRECT_NOTICE: &str = crate::chat_ui::OPERATOR_NEEDS_DIRECT_LINE;
 
 /// FU1 — the packets the server processes per client per tick (its CPU
 /// budget for one client's traffic). Packets past it are NOT dropped: they
@@ -9270,16 +9270,13 @@ impl HostedServer {
             self.server_tick,
         ) {
             crate::server::ChatSayOutcome::NoVerifiedKey => {
-                self.send_chat_system(sender, "Chat needs a verified sign-in.");
+                self.send_chat_system(sender, crate::chat_ui::CHAT_NEEDS_SIGN_IN_LINE);
             }
             crate::server::ChatSayOutcome::RateLimited { warn } => {
                 // Telling somebody they're rate-limited on every dropped line
                 // would itself be a flood — only the first refusal warns.
                 if warn {
-                    self.send_chat_system(
-                        sender,
-                        "You're chatting too fast — slow down a moment.",
-                    );
+                    self.send_chat_system(sender, crate::chat_ui::CHAT_TOO_FAST_LINE);
                 }
             }
             crate::server::ChatSayOutcome::Rejected(reject) => {
@@ -11695,6 +11692,17 @@ pub(crate) mod tests {
 
     /// A copied speaker's chat lines carry the mark (to a joiner and the host's seat alike), and the
     /// chat panel's line keeps it; a speaker who is not copied has none; System lines never do.
+    /// A delivered player line as a screen that hears its speaker shows it (`chat_rules::Hearing::heard`).
+    fn shown(d: &protocol::ChatDeliverPacket) -> crate::chat_rules::Heard {
+        crate::chat_rules::Heard::Said {
+            room: d.kind == protocol::ChatWireKind::Room,
+            from: d.from_pubkey,
+            name: d.from_name.clone(),
+            text: d.text.clone(),
+            copied: d.from_copied,
+        }
+    }
+
     #[test]
     fn a_copied_speakers_chat_line_carries_the_mark() {
         let mut hs = start_room_test_server("gc2-line", 1);
@@ -11713,7 +11721,7 @@ pub(crate) mod tests {
         let lines = std::mem::take(&mut a.pending_chat);
         let said = lines.iter().find(|l| l.kind == protocol::ChatWireKind::Player).expect("the echo");
         assert!(!said.from_copied, "a speaker who is not copied has no mark");
-        assert!(!crate::GameState::chat_line_for_delivery(said, 0, None).copied);
+        assert!(!crate::GameState::chat_line_for_delivery(&shown(said), 0, None).copied);
 
         // Copied: the joiner's own line, and the host's seat's line on its loopback.
         joiner_says_copied(&a, 1003, true);
@@ -11724,7 +11732,7 @@ pub(crate) mod tests {
         let lines = std::mem::take(&mut a.pending_chat);
         let said = lines.iter().find(|l| l.kind == protocol::ChatWireKind::Player).expect("the echo");
         assert!(said.from_copied, "the copied speaker's line carries the mark");
-        assert!(crate::GameState::chat_line_for_delivery(said, 0, None).copied, "the panel line keeps it");
+        assert!(crate::GameState::chat_line_for_delivery(&shown(said), 0, None).copied, "the panel line keeps it");
 
         host_says_copied(&mut hs, 1, true);
         let _ = delivered(&hs.local_transports[0]);
