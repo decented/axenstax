@@ -1,41 +1,59 @@
 //! Strict positional decoding with a separate conservative allocation budget (moved here from the handover
 //! checkpoint reader, which still uses it, so every `world.dat` decode can: the 2026-12 security review).
-//! Sequence hints are suppressed BEFORE Vec allocation; every element is charged
-//! at four times its inline size plus node overhead before its seed is run. Borrowed
-//! strings/bytes are charged before an owned visitor copies them. This bounds
-//! collection capacity growth and map/tree overhead, including zero-sized input.
+//! Sequence hints are suppressed BEFORE Vec allocation; every element of a real sequence or map is charged
+//! at a multiple of its inline size plus node overhead before its seed is run. Borrowed strings/bytes are
+//! charged before an owned visitor copies them. This bounds collection capacity growth and map/tree
+//! overhead, including zero-sized input (a zero-sized element is charged as one byte).
+//!
+//! Only what allocates is charged (the 2026-12 security review, second round): the fields of a struct, a
+//! tuple, a tuple struct or a struct or tuple variant live inline in their parent, so they are not charged
+//! as elements even though a positional format such as bincode reads them as a sequence; nor is a newtype
+//! struct or newtype variant's value. Charging them made nested rows cost many times their memory and
+//! refused large honest worlds.
 use serde::Deserialize;
 use serde::de::{
     self, DeserializeSeed, Deserializer, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor,
 };
 use std::{cell::RefCell, fmt};
 
+/// The error a decode past its budget fails with (a bincode `ErrorKind::Custom`), so a reader can tell
+/// "too big for the budget" from damage.
+pub(crate) const CAP_REFUSAL: &str = "decode allocation cap";
+
 /// What one decode may still allocate, as charged.
 pub(crate) struct Budget {
     pub(crate) remaining: usize,
     pub(crate) depth: usize,
-    /// Each sequence, map or variant element is charged `scale` times its size in memory plus `node` bytes.
+    /// Each map key and value is charged `scale` times its size in memory plus `node` bytes; each element
+    /// of a sequence `scale` times its size (at least one byte) plus `seq_node` bytes.
     pub(crate) scale: usize,
     pub(crate) node: usize,
+    pub(crate) seq_node: usize,
 }
 
 impl Budget {
     /// The handover checkpoint's rates: four times an element's size plus 128 bytes, deliberately far above
     /// what it occupies.
-    pub(crate) const CHECKPOINT: (usize, usize) = (4, 128);
-    /// A `world.dat` open's rates: about what an element really occupies (twice its size, for a `Vec`
-    /// that grew by doubling, plus 32 bytes of map or tree node), so the budget is close to the decoded
-    /// save's own memory and a large world the game wrote is not refused.
-    pub(crate) const WORLD: (usize, usize) = (2, 32);
+    pub(crate) const CHECKPOINT: (usize, usize, usize) = (4, 128, 128);
+    /// A `world.dat` open's rates: what an element really occupies (twice its size, for a `Vec` that grew
+    /// by doubling, plus 32 bytes of map or tree node for a map entry's key and value), so the budget is
+    /// close to the decoded save's own memory and a large world the game wrote is not refused.
+    pub(crate) const WORLD: (usize, usize, usize) = (2, 32, 0);
 
-    /// A budget of `bytes` at `(scale, node)` rates.
-    pub(crate) fn new(bytes: usize, (scale, node): (usize, usize)) -> RefCell<Self> {
-        RefCell::new(Self { remaining: bytes, depth: 0, scale, node })
+    /// A budget of `bytes` at `(scale, node, seq_node)` rates.
+    pub(crate) fn new(bytes: usize, (scale, node, seq_node): (usize, usize, usize)) -> RefCell<Self> {
+        RefCell::new(Self { remaining: bytes, depth: 0, scale, node, seq_node })
     }
 
-    /// Charge one element of `size` bytes in memory.
+    /// Charge one map key or value of `size` bytes in memory.
     pub(crate) fn charge_element<E: de::Error>(&mut self, size: usize) -> std::result::Result<(), E> {
         let bytes = size.saturating_mul(self.scale).saturating_add(self.node);
+        self.charge(bytes)
+    }
+
+    /// Charge one sequence element of `size` bytes in memory.
+    fn charge_seq_element<E: de::Error>(&mut self, size: usize) -> std::result::Result<(), E> {
+        let bytes = size.max(1).saturating_mul(self.scale).saturating_add(self.seq_node);
         self.charge(bytes)
     }
 }
@@ -54,7 +72,7 @@ impl Budget {
         self.remaining = self
             .remaining
             .checked_sub(bytes)
-            .ok_or_else(|| E::custom("decode allocation cap"))?;
+            .ok_or_else(|| E::custom(CAP_REFUSAL))?;
         Ok(())
     }
 }
@@ -65,6 +83,15 @@ pub(crate) struct B<'a, D> {
 struct V<'a, T> {
     v: T,
     b: &'a RefCell<Budget>,
+    /// The visitor reads a struct's, tuple's or variant's fields: they live inline, so its sequence or
+    /// map is not charged per element.
+    inline: bool,
+}
+/// A sequence or map being read, charged per element unless `inline`.
+struct Elems<'a, A> {
+    d: A,
+    b: &'a RefCell<Budget>,
+    inline: bool,
 }
 struct Seed<'a, S> {
     s: S,
@@ -95,7 +122,7 @@ impl<'a, D> B<'a, D> {
 macro_rules! forward {
     ($($method:ident),* $(,)?) => {$ (
         fn $method<T:Visitor<'de>>(self,v:T)->std::result::Result<T::Value,Self::Error> {
-            let _depth=self.enter()?;self.d.$method(V{v,b:self.b})
+            let _depth=self.enter()?;self.d.$method(V{v,b:self.b,inline:false})
         }
     )*};
 }
@@ -120,61 +147,61 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for B<'_, D> {
     );
     fn deserialize_str<T: Visitor<'de>>(self, v: T) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_str(V { v, b: self.b })
+        self.d.deserialize_str(V { v, b: self.b, inline: false })
     }
     fn deserialize_string<T: Visitor<'de>>(
         self,
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_str(V { v, b: self.b })
+        self.d.deserialize_str(V { v, b: self.b, inline: false })
     }
     fn deserialize_bytes<T: Visitor<'de>>(
         self,
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_bytes(V { v, b: self.b })
+        self.d.deserialize_bytes(V { v, b: self.b, inline: false })
     }
     fn deserialize_byte_buf<T: Visitor<'de>>(
         self,
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_bytes(V { v, b: self.b })
+        self.d.deserialize_bytes(V { v, b: self.b, inline: false })
     }
     fn deserialize_option<T: Visitor<'de>>(
         self,
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_option(V { v, b: self.b })
+        self.d.deserialize_option(V { v, b: self.b, inline: false })
     }
     fn deserialize_unit<T: Visitor<'de>>(self, v: T) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_unit(V { v, b: self.b })
+        self.d.deserialize_unit(V { v, b: self.b, inline: false })
     }
     fn deserialize_seq<T: Visitor<'de>>(self, v: T) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_seq(V { v, b: self.b })
+        self.d.deserialize_seq(V { v, b: self.b, inline: false })
     }
     fn deserialize_map<T: Visitor<'de>>(self, v: T) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_map(V { v, b: self.b })
+        self.d.deserialize_map(V { v, b: self.b, inline: false })
     }
     fn deserialize_identifier<T: Visitor<'de>>(
         self,
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_identifier(V { v, b: self.b })
+        self.d.deserialize_identifier(V { v, b: self.b, inline: false })
     }
     fn deserialize_ignored_any<T: Visitor<'de>>(
         self,
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_ignored_any(V { v, b: self.b })
+        self.d.deserialize_ignored_any(V { v, b: self.b, inline: false })
     }
     fn deserialize_unit_struct<T: Visitor<'de>>(
         self,
@@ -182,7 +209,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for B<'_, D> {
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_unit_struct(name, V { v, b: self.b })
+        self.d.deserialize_unit_struct(name, V { v, b: self.b, inline: false })
     }
     fn deserialize_newtype_struct<T: Visitor<'de>>(
         self,
@@ -190,7 +217,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for B<'_, D> {
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_newtype_struct(name, V { v, b: self.b })
+        self.d.deserialize_newtype_struct(name, V { v, b: self.b, inline: false })
     }
     fn deserialize_tuple<T: Visitor<'de>>(
         self,
@@ -198,7 +225,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for B<'_, D> {
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_tuple(len, V { v, b: self.b })
+        self.d.deserialize_tuple(len, V { v, b: self.b, inline: true })
     }
     fn deserialize_tuple_struct<T: Visitor<'de>>(
         self,
@@ -208,7 +235,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for B<'_, D> {
     ) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
         self.d
-            .deserialize_tuple_struct(name, len, V { v, b: self.b })
+            .deserialize_tuple_struct(name, len, V { v, b: self.b, inline: true })
     }
     fn deserialize_struct<T: Visitor<'de>>(
         self,
@@ -217,7 +244,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for B<'_, D> {
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_struct(name, fields, V { v, b: self.b })
+        self.d.deserialize_struct(name, fields, V { v, b: self.b, inline: true })
     }
     fn deserialize_enum<T: Visitor<'de>>(
         self,
@@ -226,7 +253,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for B<'_, D> {
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
-        self.d.deserialize_enum(name, variants, V { v, b: self.b })
+        self.d.deserialize_enum(name, variants, V { v, b: self.b, inline: false })
     }
     fn is_human_readable(&self) -> bool {
         self.d.is_human_readable()
@@ -319,48 +346,51 @@ impl<'de, T: Visitor<'de>> Visitor<'de> for V<'_, T> {
         self,
         d: D,
     ) -> std::result::Result<Self::Value, D::Error> {
-        self.b
-            .borrow_mut()
-            .charge(std::mem::size_of::<T::Value>().saturating_mul(2))?;
         self.v.visit_newtype_struct(B { d, b: self.b })
     }
     fn visit_seq<A: SeqAccess<'de>>(self, a: A) -> std::result::Result<Self::Value, A::Error> {
-        self.v.visit_seq(B { d: a, b: self.b })
+        self.v.visit_seq(Elems { d: a, b: self.b, inline: self.inline })
     }
     fn visit_map<A: MapAccess<'de>>(self, a: A) -> std::result::Result<Self::Value, A::Error> {
-        self.v.visit_map(B { d: a, b: self.b })
+        self.v.visit_map(Elems { d: a, b: self.b, inline: self.inline })
     }
     fn visit_enum<A: EnumAccess<'de>>(self, a: A) -> std::result::Result<Self::Value, A::Error> {
         self.v.visit_enum(B { d: a, b: self.b })
     }
 }
-impl<'de, A: SeqAccess<'de>> SeqAccess<'de> for B<'_, A> {
+impl<'de, A: SeqAccess<'de>> SeqAccess<'de> for Elems<'_, A> {
     type Error = A::Error;
     fn next_element_seed<S: DeserializeSeed<'de>>(
         &mut self,
         s: S,
     ) -> std::result::Result<Option<S::Value>, Self::Error> {
-        self.b.borrow_mut().charge_element(std::mem::size_of::<S::Value>())?;
+        if !self.inline {
+            self.b.borrow_mut().charge_seq_element(std::mem::size_of::<S::Value>())?;
+        }
         self.d.next_element_seed(Seed { s, b: self.b })
     }
     fn size_hint(&self) -> Option<usize> {
         Some(0)
     }
 }
-impl<'de, A: MapAccess<'de>> MapAccess<'de> for B<'_, A> {
+impl<'de, A: MapAccess<'de>> MapAccess<'de> for Elems<'_, A> {
     type Error = A::Error;
     fn next_key_seed<S: DeserializeSeed<'de>>(
         &mut self,
         s: S,
     ) -> std::result::Result<Option<S::Value>, Self::Error> {
-        self.b.borrow_mut().charge_element(std::mem::size_of::<S::Value>())?;
+        if !self.inline {
+            self.b.borrow_mut().charge_element(std::mem::size_of::<S::Value>())?;
+        }
         self.d.next_key_seed(Seed { s, b: self.b })
     }
     fn next_value_seed<S: DeserializeSeed<'de>>(
         &mut self,
         s: S,
     ) -> std::result::Result<S::Value, Self::Error> {
-        self.b.borrow_mut().charge_element(std::mem::size_of::<S::Value>())?;
+        if !self.inline {
+            self.b.borrow_mut().charge_element(std::mem::size_of::<S::Value>())?;
+        }
         self.d.next_value_seed(Seed { s, b: self.b })
     }
     fn size_hint(&self) -> Option<usize> {
@@ -387,7 +417,6 @@ impl<'de, A: VariantAccess<'de>> VariantAccess<'de> for B<'_, A> {
         self,
         s: S,
     ) -> std::result::Result<S::Value, Self::Error> {
-        self.b.borrow_mut().charge_element(std::mem::size_of::<S::Value>())?;
         self.d.newtype_variant_seed(Seed { s, b: self.b })
     }
     fn tuple_variant<T: Visitor<'de>>(
@@ -395,13 +424,13 @@ impl<'de, A: VariantAccess<'de>> VariantAccess<'de> for B<'_, A> {
         len: usize,
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
-        self.d.tuple_variant(len, V { v, b: self.b })
+        self.d.tuple_variant(len, V { v, b: self.b, inline: true })
     }
     fn struct_variant<T: Visitor<'de>>(
         self,
         fields: &'static [&'static str],
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
-        self.d.struct_variant(fields, V { v, b: self.b })
+        self.d.struct_variant(fields, V { v, b: self.b, inline: true })
     }
 }

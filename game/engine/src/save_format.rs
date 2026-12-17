@@ -309,7 +309,14 @@ pub enum WorldSaveError {
     /// or its handover record can't be read: never opened or written again
     /// (Spec 04 "World handover", D7; CP6 review M-1).
     Retired(&'static str),
+    /// Opening it would allocate more than one `world.dat` decode may (`save::WORLD_DECODE_RESIDENT`, the
+    /// 2026-12 security review). Not damage: nothing is changed, and a build with a larger budget opens it.
+    TooBigToOpen,
 }
+
+/// What the lobby says for [`WorldSaveError::TooBigToOpen`].
+pub const TOO_BIG_TO_OPEN: &str =
+    "This world needs more memory to open than this version of the game allows, so it was not opened. Nothing in it was changed.";
 
 impl WorldSaveError {
     pub fn is_newer_version(&self) -> bool {
@@ -327,6 +334,7 @@ impl fmt::Display for WorldSaveError {
             // Player-facing too: it reaches the lobby through `world_open_refusal`.
             Self::Unreadable(why) => f.write_str(&unopenable_message(why)),
             Self::Retired(why) => f.write_str(why),
+            Self::TooBigToOpen => f.write_str(TOO_BIG_TO_OPEN),
         }
     }
 }
@@ -410,6 +418,12 @@ pub(crate) fn world_dat_cap() -> usize {
 pub(crate) fn check_world_dat_size(encoded: &[u8]) -> Result<(), String> {
     let cap = world_dat_cap();
     if encoded.len() <= cap {
+        // The 2026-12 security review: the opener also bounds what a decode allocates, so the game never
+        // writes a world it would then refuse to open. Only that refusal counts here (bytes that don't
+        // decode at all are a writer's own test input, never a save).
+        if crate::save::world_dat_too_big_to_open(encoded) {
+            return Err(format!("{TOO_BIG_TO_SAVE}. It would need more memory to open than the game allows. Nothing was written"));
+        }
         return Ok(());
     }
     // A single byte over must never read as "64.0 MiB over 64.0 MiB".

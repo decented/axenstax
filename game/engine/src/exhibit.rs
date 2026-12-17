@@ -109,8 +109,8 @@ pub fn billboard_yaw(anchor: [f32; 3], eye: [f32; 3]) -> f32 {
 }
 
 /// The most exhibits one world keeps (the 2026-12 security review, B4). More are dropped as a save is read
-/// (`save::cap_entry_rows`), `/exhibit place` refuses past it, and the handover receiver refuses a world
-/// holding more.
+/// (`save::cap_entry_rows`, which every reader runs, the handover receiver's included, so a received world's
+/// extra exhibits are dropped too; the next save makes that permanent), and `/exhibit place` refuses past it.
 pub const MAX_EXHIBITS: usize = 1024;
 /// All of one world's exhibit pictures together, in pixels on the GPU (256 MiB of RGBA).
 pub const ART_PIXEL_BUDGET: u64 = 64 * 1024 * 1024;
