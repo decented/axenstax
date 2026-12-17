@@ -694,6 +694,11 @@ def forget_queue_path() -> Path:
     return identity_dir() / "forget"
 
 
+def _forget_applying_path() -> Path:
+    # The engine moves the queue here while it applies it (hosted_server.rs FORGET_APPLYING).
+    return identity_dir() / "forget.applying"
+
+
 def _queue_forget(token: str) -> None:
     path = forget_queue_path()
     with policy_lock():
@@ -701,15 +706,20 @@ def _queue_forget(token: str) -> None:
 
 
 def erasure_pending() -> bool:
-    """True while an erasure the console asked for is still queued for the engine."""
-    try:
-        return bool(forget_queue_path().read_text(encoding="utf-8").strip())
-    except OSError:
-        return False
+    """True while an erasure the console asked for is still queued for the engine, or being applied."""
+    for path in (forget_queue_path(), _forget_applying_path()):
+        try:
+            if path.read_text(encoding="utf-8").strip():
+                return True
+        except OSError:
+            pass
+    return False
 
 
 def forget_player(npub: str) -> None:
-    npub = npub.strip()
+    # A bech32 npub is case-insensitive, and the engine keeps and accepts only the lower-case form, so an
+    # upper-case paste is queued (and matched in the log) as lower case.
+    npub = npub.strip().lower()
     if not npub or len(npub) > 128 or not set(npub) <= _FORGET_TOKEN_CHARS:
         raise ValueError("not a player key")
     _queue_forget(npub)
