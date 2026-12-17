@@ -649,7 +649,9 @@ Maximum animated textures: 32 (to bound per-frame upload cost). Each update at 1
 > path. A pack with no `.anim` sidecars supplies no animations.
 >
 > **Bounds (the 2026-12 security review, B5).** A pack's PNGs are decoded through `image_bounds` (at most 8192
-> pixels a side, 128 MiB a decode). The strip's frame count and frame memory are judged from its header before
+> pixels wide, 320 MiB a decode, PNG, JPEG, WebP or GIF only; `decode_strip` lets an animated strip be up to
+> `MAX_STRIP_FRAMES` (64) times 8192 tall, so an HD pack's strip such as 512 x 16384 animates instead of falling
+> back to stock; a file taller than 8192 that is not an animated strip is skipped). The strip's frame count and frame memory are judged from its header before
 > anything is sliced or scaled (`texture_registry::anim_frames_fit`): at most `MAX_ANIM_FRAMES = 64` frames, and at
 > most `MAX_ANIM_FRAME_BYTES = 64 MiB` of frames at the atlas resolution across the pack. A strip past either is
 > not animated (its texture keeps the first frame) and the pack still loads, so a bad pack can never stop the game
