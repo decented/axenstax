@@ -391,14 +391,10 @@ impl super::GameState {
                     crate::handover::live::personal_adapter::write(&directory, key, &saved)?;
                     return Ok(Some(saved));
                 }
-                let saved = crate::handover::live::personal_adapter::load_or_bootstrap(&directory, key, &proof)?
-                    .ok_or_else(|| "This world's saved player record is missing. Nothing was changed.".to_string())?;
-                let snapshot = &mut load_result.as_mut().ok_or("imported world has no selected snapshot")?.0;
                 // Establish the initial selected snapshot before first play:
                 // explicit discard must have a personal baseline to restore.
-                snapshot.local_personal = Some(crate::personal_value::LocalPersonalSave(saved.encode()?));
-                crate::handover::live::personal_adapter::write_world_snapshot(&directory, &selected_personal_directory, snapshot)?;
-                Ok(Some(saved))
+                let snapshot = load_result.as_mut().map(|(save, _)| save);
+                crate::handover::live::personal_adapter::establish_selected_snapshot(&directory, &selected_personal_directory, key, &proof, snapshot).map(Some)
             })();
             match selected {
                 Ok(value) => value,

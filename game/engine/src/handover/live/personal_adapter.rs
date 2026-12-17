@@ -213,6 +213,32 @@ pub(crate) fn load_or_bootstrap(
     Ok(Some(save))
 }
 
+/// The saved host's first entry into a handed-over world whose selected snapshot has no
+/// player yet (`chunk_stream`'s world entry): its record, from the frozen seed if need be,
+/// goes into `snapshot`, which is written to `selected`'s `world.dat`.
+///
+/// The save guard (Spec 02 §8.4): the snapshot is written first, so a `world.dat` the guard
+/// refuses leaves the frozen seed sidecar as it was; only then is the seed replaced by the
+/// current record. Stopped between the two, the next entry finds the record in the snapshot
+/// and writes the sidecar from it.
+pub(crate) fn establish_selected_snapshot(
+    world: &Path,
+    selected: &Path,
+    key: [u8; 32],
+    proof: &Proof,
+    snapshot: Option<&mut crate::save::WorldSave>,
+) -> Result<JoinerSave, String> {
+    let (saved, bootstrapped) = read_personal(world, key, proof)?
+        .ok_or_else(|| "This world's saved player record is missing. Nothing was changed.".to_string())?;
+    let snapshot = snapshot.ok_or("imported world has no selected snapshot")?;
+    snapshot.local_personal = Some(crate::personal_value::LocalPersonalSave(saved.encode()?));
+    write_world_snapshot(world, selected, snapshot)?;
+    if bootstrapped {
+        write(world, key, &saved)?;
+    }
+    Ok(saved)
+}
+
 /// [`load_or_bootstrap`] and no write: the current record of a seat a frozen seed still
 /// stands for is in memory only, and the next ordinary read writes it. For a Keep
 /// restore, whose bound sidecar is the seed.
@@ -682,4 +708,4 @@ impl crate::GameState {
 
 #[cfg(test)]
 #[path = "personal_adapter_tests.rs"]
-mod tests;
+pub(crate) mod tests;

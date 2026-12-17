@@ -6,14 +6,16 @@ use crate::handover::{
 };
 use crate::item::ItemStack;
 
-struct Fixture {
+pub(crate) struct Fixture {
     _root: crate::save::WorldsRootGuard,
-    world: std::path::PathBuf,
-    proof: Proof,
-    key: [u8; 32],
-    seed: Vec<u8>,
+    pub(crate) world: std::path::PathBuf,
+    pub(crate) proof: Proof,
+    pub(crate) key: [u8; 32],
+    pub(crate) seed: Vec<u8>,
 }
-fn fixture(tag: &str) -> Fixture {
+/// A handed-over world `personal` whose one participant's sidecar is the frozen seed
+/// (also `test_integration::save_guard_sidecar`).
+pub(crate) fn fixture(tag: &str) -> Fixture {
     fixture_with(tag, None)
 }
 /// [`fixture`], with `offhand` in the frozen seat's off-hand.
