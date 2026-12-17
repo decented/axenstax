@@ -164,6 +164,7 @@ fn handover_original_invitation_resolves_handback_and_later_epoch_without_cache(
             bearer: [1; 16],
             expires_at: 900,
             world_name: "Original world".into(),
+            attestation: None,
         };
         let link = invite.to_link();
         assert_eq!(crate::invite::Invite::parse(&link, 100).unwrap(), invite);

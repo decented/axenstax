@@ -287,6 +287,9 @@ impl OnlineHost {
             bearer,
             expires_at,
             world_name: world_name.clone(),
+            // The persona's attestation of this runtime key travels in the link, so a joiner
+            // can check the key is this persona's before it tells it anything (2026-12 review).
+            attestation: identity.attestation().cloned(),
         };
 
         let letters_path = crate::letters::path_for_world(&world_name);
@@ -626,6 +629,7 @@ impl OnlineHost {
             bearer,
             expires_at,
             world_name: self.world_name.clone(),
+            attestation: self.invite.attestation.clone(),
         };
         self.active_bearer = ActiveBearer { bearer, expires_at };
         Ok(&self.invite)
@@ -1119,6 +1123,10 @@ pub(crate) mod tests {
             parsed.expires_at,
             NOW + crate::invite::DEFAULT_INVITE_TTL_SECS
         );
+        // 2026-12 security review: the link carries the persona's attestation of the runtime key,
+        // so a joiner who has never called this host can still check the key is the host's.
+        assert!(parsed.attestation.is_some(), "the minted link binds its runtime key");
+        assert!(parsed.runtime_is_bound(&[]));
     }
 
     #[test]

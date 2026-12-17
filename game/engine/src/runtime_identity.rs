@@ -147,11 +147,23 @@ pub async fn mint_player_attestation<S: NostrSigner>(
     validity_days: u64,
 ) -> Result<Event, String> {
     let until = Timestamp::from(now.as_secs().saturating_add(validity_days.saturating_mul(86_400)));
+    let tags = player_attestation_tags(runtime, now.as_secs(), until.as_secs())?;
+    EventBuilder::new(Kind::Custom(ATTESTATION_KIND), "")
+        .tags(tags)
+        .sign(persona)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The tags of a player attestation over `runtime`, valid from `from` to `until`, exactly as
+/// [`mint_player_attestation`] writes them. An invite link carries only the times and the
+/// signature (`invite::Invite::attestation`) and rebuilds the event from these.
+pub fn player_attestation_tags(runtime: &PublicKey, from: u64, until: u64) -> Result<Vec<Tag>, String> {
     let mut tags = vec![
         Tag::parse(["d", &runtime.to_hex()]).map_err(|e| e.to_string())?,
         Tag::parse(["p", &runtime.to_hex()]).map_err(|e| e.to_string())?,
-        Tag::parse(["valid_from", &now.as_secs().to_string()]).map_err(|e| e.to_string())?,
-        Tag::parse(["valid_until", &until.as_secs().to_string()]).map_err(|e| e.to_string())?,
+        Tag::parse(["valid_from", &from.to_string()]).map_err(|e| e.to_string())?,
+        Tag::parse(["valid_until", &until.to_string()]).map_err(|e| e.to_string())?,
         Tag::parse(["v", ATTESTATION_VERSION]).map_err(|e| e.to_string())?,
         // A player attestation names no server, so `name` is empty and there is
         // no `host` tag. `verify_structural` tolerates both.
@@ -161,11 +173,7 @@ pub async fn mint_player_attestation<S: NostrSigner>(
     for k in PLAYER_ATTESTATION_KINDS {
         tags.push(Tag::parse(["k", &k.to_string()]).map_err(|e| e.to_string())?);
     }
-    EventBuilder::new(Kind::Custom(ATTESTATION_KIND), "")
-        .tags(tags)
-        .sign(persona)
-        .await
-        .map_err(|e| e.to_string())
+    Ok(tags)
 }
 
 /// Verify a player attestation and return the attesting persona.

@@ -23,6 +23,31 @@ pub struct MyServerEntry {
     pub privacy_ack: Option<String>,
 }
 
+/// A join by operator npub waiting for its proof: the row [`MyServers::record_join`] writes once
+/// the server has proved it is run by that operator (2026-12 security review: nothing is written
+/// for a server that has not). Native only (the web build joins no server).
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingJoin {
+    pub operator_npub: String,
+    pub name: String,
+    pub endpoint: String,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PendingJoin {
+    /// The proof checked: remember the server.
+    pub fn record(&self) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut ms = MyServers::load();
+        ms.record_join(&self.operator_npub, &self.name, &self.endpoint, now);
+        ms.save();
+    }
+}
+
 /// The player's saved server list.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MyServers {

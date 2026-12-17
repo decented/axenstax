@@ -217,6 +217,56 @@ pub fn far_ride(lamp: crate::gates::Lamp, told: Option<([u8; 32], [u8; 32])>) ->
     }
 }
 
+/// How recently this joined client's seat must have been seen riding a cart for a ride the far host tells
+/// of (packet 84) to be believed: the authority ends the ride at the park in the tick the cart enters the
+/// buffer, so the seat may already be off the cart when the packet is read.
+pub const FAR_RIDE_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+/// How close (in blocks, to the centre of the arch's buffer cell) that cart must have been.
+pub const FAR_RIDE_REACH: f32 = 4.0;
+
+/// 2026-12 security review — a joined client's guard on packet 84. A far host's word that this client rode
+/// one of its arches moves it out of the world and on to a contact of its own (or home), so it is believed
+/// only when this client saw it happen: seat 0 rode a cart (the server's mount, mirrored) within
+/// [`FAR_RIDE_WINDOW`], at most [`FAR_RIDE_REACH`] from the arch's buffer, and the arch at that keystone was
+/// told in packet 83 with the tag the ride carries. Without it a host could move a joiner who never rode,
+/// and learn, one guessed tag at a time, which personas are in the joiner's book. The first packet 84 that
+/// is not believed spends the guard: no later one on this connection is acted on, so a host gets no
+/// second guess. Lives and dies with the connection's client.
+#[derive(Debug, Default)]
+pub struct FarRideWatch {
+    /// Where seat 0's cart was last reported, and when.
+    seen_cart: Option<(glam::Vec3, web_time::Instant)>,
+    spent: bool,
+}
+
+impl FarRideWatch {
+    /// Seat 0 rides a cart the authority last put at `at`.
+    pub fn saw_cart(&mut self, at: glam::Vec3, now: web_time::Instant) {
+        self.seen_cart = Some((at, now));
+    }
+
+    /// Whether to act on a packet 84 for `keystone` carrying `tag`, `told` being what packet 83 said of the
+    /// arch there ([`crate::gates_wire::RemoteGates::tag_at`]). A refusal spends the guard.
+    pub fn believe(
+        &mut self,
+        keystone: crate::gates::Cell,
+        tag: [u8; 32],
+        told: Option<([u8; 32], [u8; 32])>,
+        now: web_time::Instant,
+    ) -> bool {
+        let (bx, by, bz) = crate::gates::buffer_of(keystone);
+        let buffer = glam::Vec3::new(bx as f32 + 0.5, by as f32 + 0.5, bz as f32 + 0.5);
+        let rode = self.seen_cart.is_some_and(|(at, when)| {
+            now.saturating_duration_since(when) <= FAR_RIDE_WINDOW && at.distance(buffer) <= FAR_RIDE_REACH
+        });
+        let ok = !self.spent && rode && told.is_some_and(|(_, t)| t == tag);
+        if !ok {
+            self.spent = true;
+        }
+        ok
+    }
+}
+
 /// D2, D10, spec B §5.3 (J4) — how the departing host's own Signal Lamp shows the [`departure`] check: green
 /// when the host may attempt the ride, red with a refusal (the line runs but the host may not leave now), and
 /// dark (nothing drawn) when the arch carries no line here (invalid layout, not the working arch, the Gate off).

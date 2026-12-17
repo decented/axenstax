@@ -287,7 +287,7 @@ fn guest_join_commit(checked: u64, send: &mut dyn FnMut()) -> Result<(), String>
 /// runs on a worker thread with its own runtime (matching `native_join_sign_driver`),
 /// but the caller blocks on the result — so the UI pauses up to the ~5s relay
 /// timeout during a join-by-npub. An async "Connecting…" screen is a follow-up.
-/// On success the server is recorded in the local My Servers list.
+/// The server is recorded in the local My Servers list once its join proof checks.
 /// `player_relays` is the player's "Your relays" list — discovery reads only
 /// those (never a hidden fallback).
 ///
@@ -325,19 +325,25 @@ fn resolve_and_join_by_npub(
         },
         |endpoint, operator| connect_websocket_native(endpoint, operator, checked),
     )
+    .map(|(mut client, pending)| {
+        client.my_server_on_verify = Some(pending);
+        client
+    })
 }
 
 /// A dedicated-server join by operator npub: `resolve` finds the server on the relays, then
 /// `recheck` asks the join's arm again (review fix D-R16: the household or the sign-in may have
 /// changed while the relays answered) and only then `connect` dials the first endpoint. A refusal
-/// dials nothing and records nothing in My Servers.
+/// dials nothing. Nothing is written to My Servers here: the row is handed back and written only
+/// once the server's join proof has checked (2026-12 security review), by the client on its
+/// verified `JoinAccept`.
 #[cfg(not(target_arch = "wasm32"))]
 fn join_resolved_server<C>(
     operator_npub: &str,
     resolve: impl FnOnce() -> Result<crate::server_resolve::ResolvedServer, String>,
     recheck: impl FnOnce() -> Result<(), String>,
     connect: impl FnOnce(&str, Option<String>) -> Result<C, String>,
-) -> Result<C, String> {
+) -> Result<(C, crate::my_servers::PendingJoin), String> {
     let resolved = resolve()?;
     let endpoint = resolved
         .endpoints
@@ -346,14 +352,12 @@ fn join_resolved_server<C>(
         .clone();
     recheck()?;
     let client = connect(&endpoint, Some(operator_npub.to_string()))?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let mut ms = crate::my_servers::MyServers::load();
-    ms.record_join(operator_npub, &resolved.name, &endpoint, now);
-    ms.save();
-    Ok(client)
+    let pending = crate::my_servers::PendingJoin {
+        operator_npub: operator_npub.to_string(),
+        name: resolved.name,
+        endpoint,
+    };
+    Ok((client, pending))
 }
 
 /// Advance the hotbar selection by mouse-wheel scroll, **notch-quantised** so one
@@ -6497,7 +6501,7 @@ impl super::GameState {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let client = self.remote_client.as_mut()?;
-            let packet = client.take_gate_entered()?;
+            let packet = client.take_gate_entered(web_time::Instant::now())?;
             // S12d fix round 1: the lamp and tag the ride carried; the salt is the connection's (packet 83).
             let told = (packet.dest_tag != [0; 32]).then(|| (client.remote_gates().salt(), packet.dest_tag));
             Some(crate::gates::GateTrigger::Far { keystone: packet.keystone(), lamp: packet.lamp(), told })
@@ -12256,8 +12260,14 @@ impl super::GameState {
                             // Review fix D-R20: with the sign-in generation the gate was asked
                             // under, which the preparation keeps.
                             let gate = match host_persona {
+                                // 2026-12 security review: the link's runtime key must be shown
+                                // to be the host persona's before an offer (this player's npub,
+                                // attestation and addresses) is sealed to it.
                                 Some(host) => crate::join_rules::checked(crate::join_rules::Arm::OnlineHost { host })
-                                    .map(|generation| (host, generation)),
+                                    .and_then(|generation| match inv.runtime_is_bound(&book) {
+                                        true => Ok((host, generation)),
+                                        false => Err(crate::invite::UNBOUND_INVITE),
+                                    }),
                                 None => Err(crate::join_rules::HOST_NOT_A_FRIEND),
                             };
                             // What every message about this call is written
@@ -25643,6 +25653,15 @@ impl super::GameState {
             if let Some(slot) = self.players.first_mut() {
                 slot.mirror_mount = if joined { state.own_riding } else { None };
             }
+            // 2026-12 security review: seen riding a cart, and where, so a far host's word of a ride
+            // (packet 84) is believed only for one this seat made (`gate_travel::FarRideWatch`).
+            #[cfg(not(target_arch = "wasm32"))]
+            if joined
+                && let Some(at) = state.own_riding.and_then(|id| self.remote_mobs.cart_reported_at(id))
+                && let Some(client) = self.remote_client.as_mut()
+            {
+                client.saw_own_cart(at, web_time::Instant::now());
+            }
             // Tier 3 S8g-2 (plan §8.2) — an update whose own body is out of range is not
             // reconciled at all (never the position-only path, which an absent body keeps).
             if let Some(server_pos) = own_server_pos.filter(|_| client_own_body.reconciles())
@@ -28896,7 +28915,7 @@ mod dedicated_join_tests {
     #[test]
     fn a_dedicated_join_is_asked_again_after_the_relays_answer_and_dials_nothing_when_refused() {
         let order = std::cell::RefCell::new(Vec::new());
-        let out: Result<(), String> = join_resolved_server(
+        let out: Result<((), _), String> = join_resolved_server(
             "npub1operator",
             || {
                 order.borrow_mut().push("resolve");
@@ -28915,7 +28934,7 @@ mod dedicated_join_tests {
         assert_eq!(*order.borrow(), ["resolve", "recheck"], "nothing is dialled");
 
         let dialled = std::cell::RefCell::new(None);
-        let out: Result<(), String> = join_resolved_server(
+        let out: Result<((), _), String> = join_resolved_server(
             "npub1operator",
             || Ok(resolved()),
             || Ok(()),
@@ -28930,5 +28949,30 @@ mod dedicated_join_tests {
             Some(("wss://server.example".to_string(), Some("npub1operator".to_string()))),
             "control: the resolved endpoint is dialled with the pin"
         );
+    }
+
+    /// 2026-12 security review: a join by operator npub writes nothing to My Servers when the
+    /// connection opens; the row comes back to be written only once the server's proof checks.
+    #[test]
+    fn join_resolved_server_records_nothing_before_the_proof() {
+        // A fresh persona of this thread's own, so My Servers is a real (empty) file to read.
+        let me = hex::encode(nostr::Keys::generate().public_key().to_bytes());
+        let _signed_in = crate::save::signed_in_as(Some(&me));
+        let op = nostr::ToBech32::to_bech32(&nostr::Keys::generate().public_key()).unwrap();
+        let known = |op: &str| crate::my_servers::MyServers::load().entries.iter().any(|e| e.operator_npub == op);
+        let out = join_resolved_server(&op, || Ok(resolved()), || Ok(()), |_, _| Ok(()));
+        let ((), pending) = out.unwrap();
+        assert!(!known(&op), "nothing is written before the proof");
+        assert_eq!(
+            pending,
+            crate::my_servers::PendingJoin {
+                operator_npub: op.clone(),
+                name: "Ivy's server".to_string(),
+                endpoint: "wss://server.example".to_string(),
+            }
+        );
+        // Control: the row, written (as the client does on a verified `JoinAccept`), is read back.
+        pending.record();
+        assert!(known(&op), "control: the row is written once the proof checks");
     }
 }

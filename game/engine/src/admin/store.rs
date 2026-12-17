@@ -292,10 +292,21 @@ enum Origin {
 /// sequence order: each record is verified against the membership in force when it was accepted.
 /// A repeated id is ignored; a damaged row marks its file damaged; a whole record that does not
 /// count here (another install, a non-admin, a second claim) is skipped.
+///
+/// 2026-12 security review: a membership record's own file wins. A copy of one in `grants.json` (or the
+/// `Once` table) is dropped before the fold, and a record in the wrong file reserves no id, so a copy
+/// placed ahead of the real record cannot make the real one "repeated" (an admin removal in the
+/// whole-computer record holds whatever the profile folder holds).
 fn fold(membership_rows: &[Row], grant_rows: &[Row], once_rows: &[Row], install: &str) -> Fold {
+    let membership_on_disk: HashSet<EventId> = membership_rows.iter().map(|r| r.event.id).collect();
     let mut all: Vec<(u64, Origin, usize, &Event)> = Vec::new();
     for (origin, rows) in [(Origin::Membership, membership_rows), (Origin::Grants, grant_rows), (Origin::Once, once_rows)] {
-        all.extend(rows.iter().enumerate().map(|(i, r)| (r.seq, origin, i, &r.event)));
+        all.extend(
+            rows.iter()
+                .enumerate()
+                .filter(|(_, r)| origin == Origin::Membership || !membership_on_disk.contains(&r.event.id))
+                .map(|(i, r)| (r.seq, origin, i, &r.event)),
+        );
     }
     all.sort_by_key(|&(seq, origin, i, _)| (seq, origin, i));
     let mut out = Fold {
@@ -307,7 +318,7 @@ fn fold(membership_rows: &[Row], grant_rows: &[Row], once_rows: &[Row], install:
     };
     let mut seen = HashSet::new();
     for (seq, origin, _, ev) in all {
-        if !seen.insert(ev.id) {
+        if seen.contains(&ev.id) {
             log::warn!("[admin] record {} repeated; ignored", ev.id);
             continue;
         }
@@ -315,8 +326,12 @@ fn fold(membership_rows: &[Row], grant_rows: &[Row], once_rows: &[Row], install:
             Ok(rec) => {
                 let is_membership = rec.request.role().is_membership();
                 if is_membership != (origin == Origin::Membership) {
+                    // Reserves nothing: the record may still count from its own file.
                     log::warn!("[admin] record {} is in the wrong file; ignored", ev.id);
-                } else if is_membership {
+                    continue;
+                }
+                seen.insert(ev.id);
+                if is_membership {
                     if let Body::AdminRemove { subject } = rec.body() {
                         let gone = *subject;
                         out.records.retain(|(_, r)| !(r.signer() == gone && ends_with_removal(r)));
@@ -330,13 +345,17 @@ fn fold(membership_rows: &[Row], grant_rows: &[Row], once_rows: &[Row], install:
                 }
             }
             Err(e) if e.is_damage() => {
+                seen.insert(ev.id);
                 log::warn!("[admin] record {} is damaged ({e:?}); failing closed", ev.id);
                 match origin {
                     Origin::Membership => out.membership_damaged = true,
                     Origin::Grants | Origin::Once => out.policy_damaged = true,
                 }
             }
-            Err(e) => log::warn!("[admin] record {} ignored: {e:?}", ev.id),
+            Err(e) => {
+                seen.insert(ev.id);
+                log::warn!("[admin] record {} ignored: {e:?}", ev.id)
+            }
         }
     }
     out

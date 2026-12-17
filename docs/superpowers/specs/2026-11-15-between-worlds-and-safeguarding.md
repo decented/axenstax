@@ -272,6 +272,7 @@ player's own Keep, PS public storage.
 | 18 | `open_stash.rs:115`-`125`, `game_loop.rs:6991`-`7074`; `tools/sites/game/static/cloud.js:178` | Beacon follow/publish externs (kind 30820 + Blossom, historically) | nothing: `cloud.js` stubs answer "unavailable"; Beacon/Blossom bundles deleted | web only, inert | web | none (dead) |
 | 19 | `cloud.js:131`, `texturepacks.js`, `world_store.js:305`, `loading-screen.js` | Same-origin GETs (skin proxy, packs, exhibits, tips); saves in IndexedDB/localStorage | the game site | player actions | web | no write |
 | 20 | `plan_name.rs`, `plan_file_game.rs` (Tier 3 S14) | The maker's name on a Plan file, kind 27425, signed over the play pairing | the signer's relays (24133 only); the statement is written into the `.axeplan` file on the player's own disk | "Save to file with my name", with `NameTravels` | native | SI (never published) |
+| 21 | `invite.rs` (2026-12 security review) | Nothing is written: the host persona's kind-30420 player attestation of the invite's runtime key is **rebuilt** from the link's `a=` (its times and signature) to check it, and never published or sent | nowhere (the link is the host's own; the event stays in memory) | parsing a pasted or scanned invite link | native | SI (never published) |
 
 No other `["EVENT", …]` frame, `EventBuilder` publish, HTTP POST/PUT or Blossom upload was found in the
 built paths. No kind 0, 3, 10002, 1, 1059 or 30078 is ever published by the game.
@@ -1863,8 +1864,11 @@ them up", never "safe for children out of the box", and never ahead of the relea
 - An admin whose signer is set to always allow the permissions pairing has, in effect, switched the asking off.
 - **Restoring an older file (S10a, 2026-11-26).** Someone who can write the game's profile folder can put back
   an older `grants.json`, from before a revoke, and the revoked grant counts again. The game does not defend
-  against files being replaced by an account that owns them. The protection is the whole-computer record in the
-  system folder, which a child's own account cannot write. This is the same kind of limit as the comms policy file.
+  against files being replaced by an account that owns them. The same account can delete rows from `grants.json`
+  (a limits, revoke or chat-copy row), which turns that limit off, brings a revoked grant back or stops the chat copy.
+  The whole-computer record in the system folder, which a child's own account cannot write, protects who the admins
+  are, and only that: `grants.json` is always read from the profile folder, so it protects no grant, approval, limit,
+  revoke or chat copy (2026-12 security review). This is the same kind of limit as the comms policy file.
 - **An edited session file (S10a, 2026-11-26).** The permissions pairing's session file records which kinds the
   signer was asked for, and an edited file can claim that scope. This is the same kind of limit: whoever can write
   the profile folder can edit it. The signer still refuses any kind it was not actually granted when it paired.

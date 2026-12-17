@@ -1,7 +1,8 @@
 //! End-to-end Server Card test (Spec A). Unlike the per-module unit tests (which
 //! hand-build `RawEvent`s), this exercises the REAL wire format: mint an operator
 //! attestation + sign a Card with the runtime key (task 1), serialise both to the
-//! JSON a relay would deliver, then resolve via the cross-platform core (task 4).
+//! JSON a relay would deliver, then resolve via the verifying resolver
+//! (`server_resolve_native`, which checks every signature since the 2026-12 security review).
 //! This guards the Card tag schema and the resolver parsing against drift.
 //! Native (`nostr`); reached by `cargo test --lib`.
 
@@ -10,7 +11,8 @@ use nostr::{JsonUtil, Keys, Timestamp, ToBech32};
 use crate::server_identity::attestation::{mint_attestation, ATTESTATION_KIND};
 use crate::server_identity::server_card::{build_card_event, ServerCard, CARD_KIND};
 use crate::server_identity::store::generate_runtime;
-use crate::server_resolve::{parse_raw_events, resolve_from_raw, ResolveError};
+use crate::server_resolve::ResolveError;
+use crate::server_resolve_native::{parse_events, resolve_verified, verified_anchor};
 
 fn tmp(tag: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("axe_e2e_card_{}_{}", tag, std::process::id()))
@@ -53,14 +55,15 @@ async fn real_signed_card_resolves_end_to_end() {
     let card = sample_card();
     let card_evt = build_card_event(&id, &card).unwrap();
 
-    // Serialise to the JSON a relay would deliver, then resolve through the core.
-    let atts = parse_raw_events(&[att.as_json()]);
-    let cards = parse_raw_events(&[card_evt.as_json()]);
-    let op_hex = op.public_key().to_hex();
+    // Serialise to the JSON a relay would deliver, then resolve through the verifying resolver.
+    let atts = parse_events(&[att.as_json()]);
+    let cards = parse_events(&[card_evt.as_json()]);
     let op_npub = op.public_key().to_bech32().unwrap();
+    let now = Timestamp::now();
+    let anchor = verified_anchor(&op.public_key(), &atts, now).unwrap();
+    assert_eq!(anchor.kind, nostr::Kind::Custom(ATTESTATION_KIND));
 
-    let resolved =
-        resolve_from_raw(&op_hex, &op_npub, ATTESTATION_KIND, CARD_KIND, &atts, &cards).unwrap();
+    let resolved = resolve_verified(&op_npub, &anchor, &cards, now).unwrap();
     assert_eq!(resolved.endpoints, vec!["wss://play.example.com:8080/ws".to_string()]);
     assert_eq!(resolved.name, "Cool SMP");
     assert_eq!(resolved.about, "no griefing");
@@ -124,15 +127,13 @@ async fn card_from_non_delegated_key_does_not_resolve() {
     // Present the REAL operator's attestation but only the impostor's card. The
     // resolver follows the attestation to the real delegate key and finds no card
     // for it — so it refuses (the impostor endpoint is never returned).
-    let atts = parse_raw_events(&[att.as_json()]);
-    let cards = parse_raw_events(&[imp_card.as_json()]);
-    let op_hex = op.public_key().to_hex();
+    let atts = parse_events(&[att.as_json()]);
+    let cards = parse_events(&[imp_card.as_json()]);
     let op_npub = op.public_key().to_bech32().unwrap();
+    let now = Timestamp::now();
+    let anchor = verified_anchor(&op.public_key(), &atts, now).unwrap();
 
-    assert_eq!(
-        resolve_from_raw(&op_hex, &op_npub, ATTESTATION_KIND, CARD_KIND, &atts, &cards),
-        Err(ResolveError::NoCard)
-    );
+    assert_eq!(resolve_verified(&op_npub, &anchor, &cards, now), Err(ResolveError::NoCard));
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&imp_dir);
