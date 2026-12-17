@@ -147,20 +147,30 @@ impl HostedServer {
 
     /// A4 — whether this world keeps `plan`'s design behind a plaque (so a copy of it was taken here, not brought in).
     /// Reads the kept bodies, as `plan_keep::counted_as` does; asked only for a Build the policy would refuse.
-    pub(super) fn design_kept_here(&self, plan: &crate::plan::PlanData) -> bool {
+    /// Fix round 2 (R1-L6): the kept designs are read once per change of the keep (`PlanKeep::revision`), so a
+    /// joiner repeating refused uploads no longer has every kept body decoded on the tick each time.
+    pub(super) fn design_kept_here(&mut self, plan: &crate::plan::PlanData) -> bool {
         let keep = &self.server.world.plan_keep;
         if !keep.keeps() {
             return false;
         }
+        // Keyed by the revision and the bound markers both, so a keep replaced by another world's (whose
+        // revision count may happen to match) is read again.
+        let revision = keep.revision();
+        let markers: std::collections::BTreeSet<[u8; 32]> = keep.bindings().map(|(_, binding)| binding.marker).collect();
+        if self.kept_designs.as_ref().is_none_or(|k| k.revision != revision || k.markers != markers) {
+            let designs = markers
+                .iter()
+                .filter_map(|marker| {
+                    keep.stored(marker)
+                        .and_then(|b| crate::plan_copy::checked(b, *marker))
+                        .map(|body| crate::plan_wash::design_hash(&body))
+                })
+                .collect();
+            self.kept_designs = Some(crate::hosted_server::KeptDesigns { revision, markers, designs });
+        }
         let design = crate::plan_wash::design_hash(plan);
-        let mut seen = std::collections::BTreeSet::new();
-        keep.bindings().any(|(_, binding)| {
-            seen.insert(binding.marker)
-                && keep
-                    .stored(&binding.marker)
-                    .and_then(|b| crate::plan_copy::checked(b, binding.marker))
-                    .is_some_and(|body| crate::plan_wash::design_hash(&body) == design)
-        })
+        self.kept_designs.as_ref().is_some_and(|k| k.designs.contains(&design))
     }
 
     /// The author key a joined build records: slot `i`'s verified persona (`None`: a guest).

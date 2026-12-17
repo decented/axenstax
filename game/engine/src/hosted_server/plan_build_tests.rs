@@ -848,7 +848,32 @@ fn a_joiners_build_upload_is_refused_under_host_policy() {
     let incoming = crate::bounded::decode::<crate::plan_file::Incoming>(&payload, crate::plan_upload_wire::MAX_BODY, crate::bounded::Trailing::Reject)
         .expect("decodes");
     let kept = crate::plan_wash::washed(&incoming.plan);
-    assert!(crate::plan_keep::bind(&mut hs.server.world, (a[0] + 40, a[1], a[2]), &kept, false), "the keep binds it");
+
+    // Fix round 2 (R1-L6): another design kept here is read once per change of the keep, not again for every
+    // refused upload.
+    let (other_blob, _) = body_of(
+        (2, 1, 1),
+        vec![
+            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: crate::block::GLASS, meta: 0 },
+            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::OAK_PLANKS, meta: 0 },
+        ],
+    );
+    let other_payload = crate::plan_keep::inflate_bounded(&other_blob, crate::plan_upload_wire::MAX_BODY).expect("inflates");
+    let other_incoming =
+        crate::bounded::decode::<crate::plan_file::Incoming>(&other_payload, crate::plan_upload_wire::MAX_BODY, crate::bounded::Trailing::Reject)
+            .expect("decodes");
+    let other = crate::plan_wash::washed(&other_incoming.plan);
+    // A binding stands only on a plaque (`plan_keep::sweep` retires one whose cell holds none).
+    hs.server.world.set_block(a[0] + 44, a[1], a[2], crate::block::ARCHITECT_PLAQUE);
+    assert!(crate::plan_keep::bind(&mut hs.server.world, (a[0] + 44, a[1], a[2]), &other, false), "the keep binds another design");
     hs.server.plans_from_outside = PlansFromOutside::Host;
-    assert!(quote(&mut hs, &mut u, 4, a, 0, 0).is_ok(), "a design kept here is quoted under host");
+    assert_eq!(quote(&mut hs, &mut u, 4, a, 0, 0).err(), Some(UploadRefusal::RefusedMark), "another design: still refused");
+    let counting = crate::plan_keep::InflateForTest::set(u64::MAX);
+    assert!(!hs.design_kept_here(&kept), "not kept here");
+    assert_eq!(crate::plan_keep::InflateForTest::inflations(), 0, "the keep was read at the refusal, not again");
+    drop(counting);
+
+    hs.server.world.set_block(a[0] + 40, a[1], a[2], crate::block::ARCHITECT_PLAQUE);
+    assert!(crate::plan_keep::bind(&mut hs.server.world, (a[0] + 40, a[1], a[2]), &kept, false), "the keep binds it");
+    assert!(quote(&mut hs, &mut u, 5, a, 0, 0).is_ok(), "a design kept here is quoted under host (the keep is read again)");
 }

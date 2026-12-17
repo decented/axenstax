@@ -476,6 +476,15 @@ const KICK_REASON: &str = "You were removed from this world by its operator.";
 /// (Spec 08 §9.0.1, T-JOIN-RELAY). Normal play is unaffected.
 const OPERATOR_NEEDS_DIRECT_NOTICE: &str = crate::chat_ui::OPERATOR_NEEDS_DIRECT_LINE;
 
+/// Fix round 2 (R1-L6) — the designs this world keeps behind its plaques, as last read
+/// (`plan_build::design_kept_here`), and what they were read from.
+#[cfg(not(target_arch = "wasm32"))]
+struct KeptDesigns {
+    revision: u64,
+    markers: std::collections::BTreeSet<[u8; 32]>,
+    designs: std::collections::BTreeSet<[u8; 32]>,
+}
+
 /// 2026-12 security review (D11): the line a signed-in joiner is sent when this server keeps a session log
 /// (`privacy` `sessions:<days>`); `None` when nothing about the visit is kept (no tracking, or a guest).
 #[cfg(not(target_arch = "wasm32"))]
@@ -825,6 +834,11 @@ pub struct HostedServer {
     /// pending captures. In memory only; dropped at release and retired at a handover freeze.
     #[cfg(not(target_arch = "wasm32"))]
     plan_uploads: plan_upload::PlanUploads,
+    /// Fix round 2 (R1-L6) — the design hashes of the Plans this world keeps behind its plaques, with the
+    /// keep's revision they were read at (`plan_build::design_kept_here`): read again only after the keep
+    /// changes (or its bound markers do), not for every refused upload.
+    #[cfg(not(target_arch = "wasm32"))]
+    kept_designs: Option<KeptDesigns>,
     /// Per-slot Great Works window (Tier 3 S9-9, `works_wire`, packet 85): the one open view, the highest
     /// `opening` taken and the offer behind it. Reset wherever `hearth_slots` is.
     work_slots: Vec<crate::works_wire::WorkSlot>,
@@ -1460,6 +1474,8 @@ impl HostedServer {
             plan_bodies: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plan_uploads: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            kept_designs: None,
             work_slots: (0..num_local_players).map(|_| Default::default()).collect(),
             chunk_sync: crate::chunk_push::chunk_sync(),
             verdicts: crate::chunk_verdict::Verdicts::default(),
