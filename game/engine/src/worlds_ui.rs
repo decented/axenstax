@@ -71,9 +71,12 @@ pub(crate) mod words {
     pub const ONLY_AUTOSAVE: &str = "Recovered from an automatic save.";
 }
 
-/// The button beside an import still waiting for its sender (native).
+/// The buttons beside an import still waiting for its sender (native): stop the game checking for it,
+/// or check once now. Neither ends the wait.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const STOP_WAITING: &str = "Stop waiting";
+pub(crate) const STOP_CHECKING: &str = "Stop checking";
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const CHECK_AGAIN: &str = "Check again";
 
 /// From this safe width, world detail sits beside the grid instead of over it.
 const SIDE_DETAIL_WIDTH: f32 = 1000.0;
@@ -95,24 +98,36 @@ pub(crate) fn draw(ui: &mut egui::Ui, state: &mut MenuState, m: &Metrics, host: 
         if let Some(s) = state.transfer_status.clone() {
             status_line(ui, m, &s);
         }
-        let mut stopped = false;
+        let mut changed = false;
         for line in state.awaiting_imports.clone() {
-            let Some(transfer) = line.stop else {
+            let Some(offer) = line.action else {
                 status_line(ui, m, &line.text);
                 continue;
             };
-            // The 2026-12 security review: an import whose sender went quiet can be let go.
+            // The 2026-12 security review: the checking can stop, the wait never does (the sender may
+            // already have let the world go).
+            use crate::handover::live::resumer::LineAction;
             ui.horizontal_wrapped(|ui| {
                 status_line(ui, m, &line.text);
-                if ui.add(button(m, STOP_WAITING, Kind::Secondary)).clicked() {
-                    if let Err(why) = crate::handover_game::stop_waiting(transfer) {
-                        state.notice = Some(why);
+                match offer {
+                    LineAction::StopChecking(transfer) => {
+                        if ui.add(button(m, STOP_CHECKING, Kind::Secondary)).clicked() {
+                            if let Err(why) = crate::handover_game::stop_checking(transfer) {
+                                state.notice = Some(why);
+                            }
+                            changed = true;
+                        }
                     }
-                    stopped = true;
+                    LineAction::CheckAgain(transfer) => {
+                        if ui.add(button(m, CHECK_AGAIN, Kind::Secondary)).clicked() {
+                            state.notice = Some(crate::handover_game::check_again(transfer).to_owned());
+                            changed = true;
+                        }
+                    }
                 }
             });
         }
-        if stopped {
+        if changed {
             state.awaiting_imports = crate::handover_game::awaiting_import_statuses();
         }
     }

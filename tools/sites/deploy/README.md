@@ -199,11 +199,13 @@ public URLs.
 Both `deploy.yml` and `publish-installers.yml` pin the box's SSH host key with
 `tools/sites/deploy/ci-ssh-known-host.sh DEPLOY_HOST`. The key comes from the
 repository variable (or secret) **`DEPLOY_HOST_KEY`**: one or more lines, each a full
-known_hosts line or just `keytype base64` (the script adds the host name). Nothing is
-scanned at deploy time any more: a scanned key trusts whatever answers first, so an
-on-path attacker could take the upload and make a deploy look successful (2026-12
-security review, D10). The step stops with a clear error, and deploys nothing, when
-`DEPLOY_HOST_KEY` is missing, is not a key, or names another host.
+known_hosts line or just `keytype base64` (the script adds the host name). A scanned
+key trusts whatever answers first, so an on-path attacker could take the upload and make
+a deploy look successful (2026-12 security review, D10). **Until `DEPLOY_HOST_KEY` is set
+the box is NOT pinned:** the script falls back to the old scan at deploy time
+(`ci-ssh-keyscan.sh`, trust on first use) and prints a warning in the run log, so the
+deploy keeps working. Once it is set, nothing is scanned, and the step stops with a
+clear error, deploying nothing, when the value is not a key or names another host.
 
 To set it, read the key on the box (`cat /etc/ssh/ssh_host_ed25519_key.pub`) or from a
 machine that already trusts it (`ssh-keygen -F <host>`), and save it as the

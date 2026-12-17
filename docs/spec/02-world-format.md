@@ -2915,7 +2915,9 @@ against the slice before allocating.
       - *Rows that become live objects at entry (B3, B4, E1 section 4).* `save::read_world_save` (every load, import
         and web open) and the handover receiver (`washed_world_dat`) run `save::cap_entry_rows`: at most
         `MAX_SAVED_PLAYERS` (4, the seats a computer has; `player_offhands` likewise) player rows, at most
-        `exhibit::MAX_EXHIBITS` (1024, the handover's existing bound; `/exhibit place` refuses past it) exhibits, and
+        `exhibit::MAX_EXHIBITS` (1024; `/exhibit place` refuses past it; a received world's extras are dropped
+        the same way, not refused, and the next save makes that permanent) exhibits, at most `MAX_SAVED_CARTS` and
+        `MAX_SAVED_PETS` (4,096 each, second round: both become live entities at entry) carts and tamed creatures, and
         no construction anchor whose Plan fails `plan_wash::anchor_plan_is_sound` (sound, within the keep's 1 MiB
         encoding cap, and no more cells than its volume). Rows past a bound are dropped and logged; a dropped anchor
         returns nothing. Every Plan the game builds from passes (captures are at most 32 a side; files, schematics
@@ -2925,17 +2927,37 @@ against the slice before allocating.
         grave to `GRAVE_SLOTS`), so no live container carries a slot index past one byte into the window wire. Every
         `world.dat` decode (the tolerant positional reader's fields and the legacy fallback) runs through
         `charged_decode`, the handover checkpoint's element-charged decoder, moved out of `handover/checkpoint` so
-        both use it: each element is charged before it is made, at `Budget::WORLD` rates (twice its size in memory
-        plus 32 bytes, about what it really occupies) against `save::WORLD_DECODE_RESIDENT` (1 GiB for the whole
-        decode), so a small file of empty slots is refused rather than decoded to gigabytes, while a large world the
-        game wrote (tested: 2,000 full Satori chests and a million block-state rows) charges about a third of it.
-        Nested values are charged again inside their container, so a full chest slot charges about 2.4 KB: a world
-        past roughly 6,000 full Satori chests would be refused (the handover reader, at its stricter rates and 128 MiB,
-        already refuses one past a few hundred). The handover reader keeps its stricter `Budget::CHECKPOINT` rates (four times the size plus 128 bytes)
-        and its own 128 MiB.
+        both use it, against `save::WORLD_DECODE_RESIDENT` (1 GiB for the whole decode), so a small file of empty
+        slots is refused rather than decoded to gigabytes. **Second round (DECIDED): only what allocates is
+        charged.** A sequence element is charged its size in memory times `scale` (at least one byte, so a
+        zero-sized element still costs), a map key or value its size times `scale` plus `node`; a string or byte
+        buffer its length. The fields of a struct, a tuple, a tuple struct and a struct or tuple variant live inline
+        in their parent, so they are never charged as elements, although bincode reads them as a sequence, and
+        neither is a newtype's value. (The first cut charged every field as an element on top of the element that
+        held it, so a full chest slot charged about 2.4 KB and an honest world near 6,000 full Satori chests was
+        refused as corrupt.) Rates: `Budget::WORLD` = twice the size, 32 bytes a map entry, nothing more a
+        sequence element; the handover reader keeps `Budget::CHECKPOINT` (four times the size plus 128 bytes for
+        either) and its own 128 MiB. Tested: a dense honest `world.dat` of about 60 MiB (20,000 chests two thirds
+        full, 20,000 signs and their writers, 1,024 exhibits, a million block-state rows, about ten million
+        authored cells, real chunk files) opens inside the budget
+        (`save::book_save_tests::a_dense_world_near_the_save_guard_opens_inside_the_budget`). **Known limit:** an
+        item slot really occupies 208 bytes in memory (an `Item` holds a `PlanData` inline), so a slot costs about
+        416 bytes of budget however few bytes it took on disk; a world holding more than about 2.5 million chest
+        slots (some 50,000 chests) passes 1 GiB, and the save guard below then refuses to save it rather than
+        write a world it cannot open. Boxing the Plan inside `Item` would cut that about five times (owner call).
+      - *Too big to open (second round, DECIDED).* A decode that runs past the budget is
+        `WorldSaveError::TooBigToOpen` ("This world needs more memory to open than this version of the game allows,
+        so it was not opened. Nothing in it was changed."), never "damaged" or "corrupt", never part-read and never
+        the legacy fallback. The save guard (`save_format::check_world_dat_size`) runs the same charged decode on
+        the exact bytes a writer is about to commit (`save::world_dat_too_big_to_open`) and refuses one the opener
+        would refuse ("This world is too big to save. It would need more memory to open than the game allows.
+        Nothing was written"), so every `world.dat` the game writes under the 64 MiB guard also opens. Bytes that do
+        not decode at all are left to the size check (only a writer's test input is like that).
       - *Exhibit pictures (B4).* Exhibits showing one picture share one texture (`game_loop::renderable_exhibits`
         keys the id by the sanitised `image_ref`), each picture is decoded once through `image_bounds` (at most
-        8192 a side, 128 MiB a decode), drawn at no more than its share of a 64 Mi-pixel world budget
+        8192 a side and 320 MiB a decode since the second round, so any 8-bit picture within the side limit, a 48
+        megapixel phone photo among them, decodes; and only PNG, JPEG, WebP and GIF, the formats the game, its
+        studio and skin editors write: any other format is refused before a decoder sees it), drawn at no more than its share of a 64 Mi-pixel world budget
         (`exhibit::PictureBudget`, 4096 x 4096 at most each), and decoding stops after 1 Gi pixels a world.
       - *Handover tables (E1 section 3).* The handover receiver now runs `plan_tables::scrub_for_import` as an
         import does: no maker row arrives (a source host could otherwise name anyone as a design's maker or a mark's

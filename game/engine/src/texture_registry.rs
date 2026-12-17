@@ -498,7 +498,8 @@ pub fn decode_pack_dir(pack_dir: &Path) -> Vec<DecodedTexture> {
         let path = pack_dir.join(format!("{key}.png"));
         let Ok(bytes) = std::fs::read(&path) else { continue };
         // Within the shared picture bounds (the 2026-12 security review, B5): a pack's file is someone else's.
-        match crate::image_bounds::decode(&bytes) {
+        // An animated strip may be taller than one picture's side limit (one frame each).
+        match crate::image_bounds::decode_strip(&bytes) {
             Ok(img) => {
                 let img = img.to_rgba8();
                 let (width, height) = img.dimensions();
@@ -506,7 +507,12 @@ pub fn decode_pack_dir(pack_dir: &Path) -> Vec<DecodedTexture> {
                 // sidecar contributes its **first frame** as the static base
                 // layer; the strip itself is collected by collect_pack_animations.
                 let is_strip = width > 0 && height > width && height % width == 0;
-                if is_strip && pack_dir.join(format!("{key}.png.anim")).is_file() {
+                let animated = is_strip && pack_dir.join(format!("{key}.png.anim")).is_file();
+                if height > crate::image_bounds::MAX_SIDE && !animated {
+                    log::warn!("texture pack: {key}.png is {height} tall and not an animated strip — skipping");
+                    continue;
+                }
+                if animated {
                     decoded.push(DecodedTexture {
                         key: (*key).to_string(),
                         rgba: crate::texture_anim::first_frame(&img.into_raw(), width),
@@ -534,7 +540,7 @@ pub const MAX_ANIMATED_TEXTURES: usize = 32;
 
 /// The most frames one animated texture may have (the 2026-12 security review, B5). A strip with more is
 /// not animated: its texture keeps the first frame (`decode_pack_dir`).
-pub const MAX_ANIM_FRAMES: u32 = 64;
+pub const MAX_ANIM_FRAMES: u32 = crate::image_bounds::MAX_STRIP_FRAMES;
 
 /// The most bytes all of a pack's animation frames may take, at the atlas resolution. An animation that
 /// would pass it is skipped, and the pack loads without it.
@@ -578,7 +584,7 @@ pub fn collect_pack_animations(
         let Ok(bytes) = std::fs::read(pack_dir.join(format!("{key}.png"))) else { continue };
         // The frame count and its memory are judged from the header, before anything is decoded
         // (the 2026-12 security review, B5: a 1-pixel-wide strip was millions of frames, at every launch).
-        let (w, h) = match crate::image_bounds::dimensions(&bytes) {
+        let (w, h) = match crate::image_bounds::strip_dimensions(&bytes) {
             Ok(size) => size,
             Err(e) => {
                 log::warn!("texture pack: {key}.png can't be read ({e}) — skipping");
@@ -596,7 +602,7 @@ pub fn collect_pack_animations(
             );
             continue;
         };
-        let img = match crate::image_bounds::decode(&bytes) {
+        let img = match crate::image_bounds::decode_strip(&bytes) {
             Ok(img) => img.to_rgba8(),
             Err(e) => {
                 log::warn!("texture pack: {key}.png failed to decode ({e}) — skipping");
