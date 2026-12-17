@@ -440,6 +440,47 @@ fn dedicated_save_past_the_bound_writes_nothing() {
     assert_ne!(tree(&world_dir("d")), before);
 }
 
+/// The 2026-12 security review: the guard's decode (`save::world_dat_too_big_to_open`) runs once per save,
+/// in the writer that commits the bytes, and never in a preflight on the game or tick thread (an autosave's
+/// `ready_autosave`, which a background autosave runs on the game thread, a host's preflight and a server's
+/// `ready_save`). Before, a manual save decoded the world twice and a host's three times.
+#[test]
+fn the_guard_decodes_once_per_save_and_never_in_a_preflight() {
+    let _g = WorldsRootGuard::new("guard_decodes_once");
+    let decodes = save::save_guard_decodes;
+    let seat = slot();
+    let seats = std::slice::from_ref(&seat);
+    let mut world = World::new();
+    world.set_block(2, 70, 2, crate::block::STONE);
+    for what in ["a first save", "a later save"] {
+        let at = decodes();
+        save::save_world("o", &world, seats, 1, &[], &[], None, None).expect(what);
+        assert_eq!(decodes() - at, 1, "{what}");
+        world.set_block(40, 70, 40, crate::block::STONE);
+    }
+    let at = decodes();
+    save::autosave_world("o", &world, seats, 1, &[], &[], None, None).expect("autosave");
+    assert_eq!(decodes() - at, 1, "an autosave");
+    let at = decodes();
+    let ready = save::ready_autosave("o", &world, seats, 1, &[], &[], None, None, &mut |_, _| {});
+    assert!(ready.is_ok());
+    assert_eq!(decodes(), at, "an autosave's preflight runs no decode");
+    save::check_world_save_size(&world, seats, 1, &[], &[], None, None).expect("a host's preflight");
+    assert_eq!(decodes(), at, "a host's preflight runs no decode");
+
+    let mut server = crate::server::GameServer::new(0, "p".to_string(), 1);
+    server.world.set_block(2, 70, 2, crate::block::STONE);
+    for what in ["a server's first save", "a server's later save"] {
+        let at = decodes();
+        server.try_save().expect(what);
+        assert_eq!(decodes() - at, 1, "{what}");
+        server.world.set_block(40, 70, 40, crate::block::STONE);
+    }
+    let at = decodes();
+    assert!(server.ready_save(None).is_ok());
+    assert_eq!(decodes(), at, "a server's preflight runs no decode");
+}
+
 /// The selected-player snapshot (`personal_adapter::write_world_snapshot`).
 #[test]
 fn selected_snapshot_past_the_bound_keeps_the_old_world_dat() {
@@ -527,7 +568,10 @@ fn every_writer_checks_before_its_first_destructive_step() {
         ("personal_adapter.rs", adapter_rs, "write_world_snapshot"),
     ] {
         let b = body(src, writer);
-        let check = b.find("check_world_dat_size(").unwrap_or_else(|| panic!("{file} {writer}: no save guard"));
+        let check = b
+            .find("check_world_dat_size(")
+            .or_else(|| b.find("check_world_dat_len("))
+            .unwrap_or_else(|| panic!("{file} {writer}: no save guard"));
         for step in DESTRUCTIVE {
             if let Some(at) = b.find(step) {
                 assert!(check < at, "{file} {writer}: `{step}` runs before the save guard");
@@ -576,7 +620,7 @@ fn every_writer_checks_before_its_first_destructive_step() {
     // `save_world_at` runs the read-only refusals and the recovery of a committed first save
     // first (they keep the last save as it is), then the guard, then its stale-chunk deletes.
     let b = body(save_rs, "save_world_at");
-    let check = b.find("check_world_dat_size(").expect("save_world_at: no save guard");
+    let check = b.find("check_world_dat_len(").expect("save_world_at: no save guard");
     for step in ["save_transaction::recover(", "write_world_folder_encoded("] {
         assert!(check < b.find(step).unwrap(), "save_world_at: `{step}` runs before the save guard");
     }

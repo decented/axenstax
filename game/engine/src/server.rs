@@ -4270,8 +4270,10 @@ impl GameServer {
         let saved_mobs = crate::save::tamed_mobs_to_saved(&self.ecs)?;
         // The save guard (Spec 02 §8.4, the save guard): a world.dat too big for this server's own
         // opener is refused before anything is touched, a first save's publish included.
+        // The length here; the decode half runs once, in the writer (`write_first_save` or
+        // `save_transaction::write`), on the save thread for a background save.
         let encoded = self.encode_world_dat(local_personal, saved_mobs)?;
-        crate::save_format::check_world_dat_size(&encoded)?;
+        crate::save_format::check_world_dat_len(&encoded)?;
         // A committed first save cut short is published after death preflight.
         crate::save::finish_staged_first_save(&dir)?;
         self.settle_joiner_stage()?;

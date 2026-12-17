@@ -225,6 +225,11 @@ impl HostedServer {
         if started >= BUILDS_PER_KEY {
             return Err(ItemNote::TooManyBuilds);
         }
+        // The 2026-12 security review: the world's sites together stay within what the restore keeps. No note of
+        // its own (the wire is unchanged): "Try again in a moment", once a site has finished.
+        if !crate::plan::sites_have_room(world, offer.plan.cells.len()) {
+            return Err(ItemNote::InAMoment);
+        }
         // Step 5: the whole judge again, under this borrow.
         let admitted = crate::plan_file::Admitted { plan: offer.plan.clone(), mark: offer.mark, ancestors: offer.ancestors.clone() };
         let (rows, creative) = self.judge_build(i, anchor, rot, hotbar_slot, &admitted).map_err(|_| ItemNote::LookAgain)?;

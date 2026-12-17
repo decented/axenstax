@@ -331,6 +331,8 @@ fn tick_construction(
     // Tier 3 S9-4 — a Great Work anchor that ended with no bag (its stone broken in the first stage, a restore that
     // dropped its Work) spills its lock at the anchor here, on every path, before anything is stamped.
     crate::works::build::drain_spills(world, ecs);
+    // The 2026-12 security review: a site the restore set aside puts its paid materials down at its anchor.
+    crate::plan::drain_site_spills(world, ecs);
     // Tier 3 S9-4 (M20) — in a `--no-lend` process the Works sleep, and neither world copy stamps a Work stage.
     let no_lend = crate::hosted_server::is_no_lend();
     let mut anchors: Vec<_> = world

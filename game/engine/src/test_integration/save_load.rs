@@ -1589,7 +1589,94 @@ fn an_anchor_whose_plan_is_not_sound_is_dropped_at_intake() {
     let mut many = crate::world_archive::tests::minimal_world_save(1);
     many.construction_anchors = (0..12).map(|i| anchor((i * 40, 64, 0), full.clone())).collect();
     save::cap_entry_rows(&mut many);
-    assert_eq!(many.construction_anchors.len() * 32 * 32 * 32, save::MAX_ANCHOR_CELLS, "the first eight are kept");
+    assert_eq!(many.construction_anchors.len(), 12, "sound sites are kept as the save is read (an import keeps them)");
+    let mut world = World::new();
+    save::apply_world_save_state(&mut world, &many);
+    assert_eq!(world.construction_anchors.len() * 32 * 32 * 32, save::MAX_ANCHOR_CELLS, "the first eight are restored");
+}
+
+/// The 2026-12 security review (F-L1, R2-L1): the restore counts only the sites it keeps, so a small site after
+/// one past the bound is still restored; a site past it is set aside and its paid materials are put down at its
+/// anchor on the first machine sweep, never lost; and every start refuses a build that would take the world's
+/// sites past the bound, so the game never writes a site its restore sets aside.
+#[test]
+fn sites_past_the_bound_put_their_materials_down_and_no_start_passes_it() {
+    use crate::item::ItemStack;
+    use crate::plan::{ConstructionAnchorData, PlanData};
+    let anchor = |at: (i32, i32, i32), plan: PlanData, lock: Vec<ItemStack>| save::SavedConstructionAnchor {
+        x: at.0, y: at.1, z: at.2,
+        data: ConstructionAnchorData {
+            plan, rotations: 0, anchor: at, placed_index: 0, is_creative_build: lock.is_empty(), locked_materials: lock,
+            pace_divider: 1, pace_counter: 0, builder_credit: None,
+        },
+    };
+    let small = PlanData::debug_3x3_stone();
+    let mut full = small.clone();
+    (full.width, full.depth, full.height) = (32, 32, 32);
+    full.cells = (0..32u8)
+        .flat_map(|x| (0..32u8).flat_map(move |y| (0..32u8).map(move |z| (x, y, z))))
+        .map(|(rx, ry, rz)| crate::plan::CapturedCell { rx, ry, rz, ..small.cells[0] })
+        .collect();
+    let paid = vec![ItemStack::new_block(crate::block::STONE, 64), ItemStack::new_block(crate::block::OAK_PLANKS, 9)];
+    let mut save = crate::world_archive::tests::minimal_world_save(1);
+    save.construction_anchors = (0..8).map(|i| anchor((i * 40, 64, 0), full.clone(), vec![])).collect();
+    save.construction_anchors.push(anchor((400, 64, 0), full.clone(), paid.clone()));
+    save.construction_anchors.push(anchor((440, 64, 0), small.clone(), vec![]));
+    let mut world = World::new();
+    save::apply_world_save_state(&mut world, &save);
+    assert_eq!(world.construction_anchors.len(), 8, "no room for the small one either: eight full sites fill the bound");
+
+    let mut save = crate::world_archive::tests::minimal_world_save(1);
+    // Seven full sites and a small one leave room for another small one, not for a full one.
+    save.construction_anchors = (0..7).map(|i| anchor((i * 40, 64, 0), full.clone(), vec![])).collect();
+    save.construction_anchors.push(anchor((400, 64, 0), small.clone(), vec![]));
+    save.construction_anchors.push(anchor((440, 64, 0), full.clone(), paid.clone()));
+    save.construction_anchors.push(anchor((480, 64, 0), small.clone(), vec![]));
+    let mut world = World::new();
+    save::apply_world_save_state(&mut world, &save);
+    assert!(world.construction_anchors.contains_key(&(480, 64, 0)), "a small site after the one set aside is kept");
+    assert!(!world.construction_anchors.contains_key(&(440, 64, 0)));
+    assert_eq!(world.site_spills, vec![((440, 64, 0), paid.clone())]);
+
+    // The first sweep puts the set-aside site's materials down at its anchor, once.
+    let mut ecs = hecs::World::new();
+    crate::plan::drain_site_spills(&mut world, &mut ecs);
+    let mut down: Vec<(crate::block::BlockId, u32)> = ecs
+        .query::<&crate::entity::ItemEntity>()
+        .iter()
+        .filter_map(|(_, e)| match e.stack.item { crate::item::Item::Block(b) => Some((b, u32::from(e.stack.count))), _ => None })
+        .collect();
+    down.sort();
+    let mut want = vec![(crate::block::STONE, 64), (crate::block::OAK_PLANKS, 9)];
+    want.sort();
+    assert_eq!(down, want, "the paid materials, at the anchor");
+    assert!(world.site_spills.is_empty());
+    crate::plan::drain_site_spills(&mut world, &mut ecs);
+    assert_eq!(ecs.query::<&crate::entity::ItemEntity>().iter().count(), 2, "spilled once");
+
+    // A start past the bound is refused, with nothing taken.
+    let mut w = World::new();
+    for i in 0..8 {
+        w.construction_anchors.insert((i * 40, 64, 0), anchor((i * 40, 64, 0), full.clone(), vec![]).data);
+    }
+    for x in 0..4 {
+        for z in 0..4 {
+            w.set_block(x + 1000, 60, z, crate::block::DIRT);
+        }
+    }
+    let reg = crate::block::BlockRegistry::new();
+    let mut bag = crate::inventory::Inventory::new();
+    let refused = crate::plan::start_build_for(
+        &mut w, &reg, "creative", small.clone(), 0, (1000, 60, 0), &mut bag, &[(100, 100, 100)], crate::plan::PlacementRule::Flat,
+    );
+    assert_eq!(refused, Err(crate::plan::BuildStartError::SitesFull));
+    assert_eq!(w.construction_anchors.len(), 8);
+    assert_eq!(crate::plan::BuildStartError::SitesFull.keep_words(), Some(crate::plan::SITES_FULL));
+    w.construction_anchors.remove(&(0, 64, 0));
+    assert!(crate::plan::start_build_for(
+        &mut w, &reg, "creative", small, 0, (1000, 60, 0), &mut bag, &[(100, 100, 100)], crate::plan::PlacementRule::Flat,
+    )
+    .is_ok(), "with room again it starts");
 }
 
 /// The 2026-12 security review: a `world.dat` of empty chest slots (one byte each in the file, ~150 bytes each
@@ -1613,7 +1700,8 @@ fn a_world_of_empty_chest_slots_is_refused_within_the_decode_budget() {
     assert!(bytes.len() < 1024 * 1024, "the file itself is small: {}", bytes.len());
     assert!(save::read_world_save(&bytes).is_err(), "past the budget, the decode stops");
     let blob = crate::world_archive::pack_world(&save::WorldMeta::new("flood"), &flooded, &World::new(), &[]).unwrap();
-    assert!(crate::world_archive::unpack_world_for_import(&blob, &mut World::new()).is_err(), "and the import refuses it");
+    let why = crate::world_archive::unpack_world_for_import(&blob, &mut World::new()).err().expect("the import refuses it");
+    assert_eq!(why, crate::save_format::TOO_BIG_TO_OPEN, "too big, never \"damaged\"");
     save::set_world_decode_resident_for_test(save::WORLD_DECODE_RESIDENT);
 }
 
