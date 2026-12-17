@@ -5479,7 +5479,27 @@ connection ever made appended a permanent `ServerPlayer` + transport. A server f
   whatever the credit window, so before this a sign-heavy spawn on a slow link queued past 8 MiB and
   an honest joiner was dropped mid-join (`chunk_push::a_slow_link_gets_a_heavy_spawn_ring_without_being_disconnected`).
   The hard bound still closes a client that does not read at all, since the per-tick StateUpdate keeps
-  going.
+  going. **A hold has an end (fix round 3, R3-M1):** a held client whose transport's unwritten bytes do
+  not fall below their lowest since the hold began for `state_outbox::HOLD_STALL_TICKS` (600 ticks,
+  30 s) is closed with "Your connection couldn't keep up with this world, so you've been disconnected.
+  Try joining again." (`hosted_server::FELL_BEHIND_REASON`; `ClientOutbox::note_transport` returns
+  `Link::Stalled`); a link that drains at all faster than the snapshots it is still sent makes a new
+  lowest and is never closed by this (`chunk_push::a_slow_link_that_keeps_draining_is_never_closed`,
+  75 s at 2 KB a tick). Before this a client that stopped reading on a link that takes only the
+  snapshots was held for ever, its outbox growing. The outbox itself is bounded too: past
+  `OUTBOX_DEFERRED_MAX_BYTES` (8 MiB) of everything but chunk pushes (bounded by the push's credit
+  window), a remote outbox lets its whole queue go, queues nothing more, and the client is closed with
+  the same words (`state_outbox::an_outbox_past_its_bound_lets_everything_go`). The block-change
+  overflow pass (past `CLIENT_QUEUE_MAX_BYTES`) runs only once a tick's budget of block changes is
+  queued, so a backlog of other deltas does not rescan the queue for every block change.
+- **WebSocket liveness (fix round 3, R3-M1).** A WebSocket client gone without a close (lid shut,
+  Wi-Fi dropped) used to hold its seat until TCP gave up, about 15 minutes, and a dedicated server
+  refused that player's reconnect meanwhile (one seat per npub on an unbound transport, below). The
+  server now pings every 5 s and closes a connection from which nothing (input, acknowledgement, pong)
+  has come for 30 s (`ws_transport::WsLiveness`, the QUIC keep-alive and idle times). Frames written
+  are not counted as a sign of life: a dead socket's kernel buffer takes them for minutes. A joined
+  client sends an input every tick whatever its download is doing, and its socket task answers pings,
+  so a slow link is not closed by this.
 - **Seats are for players who joined (2026-12 security review, A3).** A connection still joining
   (from accept until its `JoinAccept`) holds no player seat: it waits in the accept loop's pending
   pool (`admission::pre_auth`: at most 32 at once, 4 from one address, an IPv6 address counted by

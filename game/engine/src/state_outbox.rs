@@ -114,6 +114,43 @@ pub const COALESCE_BACKLOG_BYTES: usize = CLIENT_TICK_BUDGET_BYTES;
 /// that bound still closes a client that stops reading.
 pub const TRANSPORT_HOLD_BYTES: usize = 2 * 1024 * 1024;
 
+/// Fix round 3 (R3-M1): a client held ([`TRANSPORT_HOLD_BYTES`]) whose link makes no progress for this many
+/// ticks (30 s) is closed ([`Link::Stalled`]). Progress is the transport's unwritten bytes falling below the
+/// lowest they have been since the hold began: a link that drains faster than the snapshots it is still sent
+/// keeps making it, however slowly, and is never closed by this. A link that takes only the snapshots (or
+/// nothing: a dead socket) makes none.
+pub const HOLD_STALL_TICKS: u64 = 30 * 20;
+
+/// Fix round 3 (R3-M1): the most a remote client's outbox may hold of everything but chunk pushes (bounded by
+/// the push's credit window and paused while held). Past it the client has fallen too far behind to catch up:
+/// the outbox lets everything go ([`ClientOutbox::fell_behind`]) and the server closes the connection. As much
+/// as the transport's own bound (`network::MAX_OUTBOUND_QUEUE_BYTES`).
+pub const OUTBOX_DEFERRED_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// Fix round 3 (R3-M1): an overflow pass runs only once at least this many bytes of block changes are queued
+/// (one tick's budget), so a backlog of other deltas past [`CLIENT_QUEUE_MAX_BYTES`] does not scan the whole
+/// queue for every block change that arrives: each pass frees at least this much.
+pub const OVERFLOW_MIN_BLOCK_BYTES: usize = CLIENT_TICK_BUDGET_BYTES;
+
+/// How a client's link stands this tick ([`ClientOutbox::note_transport`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    /// Below [`TRANSPORT_HOLD_BYTES`] (or a transport that does not count): drain as usual.
+    Flowing,
+    /// Backed up: only the snapshot goes ([`ClientOutbox::drain_held`]).
+    Held,
+    /// Held with no progress for [`HOLD_STALL_TICKS`]: close the connection.
+    Stalled,
+}
+
+/// A hold under way: the lowest the transport's unwritten bytes have been since it began, and the tick they
+/// last fell to a new lowest (or the hold began).
+#[derive(Clone, Copy, Debug)]
+struct Hold {
+    lowest: usize,
+    since: u64,
+}
+
 /// At most one overflow warning per client per this many ticks (5 s).
 const OVERFLOW_LOG_INTERVAL_TICKS: u64 = 100;
 
@@ -226,6 +263,11 @@ pub struct ClientOutbox {
     /// Overflow log rate limit.
     next_overflow_log: u64,
     dropped_since_log: usize,
+    /// R3-M1 — the transport hold under way, if any ([`Self::note_transport`]).
+    hold: Option<Hold>,
+    /// R3-M1 — everything but chunk pushes went past [`OUTBOX_DEFERRED_MAX_BYTES`]: the queue was let go of and
+    /// nothing more is queued; the server closes the connection.
+    fell_behind: bool,
 }
 
 impl ClientOutbox {
@@ -251,7 +293,56 @@ impl ClientOutbox {
             resync: BTreeSet::new(),
             next_overflow_log: 0,
             dropped_since_log: 0,
+            hold: None,
+            fell_behind: false,
         }
+    }
+
+    /// R3-M1 — once a tick, before draining: how this client's link stands, from its transport's unwritten bytes
+    /// (`ServerTransport::queued_bytes`; `None` for one that does not count) at server tick `now`.
+    pub fn note_transport(&mut self, now: u64, queued: Option<usize>) -> Link {
+        let Some(queued) = queued.filter(|&q| q > TRANSPORT_HOLD_BYTES) else {
+            self.hold = None;
+            return Link::Flowing;
+        };
+        match &mut self.hold {
+            None => self.hold = Some(Hold { lowest: queued, since: now }),
+            Some(hold) if queued < hold.lowest => *hold = Hold { lowest: queued, since: now },
+            Some(hold) if now.saturating_sub(hold.since) >= HOLD_STALL_TICKS => return Link::Stalled,
+            Some(_) => {}
+        }
+        Link::Held
+    }
+
+    /// R3-M1 — has this client fallen past [`OUTBOX_DEFERRED_MAX_BYTES`]? Its queue is already let go of; the
+    /// server closes the connection.
+    pub fn fell_behind(&self) -> bool {
+        self.fell_behind
+    }
+
+    /// The bytes [`OUTBOX_DEFERRED_MAX_BYTES`] counts: everything queued but chunk pushes.
+    fn deferred_bytes(&self) -> usize {
+        self.queued_bytes - self.queued_chunk_bytes
+    }
+
+    /// R3-M1 — let everything go (the client is being closed): every queued delta and update, and the memory
+    /// they held.
+    fn fall_behind(&mut self) {
+        log::warn!(
+            "A client fell {} bytes behind (past {OUTBOX_DEFERRED_MAX_BYTES}); letting its queue go",
+            self.deferred_bytes()
+        );
+        self.fell_behind = true;
+        self.queue = VecDeque::new();
+        self.queued_bytes = 0;
+        self.queued_block_bytes = 0;
+        self.queued_chunk_bytes = 0;
+        self.queued_recovery_bytes = 0;
+        self.coalesce_index = None;
+        self.updates = BTreeMap::new();
+        self.spawn_queued = HashMap::new();
+        self.despawn_queued = HashMap::new();
+        self.resync = BTreeSet::new();
     }
 
     /// Serialized bytes of reliable deltas (and chunk pushes) waiting to go out.
@@ -327,6 +418,7 @@ impl ClientOutbox {
         for b in blocks {
             self.push_block(b);
             if self.tick_budget.is_some()
+                && self.queued_block_bytes >= OVERFLOW_MIN_BLOCK_BYTES.min(CLIENT_QUEUE_MAX_BYTES)
                 && self.queued_bytes - self.queued_chunk_bytes - self.queued_recovery_bytes > CLIENT_QUEUE_MAX_BYTES
             {
                 self.overflow(now);
@@ -467,6 +559,9 @@ impl ClientOutbox {
     }
 
     fn push_entry(&mut self, delta: Delta) {
+        if self.fell_behind {
+            return;
+        }
         let size = match &delta {
             Delta::Recovery(bundle) => bundle.packet_bytes(),
             Delta::Receipt(receipt) => 1 + wire_size(receipt),
@@ -488,6 +583,9 @@ impl ClientOutbox {
         self.queued_bytes += size;
         self.queue.push_back(Entry { seq: self.next_seq, size, delta });
         self.next_seq += 1;
+        if self.tick_budget.is_some() && self.deferred_bytes() > OUTBOX_DEFERRED_MAX_BYTES {
+            self.fall_behind();
+        }
     }
 
     fn push_block(&mut self, b: &BlockChange) {
@@ -1864,5 +1962,64 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Fix round 3 (R3-M1): a held link that makes no progress for 30 s is stalled; one that keeps draining
+    /// (each lowest lower than the last), however slowly, never is; dropping below the hold starts afresh.
+    #[test]
+    fn a_held_link_with_no_progress_stalls_and_a_draining_one_never_does() {
+        let hold = TRANSPORT_HOLD_BYTES;
+        let mut ob = ClientOutbox::new(true);
+        assert_eq!(ob.note_transport(0, None), Link::Flowing, "a transport that does not count");
+        assert_eq!(ob.note_transport(0, Some(hold)), Link::Flowing, "at the hold, not past it");
+        // Never draining: held, then stalled at 30 s.
+        for t in 1..HOLD_STALL_TICKS + 1 {
+            assert_eq!(ob.note_transport(t, Some(hold + 4096 + t as usize)), Link::Held, "tick {t}");
+        }
+        assert_eq!(ob.note_transport(HOLD_STALL_TICKS + 1, Some(hold + 9000)), Link::Stalled);
+
+        // Draining slowly: a new lowest every 29 s, for ten minutes, never stalls.
+        let mut ob = ClientOutbox::new(true);
+        let mut q = hold + 1_000_000;
+        for t in 0..20 * 600 {
+            if t % (29 * 20) == 0 {
+                q -= 1;
+            }
+            // The snapshots it is still sent push it up between the drains.
+            assert_eq!(ob.note_transport(t, Some(q + (t % 100) as usize)), Link::Held, "tick {t}");
+        }
+
+        // Below the hold, it starts afresh.
+        let mut ob = ClientOutbox::new(true);
+        assert_eq!(ob.note_transport(0, Some(hold + 10)), Link::Held);
+        assert_eq!(ob.note_transport(HOLD_STALL_TICKS - 1, Some(hold - 1)), Link::Flowing);
+        assert_eq!(ob.note_transport(HOLD_STALL_TICKS + 1, Some(hold + 10)), Link::Held);
+        assert_eq!(ob.note_transport(2 * HOLD_STALL_TICKS, Some(hold + 10)), Link::Held);
+        assert_eq!(ob.note_transport(2 * HOLD_STALL_TICKS + 1, Some(hold + 10)), Link::Stalled);
+    }
+
+    /// Fix round 3 (R3-M1): a remote outbox past its bound of everything but chunk pushes lets the lot go (the
+    /// memory with it) and queues nothing more; a local one has no bound.
+    #[test]
+    fn an_outbox_past_its_bound_lets_everything_go() {
+        let mut ob = ClientOutbox::new(true);
+        let mut id = 0;
+        while !ob.fell_behind() {
+            id += 1;
+            assert!(id < 1_000_000, "the bound is reached");
+            ob.push_spawns(&[spawn(id)]);
+        }
+        assert_eq!(ob.queued_bytes(), 0, "the queue is let go of");
+        assert!(ob.queue.is_empty() && ob.spawn_queued.is_empty());
+        ob.push_spawns(&[spawn(id + 1)]);
+        ob.push_block(&bc(1, 1));
+        assert_eq!(ob.queued_bytes(), 0, "nothing more is queued");
+
+        let mut local = ClientOutbox::new(false);
+        for id in 0..id + 10 {
+            local.push_spawns(&[spawn(id)]);
+        }
+        assert!(!local.fell_behind());
+        assert!(local.queued_bytes() > OUTBOX_DEFERRED_MAX_BYTES);
     }
 }
