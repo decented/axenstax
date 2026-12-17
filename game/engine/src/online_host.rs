@@ -1629,6 +1629,35 @@ pub(crate) mod tests {
         });
     }
 
+    /// Fix round 2 (R1-L1): a copy with the genuine id and signature but one character of its content changed,
+    /// delivered first, fails the id check before its id is remembered, so the genuine copy is still admitted.
+    #[test]
+    fn a_tampered_content_copy_does_not_shadow_the_genuine_offer() {
+        rt().block_on(async {
+            let hub = FakeRelayHub::new();
+            let caller = Caller::new();
+            let (mut host, host_runtime) = a_host(
+                &hub,
+                vec![a_contact(caller.persona.public_key().to_bytes(), crate::comms::Tier::Kith)],
+            );
+            let joiner_relay = hub.client();
+            let offer = caller.offer(None, crate::protocol::PROTOCOL_VERSION).await;
+            let genuine = seal_offer(&caller.runtime, &host_runtime.public_key(), &offer).await.unwrap();
+            let mut tampered: serde_json::Value = serde_json::from_str(&nostr::JsonUtil::as_json(&genuine)).unwrap();
+            let content = tampered["content"].as_str().unwrap().to_string();
+            let last = if content.ends_with('A') { 'B' } else { 'A' };
+            tampered["content"] = serde_json::Value::String(format!("{}{last}", &content[..content.len() - 1]));
+            let tampered: nostr::Event = nostr::JsonUtil::from_json(tampered.to_string()).unwrap();
+            assert_eq!((tampered.id, tampered.sig), (genuine.id, genuine.sig));
+            assert!(tampered.verify_signature(), "the signature over the claimed id still holds");
+            joiner_relay.publish(&tampered).unwrap();
+            joiner_relay.publish(&genuine).unwrap();
+            let events = host.poll(NOW, 1, 5);
+            let admits = events.iter().filter(|e| matches!(e, HostEvent::Admitted { .. })).count();
+            assert_eq!(admits, 1, "the genuine copy is admitted: {events:?}");
+        });
+    }
+
     #[test]
     fn a_full_world_is_explained() {
         rt().block_on(async {
