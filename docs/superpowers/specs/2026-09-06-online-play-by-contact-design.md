@@ -96,9 +96,12 @@ relays, bearer, expires_at, world_name }`, `to_link()`, `parse(&str) -> Result<I
 carries `&a=<created_at>.<valid_from>.<valid_until>.<signature hex>`: the persona's own kind-30420
 attestation of `k` (`role=player`), sent as its times and signature only, because the event is exactly
 what `runtime_identity::mint_player_attestation` makes from them (`player_attestation_tags`). `parse`
-rebuilds it and refuses the link (`BadField("a")`) unless it is signed by `h`, names `k`, is a player
-attestation and is valid now. A joiner calls an invite only when `Invite::runtime_is_bound` holds: the
-link carried a good `a=`, or (a link from an older build, with none) the joiner's book already holds `k`
+rebuilds it and keeps it only if it is signed by `h`, names `k`, is a player attestation and is valid
+now; an `a=` that does not check counts as absent (fix round 2, R1-L5: a build whose attestation tags
+differ no longer makes every link unreadable; no weaker, since anyone can strip `a=`), and the host logs
+when its own attestation cannot be written in a link. A joiner calls an invite only when
+`Invite::runtime_is_bound` holds: the link carried a good `a=`, or (none, or one that did not check) the
+joiner's book already holds `k`
 as that persona's runtime from a verified call. Otherwise it says "This invite link can't be checked.
 Ask for a fresh one." and seals nothing: before this, anyone could put their own key beside a friend's
 npub and be sent the joiner's npub, attestation and addresses. The attestation names a runtime key and
