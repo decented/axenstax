@@ -298,7 +298,14 @@ docker compose run --rm axenstax-server axenstax-engine --refresh-delegation
 | `AXENSTAX_DELEGATION_DAYS` | `90` | validity window minted at pairing time |
 
 A bare `ws://host:6767` join stays anonymous; a connect-string with `#op=npub…`
-makes the client verify the server against that operator. (Attestation kind `30420`
+makes the client verify the server against that operator.
+
+**Admin commands signed with `--admin-sign`** (for example `"whitelist-add npub1…"`)
+are sealed to your server's key, so the public relay never sees what a command
+does or whose npub it names. Two things follow: your signer's approval prompt
+shows the sealed text, not the command, so approve only a request you have just
+sent yourself; and the engine you sign with and the server must both be 0.7.1 or
+later (an older one on either side refuses the command as malformed). (Attestation kind `30420`
 is provisional, pending registration in `forgesworn/nips`.)
 
 ---
