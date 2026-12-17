@@ -5578,6 +5578,14 @@ impl HostedServer {
         tx
     }
 
+    /// Test-only: attach `transport` as a remote, as the accept thread hands one over (fix round 2, R1-M4:
+    /// a slow-draining link).
+    #[cfg(test)]
+    pub(crate) fn attach_test_remote_transport(&mut self, transport: Box<dyn ServerTransport>) {
+        self.current_remote.fetch_add(1, Ordering::Relaxed);
+        self.attach_remote_transport(transport);
+    }
+
     /// Test-only: like [`Self::attach_test_remote`], but the server side of the
     /// transport reports `binding` as its channel binding (stands in for the
     /// QUIC TLS exporter).
@@ -8915,7 +8923,14 @@ impl HostedServer {
                 self.strict_bridge_teardown(i, crate::strict_admission::StrictTeardown::FellBehind, "authoritative action history could not be delivered");
                 continue;
             }
-            for pkt in outbox.drain_packets(&template) {
+            // Fix round 2 (R1-M4) — back-pressure: while the transport holds more than
+            // `TRANSPORT_HOLD_BYTES` unwritten, only the tick's snapshot goes; the queued deltas and
+            // chunk pushes wait for the link, so a slow honest link is paced, never disconnected.
+            let held = self.transports[i]
+                .queued_bytes()
+                .is_some_and(|q| q > crate::state_outbox::TRANSPORT_HOLD_BYTES);
+            let packets = if held { outbox.drain_held(&template) } else { outbox.drain_packets(&template) };
+            for pkt in packets {
                 self.transports[i].send_to_client(&pkt);
             }
             #[cfg(test)]

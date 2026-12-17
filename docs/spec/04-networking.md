@@ -5470,7 +5470,16 @@ connection ever made appended a permanent `ServerPlayer` + transport. A server f
   8 MiB closes the connection, and the writer and reader tasks drop the socket at once (a writer
   blocked on a client that is not reading is not waited for), so every queued frame gives its
   charge back. After the game side lets go of a connection its writer has 10 s (`FLUSH_GRACE`) to
-  flush before the socket is dropped.
+  flush before the socket is dropped. **A backed-up connection is held, not fed (fix round 2 of the
+  2026-12 security review, R1-M4):** while a transport that reports its queue (QUIC, WebSocket, a
+  Keep's pipe) has more than `state_outbox::TRANSPORT_HOLD_BYTES` (2 MiB, at most a quarter of the
+  bound, checked at compile time) waiting, the client's outbox sends only that tick's own
+  StateUpdate and keeps every deferrable packet (reliable deltas, chunk pushes, the spawn ring
+  included) in its FIFO, in order, until the queue drains below it. The spawn ring is pushed
+  whatever the credit window, so before this a sign-heavy spawn on a slow link queued past 8 MiB and
+  an honest joiner was dropped mid-join (`chunk_push::a_slow_link_gets_a_heavy_spawn_ring_without_being_disconnected`).
+  The hard bound still closes a client that does not read at all, since the per-tick StateUpdate keeps
+  going.
 - **Seats are for players who joined (2026-12 security review, A3).** A connection still joining
   (from accept until its `JoinAccept`) holds no player seat: it waits in the accept loop's pending
   pool (`admission::pre_auth`: at most 32 at once, 4 from one address, an IPv6 address counted by

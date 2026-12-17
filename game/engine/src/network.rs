@@ -73,6 +73,9 @@ const STREAM_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 /// disconnected ("connection too slow").
 pub const MAX_OUTBOUND_QUEUE_BYTES: usize = 8 * 1024 * 1024;
 
+// The outbox is held well before the disconnect bound (fix round 2, R1-M4).
+const _: () = assert!(crate::state_outbox::TRANSPORT_HOLD_BYTES * 4 <= MAX_OUTBOUND_QUEUE_BYTES);
+
 /// One frame on the wire: `u32` little-endian payload length, then the payload.
 /// `None` if the payload is over [`MAX_FRAME_LEN`] (never sent).
 fn encode_frame(payload: &[u8]) -> Option<Vec<u8>> {

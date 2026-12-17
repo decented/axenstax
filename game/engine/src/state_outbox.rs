@@ -106,6 +106,14 @@ pub const CLIENT_QUEUE_MAX_BYTES: usize = 2 * 1024 * 1024;
 /// anything below it goes out this tick anyway.
 pub const COALESCE_BACKLOG_BYTES: usize = CLIENT_TICK_BUDGET_BYTES;
 
+/// Fix round 2 (R1-M4): transport back-pressure. While a client's transport holds more than this many bytes
+/// it has not yet written (`ServerTransport::queued_bytes`), its outbox is held: each tick it is sent only the
+/// tick's snapshot ([`ClientOutbox::drain_held`]), and its queued deltas and chunk pushes wait (the chunk push
+/// plans no more while they do, `chunk_push::QUEUE_AHEAD_BYTES`). Well under the transport's disconnect bound
+/// (`network::MAX_OUTBOUND_QUEUE_BYTES`, 8 MiB), so an honest client on a slow link is paced, not dropped;
+/// that bound still closes a client that stops reading.
+pub const TRANSPORT_HOLD_BYTES: usize = 2 * 1024 * 1024;
+
 /// At most one overflow warning per client per this many ticks (5 s).
 const OVERFLOW_LOG_INTERVAL_TICKS: u64 = 100;
 
@@ -814,6 +822,13 @@ impl ClientOutbox {
             }
         }
         out
+    }
+
+    /// This tick's `StateUpdate` for a client whose transport is backed up ([`TRANSPORT_HOLD_BYTES`]): the
+    /// snapshot fields of `template` alone, one packet. Nothing leaves the reliable queue or the entity-update
+    /// map; they go once the transport has drained.
+    pub fn drain_held(&mut self, template: &StateUpdatePacket) -> Vec<Vec<u8>> {
+        vec![protocol::serialize_packet(protocol::PacketType::StateUpdate, template)]
     }
 
     /// The size of the packet at the head of the queue that leaves as its own packet (a chunk
