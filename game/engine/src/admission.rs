@@ -63,7 +63,8 @@ pub fn release_seat(current: &std::sync::atomic::AtomicUsize) {
 
 /// 2026-12 security review (A3): connections that have not finished their join are counted in their own
 /// pool, not against the player seats, so a few idle sockets can no longer keep a server full. The pool has a
-/// total cap and a cap per source address (an IPv6 address counts by its /64), so one source cannot fill it.
+/// total cap and a cap per source address (an IPv6 address counts by its /64, and its /56 and /48 have wider
+/// caps), so one source cannot fill it.
 /// A connection takes a [`PreAuthTicket`] at accept and gives it back when its join completes or the
 /// connection goes, whichever is first.
 #[cfg(not(target_arch = "wasm32"))]
@@ -82,6 +83,12 @@ pub mod pre_auth {
     /// fits).
     pub const PRE_AUTH_PER_SOURCE: usize = 4;
 
+    /// The wider IPv6 networks a /64 belongs to, and how many times [`PRE_AUTH_PER_SOURCE`] each may hold
+    /// (the 2026-12 security review, R1-M2): one subscriber's allocation (often a /56, sometimes a /48) holds
+    /// many /64s, so without these one home connection could hold the whole pool. A /48 holds at most half
+    /// of [`PRE_AUTH_POOL`].
+    const IPV6_WIDER: [(u8, usize); 2] = [(56, 2), (48, 4)];
+
     /// The address a pending connection is counted against: an IPv4 address (an IPv4-mapped IPv6 address
     /// counts as its IPv4 address), or the /64 network of an IPv6 address.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -93,25 +100,44 @@ pub mod pre_auth {
                 IpAddr::V4(v4) => Source(IpAddr::V4(v4)),
                 IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
                     Some(v4) => Source(IpAddr::V4(v4)),
-                    None => {
-                        let mut seg = v6.segments();
-                        seg[4..].fill(0);
-                        Source(IpAddr::V6(std::net::Ipv6Addr::from(seg)))
-                    }
+                    None => Source(IpAddr::V6(prefix(v6, 64))),
                 },
             }
         }
+
+        /// Every count this source is held to, with its cap: itself, and for IPv6 its /56 and /48.
+        fn counts(self, per_source: usize) -> Vec<(Key, usize)> {
+            let mut out = vec![(Key(self.0, 0), per_source)];
+            if let IpAddr::V6(v6) = self.0 {
+                for (bits, times) in IPV6_WIDER {
+                    out.push((Key(IpAddr::V6(prefix(v6, bits)), bits), per_source.saturating_mul(times)));
+                }
+            }
+            out
+        }
     }
 
-    /// Whether a connection from `ip` is from a reverse proxy in front of this server (the Docker image's
-    /// TLS front reaches the engine from a private address): only then is its `X-Forwarded-For` believed.
+    /// The first `bits` bits of `v6` (a multiple of 8), the rest zero.
+    fn prefix(v6: std::net::Ipv6Addr, bits: u8) -> std::net::Ipv6Addr {
+        let mut octets = v6.octets();
+        octets[usize::from(bits / 8)..].fill(0);
+        std::net::Ipv6Addr::from(octets)
+    }
+
+    /// One count in the pool: a source (prefix 0) or a wider IPv6 network and its prefix length.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    struct Key(IpAddr, u8);
+
+    /// Whether a connection from `ip` is the reverse proxy in front of this server, whose
+    /// `X-Forwarded-For` is believed: a loopback peer only. The dedicated server's image runs its TLS front
+    /// (Caddy) in the same container and proxies `/ws` to `127.0.0.1`, and Caddy writes the header itself
+    /// from the address it saw. Any other peer, a LAN or container-network address included, is counted
+    /// by its own address and its header is ignored, so it can neither dodge the per-source cap nor pose
+    /// as other clients (the 2026-12 security review, R1-M2).
     pub fn is_proxy_peer(ip: IpAddr) -> bool {
         match ip {
-            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
-            IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-                Some(v4) => v4.is_loopback() || v4.is_private(),
-                None => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
-            },
+            IpAddr::V4(v4) => v4.is_loopback(),
+            IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(v6.is_loopback(), |v4| v4.is_loopback()),
         }
     }
 
@@ -126,27 +152,29 @@ pub mod pre_auth {
     #[derive(Default)]
     struct State {
         total: usize,
-        by_source: HashMap<Source, usize>,
+        by_key: HashMap<Key, usize>,
     }
 
     impl State {
+        /// Count one more from `source`, if neither it nor a wider network it is in is at its cap.
         fn take(&mut self, source: Source, per_source: usize) -> bool {
-            let n = self.by_source.entry(source).or_insert(0);
-            if *n >= per_source {
-                if *n == 0 {
-                    self.by_source.remove(&source);
-                }
+            let counts = source.counts(per_source);
+            if counts.iter().any(|(key, cap)| self.by_key.get(key).copied().unwrap_or(0) >= *cap) {
                 return false;
             }
-            *n += 1;
+            for (key, _) in counts {
+                *self.by_key.entry(key).or_insert(0) += 1;
+            }
             true
         }
 
         fn give(&mut self, source: Source) {
-            if let Some(n) = self.by_source.get_mut(&source) {
-                *n = n.saturating_sub(1);
-                if *n == 0 {
-                    self.by_source.remove(&source);
+            for (key, _) in source.counts(0) {
+                if let Some(n) = self.by_key.get_mut(&key) {
+                    *n = n.saturating_sub(1);
+                    if *n == 0 {
+                        self.by_key.remove(&key);
+                    }
                 }
             }
         }
@@ -288,6 +316,15 @@ pub mod pre_auth {
         }
 
         #[test]
+        fn a_lan_peer_is_held_to_its_own_share() {
+            // R1-M2: a private address is not a proxy, so it cannot fill the pool by itself.
+            let pool = PreAuthPool::with_caps(32, 4);
+            let held: Vec<_> = (0..4).map(|_| pool.admit(ip("192.168.1.50")).unwrap()).collect();
+            assert_eq!(pool.admit(ip("192.168.1.50")).err(), Some(Refusal::SourceFull));
+            assert_eq!(held.len(), 4);
+        }
+
+        #[test]
         fn an_ipv6_source_counts_by_its_64() {
             let pool = PreAuthPool::with_caps(10, 1);
             let _a = pool.admit(ip("2001:db8:1:2::1")).unwrap();
@@ -298,9 +335,9 @@ pub mod pre_auth {
         #[test]
         fn a_ticket_moves_to_the_forwarded_address_only_when_it_has_room() {
             let pool = PreAuthPool::with_caps(10, 1);
-            let proxied = pool.admit(ip("172.18.0.2")).unwrap();
+            let proxied = pool.admit(ip("127.0.0.1")).unwrap();
             // The proxy's own address is not capped: every client behind it shares it.
-            let other = pool.admit(ip("172.18.0.2")).unwrap();
+            let other = pool.admit(ip("127.0.0.1")).unwrap();
             assert!(proxied.rekey(ip("198.51.100.7")));
             assert!(!other.rekey(ip("198.51.100.7")), "that client already has its share waiting");
             drop(proxied);
@@ -310,11 +347,39 @@ pub mod pre_auth {
         }
 
         #[test]
-        fn only_a_private_peer_is_a_proxy_and_its_last_forwarded_entry_is_the_client() {
+        fn wider_ipv6_networks_are_capped_too() {
+            // R1-M2: one /56 (a home allocation) holds 256 /64s; it may hold twice one source's share,
+            // and a /48 four times, so one subscriber cannot fill the pool.
+            let pool = PreAuthPool::with_caps(32, 4);
+            let mut held = Vec::new();
+            // Two /56s (the third /64 segment's top byte), two /64s in each, four addresses in each /64.
+            for sub in 0..2u16 {
+                for net in 0..2u16 {
+                    for host in 0..4u16 {
+                        held.push(pool.admit(ip(&format!("2001:db8:1:{:x}::{:x}", (sub << 8) | net, host + 1))).unwrap());
+                    }
+                }
+                let third = format!("2001:db8:1:{:x}::1", (sub << 8) | 0xff);
+                assert_eq!(pool.admit(ip(&third)).err(), Some(Refusal::SourceFull), "the /56 is full");
+            }
+            assert_eq!(held.len(), 32 / 2);
+            assert_eq!(pool.admit(ip("2001:db8:1:ff00::1")).err(), Some(Refusal::SourceFull), "the /48 is full");
+            assert!(pool.admit(ip("2001:db8:2::1")).is_ok(), "another /48 still gets in");
+            held.truncate(0);
+            assert_eq!(pool.pending(), 0, "every count is given back");
+            assert!(pool.admit(ip("2001:db8:1:ff::1")).is_ok());
+        }
+
+        #[test]
+        fn only_a_loopback_peer_is_a_proxy_and_its_last_forwarded_entry_is_the_client() {
             assert!(is_proxy_peer(ip("127.0.0.1")));
-            assert!(is_proxy_peer(ip("172.18.0.2")));
             assert!(is_proxy_peer(ip("::1")));
-            assert!(is_proxy_peer(ip("fd00::2")));
+            assert!(is_proxy_peer(ip("::ffff:127.0.0.1")));
+            // R1-M2: a LAN or container-network peer is counted by its own address, its header ignored.
+            assert!(!is_proxy_peer(ip("172.18.0.2")));
+            assert!(!is_proxy_peer(ip("192.168.1.20")));
+            assert!(!is_proxy_peer(ip("10.0.2.100")));
+            assert!(!is_proxy_peer(ip("fd00::2")));
             assert!(!is_proxy_peer(ip("203.0.113.1")));
             assert!(!is_proxy_peer(ip("2001:db8::1")));
             assert_eq!(forwarded_client("10.0.0.1, 198.51.100.7"), Some(ip("198.51.100.7")));

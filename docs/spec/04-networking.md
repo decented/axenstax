@@ -5474,9 +5474,15 @@ connection ever made appended a permanent `ServerPlayer` + transport. A server f
 - **Seats are for players who joined (2026-12 security review, A3).** A connection still joining
   (from accept until its `JoinAccept`) holds no player seat: it waits in the accept loop's pending
   pool (`admission::pre_auth`: at most 32 at once, 4 from one address, an IPv6 address counted by
-  its /64), so silent sockets cannot keep a server full. The seat cap is checked as the join
-  completes ("This world is full. Try again later."). Behind a reverse proxy (a loopback or private
-  peer) the WebSocket accept loop counts a connection against the last `X-Forwarded-For` entry. The
+  its /64, and at most 8 from one /56 and 16 from one /48, so one subscriber's allocation cannot
+  fill it), so silent sockets cannot keep a server full. The seat cap is checked as the join
+  completes ("This world is full. Try again later."). Only a loopback peer is treated as a reverse
+  proxy: the dedicated server image's Caddy front runs in the same container and proxies `/ws` to
+  `127.0.0.1`, writing `X-Forwarded-For` itself, so the WebSocket accept loop counts that connection
+  against the header's last entry. A LAN, container-network or other private peer is counted by its
+  own address and its header is ignored (fix round 2, R1-M2), so a forged header cannot fill the pool
+  or dodge the per-address cap. (Where a container runtime hides client addresses behind one
+  private address, all clients share that address's 4 pending places.) The
   QUIC accept loop validates a source address with a Retry before it holds anything, so a forged
   Initial holds nothing. The 60 s pre-join limit (the player's signer) is unchanged.
 - **Bridge inbound bound (2026-12 security review, A7):** each QUIC and WebSocket bridge charges
