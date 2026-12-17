@@ -65,6 +65,10 @@ pub enum AdminError {
     Stale,
     /// Wrong kind, missing `cmd` tag, or unrecognised command.
     Malformed,
+    /// The final security review, L9: an authorised, fresh command addressed to this server, but in the old
+    /// plain-tag form (`["cmd", verb, arg]`, from an admin computer on 0.7.0 or before). Not applied; the
+    /// server logs one line saying to update the admin computer and the server together.
+    OldForm,
     /// Missing `server` tag, or it names a different server (audience binding).
     WrongServer,
     /// This exact signed command was already accepted (replay).
@@ -262,7 +266,21 @@ pub fn verify_admin_command(
     if audience(event).as_ref() != Some(server) {
         return Err(AdminError::WrongServer);
     }
+    if is_old_form(event) {
+        log::warn!(
+            "admin: a command from this server's operator arrived in the old form (from a game before 0.7.1) and \
+             was not applied. Update the admin computer and the server together."
+        );
+        return Err(AdminError::OldForm);
+    }
     parse_cmd(event, server_keys).ok_or(AdminError::Malformed)
+}
+
+/// Whether `event` is a command in the old plain-tag form: a `["cmd", ...]` tag and no sealed content's
+/// one-off key (`eph`).
+fn is_old_form(event: &Event) -> bool {
+    let has = |name: &str| event.tags.iter().any(|t| t.as_slice().first().is_some_and(|n| n == name));
+    has("cmd") && !has(EPHEMERAL_TAG)
 }
 
 /// Remembers the ids of accepted admin commands for the freshness window, so
@@ -692,7 +710,8 @@ mod tests {
             verify_admin_command(&tampered, &op.public_key(), &srv_keys(), tampered.created_at, 300),
             Err(AdminError::Malformed)
         );
-        // The old plain-tag form is no longer taken.
+        // The old plain-tag form is no longer taken; it is told apart (and logged) so the operator learns why
+        // (the final security review, L9).
         let plain = EventBuilder::new(Kind::Custom(ADMIN_CMD_KIND), "")
             .tags([
                 Tag::parse(["cmd", "whitelist-add", &target.to_hex()]).unwrap(),
@@ -703,7 +722,21 @@ mod tests {
             .unwrap();
         assert_eq!(
             verify_admin_command(&plain, &op.public_key(), &srv_keys(), plain.created_at, 300),
-            Err(AdminError::Malformed)
+            Err(AdminError::OldForm)
+        );
+        // Only the operator's own, addressed to this server, is told apart: another signer's is still `NotOperator`.
+        let stranger = Keys::generate();
+        let theirs = EventBuilder::new(Kind::Custom(ADMIN_CMD_KIND), "")
+            .tags([
+                Tag::parse(["cmd", "whitelist-add", &target.to_hex()]).unwrap(),
+                Tag::parse(["server", &srv().to_bech32().unwrap()]).unwrap(),
+            ])
+            .sign(&stranger)
+            .await
+            .unwrap();
+        assert_eq!(
+            verify_admin_command(&theirs, &op.public_key(), &srv_keys(), theirs.created_at, 300),
+            Err(AdminError::NotOperator)
         );
     }
 
