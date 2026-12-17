@@ -785,6 +785,9 @@ impl crate::GameState {
         }
         // Tier 3 S12a (D11) — a gate event not acted on belongs to the world being left.
         self.gate_trigger = None;
+        // Fix round 2 (R1-M3) — and a "Ride on to <name>?" prompt left unanswered (its quiet time stands).
+        #[cfg(not(target_arch = "wasm32"))]
+        self.far_ride_ask.tick(None, web_time::Instant::now());
         // The crash-recovery copy: dropped only once a save superseded it or
         // the player chose to discard a session whose autosave nothing guards —
         // never by a close or a lost connection.

@@ -224,19 +224,18 @@ pub const FAR_RIDE_WINDOW: std::time::Duration = std::time::Duration::from_secs(
 /// How close (in blocks, to the centre of the arch's buffer cell) that cart must have been.
 pub const FAR_RIDE_REACH: f32 = 4.0;
 
-/// 2026-12 security review — a joined client's guard on packet 84. A far host's word that this client rode
-/// one of its arches moves it out of the world and on to a contact of its own (or home), so it is believed
-/// only when this client saw it happen: seat 0 rode a cart (the server's mount, mirrored) within
-/// [`FAR_RIDE_WINDOW`], at most [`FAR_RIDE_REACH`] from the arch's buffer, and the arch at that keystone was
-/// told in packet 83 with the tag the ride carries. Without it a host could move a joiner who never rode,
-/// and learn, one guessed tag at a time, which personas are in the joiner's book. The first packet 84 that
-/// is not believed spends the guard: no later one on this connection is acted on, so a host gets no
-/// second guess. Lives and dies with the connection's client.
+/// 2026-12 security review — a joined client's first filter on packet 84. A far host's word that this client
+/// rode one of its arches is believed only when this client saw it happen: seat 0 rode a cart (the server's
+/// mount, mirrored) within [`FAR_RIDE_WINDOW`], at most [`FAR_RIDE_REACH`] from the arch's buffer, and the arch
+/// at that keystone was told in packet 83 with the tag the ride carries. All of that is the host's own word,
+/// so it is a filter and not the guard: a ride on never leaves without the player's press
+/// ([`FarRideAsk`], fix round 2, R1-M3), so a host learns nothing from a guessed tag. A ride not believed is
+/// dropped and spends nothing (R1-L3): a near miss (a line edited between packets 83 and 84, a skipped update,
+/// a frame hitch) no longer ends Gate travel for the connection. Lives and dies with the connection's client.
 #[derive(Debug, Default)]
 pub struct FarRideWatch {
     /// Where seat 0's cart was last reported, and when.
     seen_cart: Option<(glam::Vec3, web_time::Instant)>,
-    spent: bool,
 }
 
 impl FarRideWatch {
@@ -246,9 +245,9 @@ impl FarRideWatch {
     }
 
     /// Whether to act on a packet 84 for `keystone` carrying `tag`, `told` being what packet 83 said of the
-    /// arch there ([`crate::gates_wire::RemoteGates::tag_at`]). A refusal spends the guard.
+    /// arch there ([`crate::gates_wire::RemoteGates::tag_at`]).
     pub fn believe(
-        &mut self,
+        &self,
         keystone: crate::gates::Cell,
         tag: [u8; 32],
         told: Option<([u8; 32], [u8; 32])>,
@@ -259,11 +258,96 @@ impl FarRideWatch {
         let rode = self.seen_cart.is_some_and(|(at, when)| {
             now.saturating_duration_since(when) <= FAR_RIDE_WINDOW && at.distance(buffer) <= FAR_RIDE_REACH
         });
-        let ok = !self.spent && rode && told.is_some_and(|(_, t)| t == tag);
-        if !ok {
-            self.spent = true;
+        rode && told.is_some_and(|(_, t)| t == tag)
+    }
+}
+
+/// Fix round 2 (R1-M3) — how long a "Ride on to <name>?" prompt stays up unanswered.
+pub const FAR_RIDE_PROMPT_FOR: std::time::Duration = std::time::Duration::from_secs(20);
+/// How long the prompt is up before its buttons take a press (a click meant for the world is not an answer).
+pub const FAR_RIDE_ARM: std::time::Duration = std::time::Duration::from_millis(750);
+/// After a prompt is answered or left unanswered, how long before another is shown.
+pub const FAR_RIDE_QUIET: std::time::Duration = std::time::Duration::from_secs(60);
+/// The prompt's title.
+pub const FAR_RIDE_TITLE: &str = "The railway";
+/// Its buttons.
+pub const RIDE_ON: &str = "Ride on";
+pub const STAY: &str = "Stay";
+
+/// The prompt's line for `name` (the player's own name for the contact, or a short npub).
+pub fn ride_on_line(name: &str) -> String {
+    format!("Ride on to {}?", crate::display_text::sanitise_line(name))
+}
+
+/// A ride on the far host told of (packet 84) whose line runs to a contact of this player's own: shown as
+/// "Ride on to <name>?", and nothing leaves until the player presses Ride on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FarRidePrompt {
+    /// The salt and tag the ride carried, checked again at the press.
+    pub told: Option<([u8; 32], [u8; 32])>,
+    /// The contact the line runs to.
+    pub destination: Persona,
+    /// The verified host this client was joined to when the ride was told: the prompt goes if that changes.
+    pub came_from: Persona,
+    /// What the prompt calls the destination.
+    pub name: String,
+    pub shown: web_time::Instant,
+}
+
+/// Fix round 2 (R1-M3, R1-L3) — the joined client's one "Ride on to <name>?" prompt. At most one is up at a
+/// time; once it is answered, or left for [`FAR_RIDE_PROMPT_FOR`], no other is shown for [`FAR_RIDE_QUIET`],
+/// so a host cannot keep a player busy with prompts.
+#[derive(Debug, Default)]
+pub struct FarRideAsk {
+    open: Option<FarRidePrompt>,
+    quiet_until: Option<web_time::Instant>,
+}
+
+impl FarRideAsk {
+    /// Show `prompt`, unless one is up or the quiet time after the last has not run out. Whether it is shown.
+    pub fn offer(&mut self, prompt: FarRidePrompt) -> bool {
+        let quiet = self.quiet_until.is_some_and(|until| prompt.shown < until);
+        if self.open.is_some() || quiet {
+            return false;
         }
-        ok
+        self.open = Some(prompt);
+        true
+    }
+
+    /// The prompt up now, if any.
+    pub fn open(&self) -> Option<&FarRidePrompt> {
+        self.open.as_ref()
+    }
+
+    /// Once a frame: a prompt left unanswered for [`FAR_RIDE_PROMPT_FOR`] goes (and the quiet time starts), and
+    /// so does one for a host this client is no longer joined to (no quiet time: that ride is gone).
+    pub fn tick(&mut self, joined: Option<Persona>, now: web_time::Instant) {
+        let Some(p) = self.open.as_ref() else { return };
+        if joined != Some(p.came_from) {
+            self.open = None;
+        } else if now.saturating_duration_since(p.shown) >= FAR_RIDE_PROMPT_FOR {
+            self.close(now);
+        }
+    }
+
+    /// Stay: the prompt goes and the quiet time starts.
+    pub fn stay(&mut self, now: web_time::Instant) {
+        self.close(now);
+    }
+
+    /// Ride on: the prompt, taken (the quiet time starts too, should the ride not leave).
+    pub fn take(&mut self, now: web_time::Instant) -> Option<FarRidePrompt> {
+        let p = self.open.take();
+        if p.is_some() {
+            self.quiet_until = Some(now + FAR_RIDE_QUIET);
+        }
+        p
+    }
+
+    fn close(&mut self, now: web_time::Instant) {
+        if self.open.take().is_some() {
+            self.quiet_until = Some(now + FAR_RIDE_QUIET);
+        }
     }
 }
 
@@ -373,5 +457,73 @@ impl Crossing {
         {
             *said = Some(why.to_string());
         }
+    }
+}
+
+#[cfg(test)]
+mod far_ride_ask_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn prompt(shown: web_time::Instant) -> FarRidePrompt {
+        FarRidePrompt { told: Some(([1; 32], [2; 32])), destination: [3; 32], came_from: [4; 32], name: "Bo\nb".into(), shown }
+    }
+
+    /// Fix round 2 (R1-M3): one prompt at a time; after a Stay, an unanswered prompt or a press, none for the
+    /// quiet time; a prompt for a host this client has left goes at once.
+    #[test]
+    fn one_prompt_at_a_time_and_a_quiet_minute_after() {
+        let t0 = web_time::Instant::now();
+        let mut ask = FarRideAsk::default();
+        assert!(ask.offer(prompt(t0)));
+        assert!(!ask.offer(prompt(t0 + Duration::from_secs(1))), "one is up");
+        ask.stay(t0 + Duration::from_secs(2));
+        assert!(ask.open().is_none());
+        assert!(!ask.offer(prompt(t0 + Duration::from_secs(30))), "quiet after a Stay");
+        assert!(ask.offer(prompt(t0 + Duration::from_secs(2) + FAR_RIDE_QUIET)));
+
+        // Left unanswered: gone after FAR_RIDE_PROMPT_FOR, then quiet.
+        let t1 = t0 + Duration::from_secs(200);
+        let mut ask = FarRideAsk::default();
+        assert!(ask.offer(prompt(t1)));
+        ask.tick(Some([4; 32]), t1 + FAR_RIDE_PROMPT_FOR - Duration::from_secs(1));
+        assert!(ask.open().is_some(), "still up");
+        ask.tick(Some([4; 32]), t1 + FAR_RIDE_PROMPT_FOR);
+        assert!(ask.open().is_none(), "ignored: gone");
+        assert!(!ask.offer(prompt(t1 + FAR_RIDE_PROMPT_FOR + Duration::from_secs(10))), "quiet after an ignored prompt");
+
+        // Another host: the prompt goes, with no quiet time (that ride is gone, not answered).
+        let mut ask = FarRideAsk::default();
+        assert!(ask.offer(prompt(t1)));
+        ask.tick(Some([9; 32]), t1);
+        assert!(ask.open().is_none());
+        assert!(ask.offer(prompt(t1 + Duration::from_secs(1))));
+
+        // Ride on takes it once, and the quiet time starts.
+        assert_eq!(ask.take(t1 + Duration::from_secs(2)).map(|p| p.destination), Some([3; 32]));
+        assert!(ask.take(t1 + Duration::from_secs(2)).is_none());
+        assert!(!ask.offer(prompt(t1 + Duration::from_secs(3))));
+    }
+
+    #[test]
+    fn the_prompt_names_the_contact_on_one_line() {
+        assert_eq!(ride_on_line("Bob"), "Ride on to Bob?");
+        assert!(!ride_on_line("Bo\nb").contains('\n'));
+    }
+
+    /// R1-L3: a ride not believed spends nothing, so the next real one is believed.
+    #[test]
+    fn a_miss_does_not_spend_the_watch() {
+        let keystone = (10, 67, -4);
+        let (bx, by, bz) = crate::gates::buffer_of(keystone);
+        let at = glam::Vec3::new(bx as f32 + 0.5, by as f32, bz as f32 + 0.5);
+        let now = web_time::Instant::now();
+        let told = Some(([1; 32], [2; 32]));
+        let mut watch = FarRideWatch::default();
+        assert!(!watch.believe(keystone, [2; 32], told, now), "never seen on a cart");
+        watch.saw_cart(at, now);
+        assert!(!watch.believe(keystone, [7; 32], told, now), "a tag the arch was not told with");
+        assert!(watch.believe(keystone, [2; 32], told, now), "the real ride after two misses");
+        assert!(!watch.believe(keystone, [2; 32], told, now + FAR_RIDE_WINDOW + Duration::from_millis(1)), "too late");
     }
 }

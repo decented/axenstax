@@ -1628,6 +1628,15 @@ fn rider_left(hs: &mut crate::hosted_server::HostedServer, host: &mut crate::sim
 /// A ride on (S12d) as the joined client acts on it: the ordinary joined leave, a joiner's Transit (no home
 /// world, came from `from`, to `to`), the Travelling screen, and a contact call to `to` as a Gate crossing.
 fn rides_on(h: &mut Home, from: [u8; 32], to: [u8; 32]) {
+    // Fix round 2 (R1-M3): the player is asked first, and nothing leaves before the press.
+    until(h, None, "the rider is asked to ride on", |s| s.far_ride_ask.open().is_some());
+    {
+        let s = &h.hg.state;
+        assert!(s.remote_client.is_some() && s.online_join.is_none() && s.transit.is_none(), "nothing left before the press");
+    }
+    std::thread::sleep(gate_travel::FAR_RIDE_ARM + Duration::from_millis(50));
+    painted_until(&mut h.hg.state, &[gate_travel::RIDE_ON]);
+    click(&mut h.hg.state, gate_travel::RIDE_ON);
     until(h, None, "the ride on calls the next host", |s| s.online_join.is_some());
     let s = &h.hg.state;
     assert!(s.remote_client.is_none() && matches!(s.mode, GameMode::Menu(_)), "the joined world was left");

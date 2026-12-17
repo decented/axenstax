@@ -9962,6 +9962,11 @@ impl super::GameState {
         {
             return true;
         }
+        // Fix round 2 (R1-M3) — the "Ride on to <name>?" prompt frees the cursor for its buttons.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.far_ride_ask.open().is_some() {
+            return true;
+        }
         // Trials — the "Well done!" completion panel pauses gameplay input.
         if self.trial_outcome.is_some() {
             return true;
@@ -25286,6 +25291,11 @@ impl super::GameState {
                 self.handover_consent_armed(),
             );
             self.handover_click = click.or(self.handover_click);
+        }
+        // Fix round 2 (R1-M3) — the "Ride on to <name>?" prompt, while one is up.
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(self.mode, GameMode::Playing) {
+            self.far_ride_frame();
         }
 
         // Tier 3 S6b-1 (B6) — a verified Plan copy's take, when it is ready. Fix round 2 (recheck): at the end of

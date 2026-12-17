@@ -136,6 +136,7 @@ showed a player is passed on word for word.
 | `boarded` | `keystone`, `cell`, `joined` | Seated in the cart at the run-up's start. |
 | `gate_entered` | `own: true`, `keystone`, `lamp` (`green`...), `text`, `dest` | The rider's cart entered its own arch (the ride out). |
 | `gate_entered` | `own: false`, `keystone`, `lamp` (`lit`, `lit_for_you`, `dark`), `dest_tag`, `dest` | The far server said the cart entered its arch (packet 84). `lit_for_you` is the way home. |
+| `ride_on_asked` | | The game asked "Ride on to <name>?" (a ride on leaves only on the press); the rider answers Ride on. |
 | `crossing` | `state: "underway"`, `to`, `said` | The Travelling screen. |
 | `joined` | `host`, `world` | Connected to a far host. |
 | `gate_state` | `keystone`, `lamp`, `dest` | The far host told this client of an arch (packet 83); `dest` is matched against this machine's contacts. |
