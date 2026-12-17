@@ -349,9 +349,10 @@ impl crate::GameState {
     }
 
     /// S12d — this joined client rode the far arch at `keystone`, whose line does not name it: when the line runs
-    /// to a contact of its own it may ride to (`joiner_lamp`), leave the joined world by the ordinary leave and
-    /// make the contact join to that contact `via_gate`, saying whose world it came from (the verified host it
-    /// is leaving). Its Transit has no home world, and no home line is written. Otherwise a toast, and nothing.
+    /// to a contact of its own it may ride to (`joiner_lamp`), the player is asked "Ride on to <name>?" (fix
+    /// round 2, R1-M3: nothing leaves without the press, so a host learns nothing from a guessed tag); at most
+    /// one prompt is up, and none for a while after the last ([`gate_travel::FarRideAsk`]). Otherwise a toast,
+    /// and nothing.
     fn ride_on(&mut self, told: Option<([u8; 32], [u8; 32])>) {
         let came_from = self.joined_host.as_ref().map(|h| h.persona);
         let departure = match (Self::joiner_lamp(told), came_from) {
@@ -370,13 +371,66 @@ impl crate::GameState {
             // The line runs back to the host being left: nothing to ride to.
             return;
         }
+        let prompt = gate_travel::FarRidePrompt {
+            told,
+            destination: departure.destination,
+            came_from,
+            name: departure.display_name,
+            shown: web_time::Instant::now(),
+        };
+        if !self.far_ride_ask.offer(prompt) {
+            log::info!("gate: a ride on was told while a prompt was up or just answered; not asked again yet");
+        }
+    }
+
+    /// Fix round 2 (R1-M3) — the player pressed Ride on: the ride is checked again now (still joined to the
+    /// host it was told by, the line still running to that contact by this player's own book), then the joined
+    /// world is left by the ordinary leave and the contact join to that contact is made `via_gate`, saying whose
+    /// world it came from. Its Transit has no home world, and no home line is written.
+    fn ride_on_pressed(&mut self) {
+        let now = web_time::Instant::now();
+        let Some(prompt) = self.far_ride_ask.take(now) else { return };
+        if self.joined_host.as_ref().map(|h| h.persona) != Some(prompt.came_from) {
+            return;
+        }
+        let departure = match Self::joiner_lamp(prompt.told) {
+            Ok(departure) if departure.destination == prompt.destination => departure,
+            Ok(_) => return,
+            Err(why) => {
+                self.toast = Some((why.to_string(), now + std::time::Duration::from_secs(8)));
+                return;
+            }
+        };
         if !self.leave_world(SaveChoice::Save, ExitTo::Lobby) {
             log::info!("gate: the leave before riding on did not land; the rider stays");
             return;
         }
-        self.transit = Some(departure.joiner_transit(came_from));
+        self.transit = Some(departure.joiner_transit(prompt.came_from));
         self.crossing = Some(Crossing::Underway { to: departure.display_name.clone(), said: None });
         self.start_online_prep(departure.intent(), Some(departure.generation));
+    }
+
+    /// Fix round 2 (R1-M3) — once a frame while playing: the "Ride on to <name>?" prompt, drawn while one is up,
+    /// goes when left unanswered or when this client is no longer joined to the host that told the ride; a press
+    /// is acted on here.
+    pub(crate) fn far_ride_frame(&mut self) {
+        let now = web_time::Instant::now();
+        let joined = self.remote_client.as_ref().and(self.joined_host.as_ref()).map(|h| h.persona);
+        self.far_ride_ask.tick(joined, now);
+        let Some(prompt) = self.far_ride_ask.open() else { return };
+        let armed = now.saturating_duration_since(prompt.shown) >= gate_travel::FAR_RIDE_ARM;
+        let line = gate_travel::ride_on_line(&prompt.name);
+        let press = crate::gate_travel_ui::draw_far_ride(&self.renderer.egui.ctx, &line, !self.input.cursor_captured, armed);
+        self.answer_far_ride(press);
+    }
+
+    /// Act on the prompt's answer (`None`: no press this frame).
+    pub(crate) fn answer_far_ride(&mut self, press: Option<crate::gate_travel_ui::FarRidePress>) {
+        match press {
+            Some(crate::gate_travel_ui::FarRidePress::RideOn) => self.ride_on_pressed(),
+            Some(crate::gate_travel_ui::FarRidePress::Stay) => self.far_ride_ask.stay(web_time::Instant::now()),
+            None => {}
+        }
     }
 
     /// D9's "Go back" (J3b-2's button, in the lobby after a crossing failed): reopen the world the Transit left,

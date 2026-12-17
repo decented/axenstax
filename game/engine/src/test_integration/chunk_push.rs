@@ -560,3 +560,134 @@ fn columns_let_go_of_during_a_ride_come_back_once_the_hold_runs_out() {
         j.take_in();
     }
 }
+
+/// Fix round 2 (R1-M4): a link that writes slower than the server's tick budget, counting its unwritten bytes as
+/// the WebSocket transport does and closing past the same 8 MiB bound.
+struct SlowLink(std::sync::Arc<std::sync::Mutex<SlowState>>);
+
+struct SlowState {
+    /// The far end: what the link has written reaches the joiner through it.
+    wire: crate::transport::ChannelServerTransport,
+    pending: std::collections::VecDeque<Vec<u8>>,
+    queued: usize,
+    most: usize,
+    closed: bool,
+    credit: usize,
+}
+
+impl SlowState {
+    /// Write up to `rate` more bytes to the joiner (whole frames; unspent rate carries over while frames wait).
+    fn drain(&mut self, rate: usize) {
+        use crate::transport::ServerTransport as _;
+        self.credit += rate;
+        while let Some(front) = self.pending.front() {
+            if front.len() > self.credit {
+                break;
+            }
+            let frame = self.pending.pop_front().expect("a frame");
+            self.credit -= frame.len();
+            self.queued -= frame.len();
+            self.wire.send_to_client(&frame);
+        }
+        if self.pending.is_empty() {
+            self.credit = 0;
+        }
+    }
+}
+
+impl crate::transport::ServerTransport for SlowLink {
+    fn send_to_client(&self, data: &[u8]) {
+        let mut st = self.0.lock().unwrap();
+        if st.closed {
+            return;
+        }
+        if st.queued + data.len() > crate::network::MAX_OUTBOUND_QUEUE_BYTES {
+            st.closed = true;
+            return;
+        }
+        st.queued += data.len();
+        st.most = st.most.max(st.queued);
+        st.pending.push_back(data.to_vec());
+    }
+    fn try_recv_from_client(&self) -> Option<crate::transport::Packet> {
+        self.0.lock().unwrap().wire.try_recv_from_client()
+    }
+    fn is_closed(&self) -> bool {
+        let st = self.0.lock().unwrap();
+        st.closed || st.wire.is_closed()
+    }
+    fn queued_bytes(&self) -> Option<usize> {
+        Some(self.0.lock().unwrap().queued)
+    }
+}
+
+/// Fix round 2 (R1-M4): an honest joiner on a slow link gets its whole first push without being disconnected.
+/// The spawn ring is pushed whatever the credit window, so a sign-heavy spawn (here about 10 MB of signs) on a
+/// link slower than the tick budget (after the join, 12 s at 2 KB a tick, about 320 kbit/s; then 64 KB a tick) used to
+/// queue past the transport's 8 MiB bound, and the server dropped the joiner mid-join. The server now holds the
+/// joiner's outbox while its transport is backed up.
+#[test]
+fn a_slow_link_gets_a_heavy_spawn_ring_without_being_disconnected() {
+    let mut hs = start_host("slow-link");
+    let host = hs.server.players[0].player.pos;
+    let spawn = crate::chunk_stream::column_of(host + glam::Vec3::new(3.0, 0.0, 0.0));
+    for col in columns_within(spawn, 1) {
+        hs.server.ensure_column_loaded(col.0, col.1);
+        for cy in 5..=7 {
+            fill_with_signs(&mut hs.server.world, (col.0, cy, col.1), 3_000);
+        }
+    }
+    let (wire, client) = crate::transport::channel_pair();
+    let link = std::sync::Arc::new(std::sync::Mutex::new(SlowState {
+        wire,
+        pending: Default::default(),
+        queued: 0,
+        most: 0,
+        closed: false,
+        credit: 0,
+    }));
+    hs.attach_test_remote_transport(Box::new(SlowLink(link.clone())));
+    let mut ticks = 0usize;
+    let mut tick = {
+        let link = link.clone();
+        move |hs: &mut HostedServer| {
+            hs.tick();
+            ticks += 1;
+            // The join's own ticks (its accept, Sync1 and Personal2) are read in one go; then the slow link.
+            let rate = match ticks {
+                0..=2 => usize::MAX / 2,
+                3..=240 => 2 * 1024,
+                _ => 64 * 1024,
+            };
+            link.lock().unwrap().drain(rate);
+        }
+    };
+    let mut j = Joiner::join_over(&mut hs, client, 4, &mut tick);
+    let ring = columns_within(spawn, 1);
+    for _ in 0..3_000 {
+        j.ack();
+        tick(&mut hs);
+        j.take_in();
+        assert!(!link.lock().unwrap().closed, "the slow link was never disconnected");
+        if ring.iter().all(|&col| j.intake.column_complete(col)) && link.lock().unwrap().pending.is_empty() {
+            break;
+        }
+    }
+    for col in ring {
+        assert!(j.intake.column_complete(col), "spawn-ring column {col:?} arrived whole");
+        for cy in 5..=7 {
+            assert_chunk_matches(&hs.server.world, &j.world, (col.0, cy, col.1));
+            let cs = CHUNK_SIZE as i32;
+            for i in (0..3_000).step_by(97) {
+                let at = (col.0 * cs + i % cs, cy * cs + i / (cs * cs), col.1 * cs + (i / cs) % cs);
+                assert_eq!(
+                    j.world.sign_at(at).map(|s| s.text.clone()),
+                    hs.server.world.sign_at(at).map(|s| s.text.clone()),
+                    "the sign at {at:?}"
+                );
+            }
+        }
+    }
+    let most = link.lock().unwrap().most;
+    assert!(most < crate::network::MAX_OUTBOUND_QUEUE_BYTES / 2, "the link never held more than {most} bytes");
+}

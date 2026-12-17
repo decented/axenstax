@@ -21,6 +21,7 @@
 //! (`HostedServer::resolve_host_seat_chat`). Native only.
 #![cfg(not(target_arch = "wasm32"))]
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use nostr::PublicKey;
@@ -168,7 +169,13 @@ impl Hearing {
     pub fn heard(&self, d: &crate::protocol::ChatDeliverPacket) -> Option<Heard> {
         if d.kind == ChatWireKind::System {
             // Other words are a player's line with no speaker on record: `keeps(Player, None)` at every level.
-            return game_line(&d.text).map(Heard::Game);
+            let line = game_line(&d.text);
+            if line.is_none() {
+                // Visible in a debug log, so a line a newer or older host words differently is not lost
+                // without a trace (the words themselves are not logged).
+                log::debug!("dropped a system line this build does not send ({} bytes)", d.text.len());
+            }
+            return line.map(Heard::Game);
         }
         if !self.keeps(d.kind, d.from_pubkey) {
             return None;
@@ -223,7 +230,7 @@ impl Hearing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
     /// The game speaking: this build's own words for the line the host sent.
-    Game(&'static str),
+    Game(Cow<'static, str>),
     /// A player's line (or, `room`, the world room's): its speaker's key as the host gave it, the
     /// name this screen shows, the words, and the guardian-copy name mark the host stamped.
     Said { room: bool, from: Option<[u8; 32]>, name: String, text: String, copied: bool },
@@ -231,10 +238,15 @@ pub enum Heard {
 
 /// The words a host sends as the game's own (a wire `System` line), as this build writes them:
 /// the world room notices, and the answers to a player's own chat (a refusal, the rate warning,
-/// the operator notice). `Some` is this build's copy of `text`; any other words are not the game's.
-pub fn game_line(text: &str) -> Option<&'static str> {
+/// the operator notice, the visit-record notice). `Some` is this build's copy of `text`; any other words
+/// are not the game's. The visit-record notice is the one line with a part the host chooses: it is
+/// matched by its shape (one bounded number, `chat_ui::session_record_days`) and rebuilt here.
+pub fn game_line(text: &str) -> Option<Cow<'static, str>> {
     use crate::chat_ui as ui;
     use crate::comms::ChatReject;
+    if let Some(days) = ui::session_record_days(text) {
+        return Some(Cow::Owned(ui::session_record_line(days)));
+    }
     [
         ui::ROOM_ATTACHED_LINE,
         ui::ROOM_DETACHED_LINE,
@@ -242,12 +254,14 @@ pub fn game_line(text: &str) -> Option<&'static str> {
         ui::CHAT_NEEDS_SIGN_IN_LINE,
         ui::CHAT_TOO_FAST_LINE,
         ui::OPERATOR_NEEDS_DIRECT_LINE,
+        ui::SESSION_RECORD_LONG_LINE,
         ChatReject::Empty.message(),
         ChatReject::TooLong.message(),
         ChatReject::ControlChar.message(),
     ]
     .into_iter()
     .find(|line| *line == text)
+    .map(Cow::Borrowed)
 }
 
 /// Remembers who was at the screen, to hide the visible history when the seats change.

@@ -143,6 +143,20 @@ impl Joiner {
         Self::finish_join(hs, rc, render_distance, true, tick)
     }
 
+    /// Join as a guest over `client`, the client half of a transport the test attached itself
+    /// (`HostedServer::attach_test_remote_transport`), ticking the server with `tick`.
+    pub fn join_over(
+        hs: &mut HostedServer,
+        client: crate::transport::ChannelClientTransport,
+        render_distance: u8,
+        tick: impl FnMut(&mut HostedServer),
+    ) -> Self {
+        let mut req = build_join_request_guest("Joiner", 0);
+        req.render_distance = render_distance;
+        let rc = RemoteClient::from_transport(Box::new(client), req, None);
+        Self::finish_join(hs, rc, render_distance, true, tick)
+    }
+
     fn join_inner(
         hs: &mut HostedServer,
         render_distance: u8,

@@ -557,7 +557,7 @@ mod tests {
         c.set_line(Some(&line));
         c.set_world("Home");
         c.copy(said_line("hello", 1));
-        for d in [said("Pal", "hi back"), crate::chat_rules::Heard::Game("Pal joined")] {
+        for d in [said("Pal", "hi back"), crate::chat_rules::Heard::Game("Pal joined".into())] {
             if let Some(l) = heard_line(&d, 2) {
                 c.copy(l);
             }

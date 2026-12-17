@@ -137,9 +137,10 @@ pub(crate) fn resolve_verified(
 }
 
 /// OWNER BOUNDARY (live relay). Resolve an operator npub to a live server by
-/// querying `relays` in order: fetch the attestation, verify it, follow it to the
-/// delegate runtime key, fetch the card and verify it ([`resolve_verified`]). A
-/// relay whose records do not check resolves nothing; the next relay is tried.
+/// querying every relay in `relays` at once: on each, fetch the attestation, verify it, follow it to the
+/// delegate runtime key, fetch the card and verify it ([`resolve_verified`]). The first relay whose records
+/// check wins; a relay whose records do not check resolves nothing (fix round 2, R1-L2: in parallel, so
+/// slow relays early in the list no longer use up the bound before a healthy one is asked).
 ///
 /// The whole resolve is bounded by [`RESOLVE_CAP`]: the join waits on it.
 pub async fn resolve_by_npub(
@@ -160,22 +161,31 @@ async fn resolve_by_npub_inner(
     // `verify_card` compares the operator in bech32, whatever form the player typed.
     let op_npub = operator.to_bech32().map_err(|e| format!("bad operator npub: {e}"))?;
     let op_hex = operator.to_hex();
-    for relay in relays {
-        let now = Timestamp::now();
-        let atts = parse_events(&query_events(relay, &[ATTESTATION_KIND], &op_hex).await);
-        let Some(anchor) = verified_anchor(&operator, &atts, now) else {
-            continue; // no signed anchor on this relay — try the next
-        };
-        let Some(runtime) = parse_server_pubkey(&anchor) else { continue };
-        let cards = parse_events(&query_events(relay, &[CARD_KIND], &runtime.to_hex()).await);
-        if let Ok(mut resolved) = resolve_verified(&op_npub, &anchor, &cards, now) {
-            resolved.operator_npub = operator_npub.to_string();
-            return Ok(resolved);
-        }
+    let tries: Vec<_> = relays
+        .iter()
+        .map(|relay| Box::pin(resolve_on(relay, &operator, &op_npub, &op_hex)))
+        .collect();
+    if tries.is_empty() {
+        return Err(format!("could not resolve {operator_npub} on any relay"));
     }
-    Err(format!(
-        "could not resolve {operator_npub} on any relay"
-    ))
+    match futures_util::future::select_ok(tries).await {
+        Ok((mut resolved, _rest)) => {
+            resolved.operator_npub = operator_npub.to_string();
+            Ok(resolved)
+        }
+        Err(()) => Err(format!("could not resolve {operator_npub} on any relay")),
+    }
+}
+
+/// One relay's answer: its verified anchor and the card under it, or `Err` when either is missing or does
+/// not check.
+async fn resolve_on(relay: &str, operator: &PublicKey, op_npub: &str, op_hex: &str) -> Result<ResolvedServer, ()> {
+    let now = Timestamp::now();
+    let atts = parse_events(&query_events(relay, &[ATTESTATION_KIND], op_hex).await);
+    let anchor = verified_anchor(operator, &atts, now).ok_or(())?;
+    let runtime = parse_server_pubkey(&anchor).ok_or(())?;
+    let cards = parse_events(&query_events(relay, &[CARD_KIND], &runtime.to_hex()).await);
+    resolve_verified(op_npub, &anchor, &cards, now).map_err(|_| ())
 }
 
 #[cfg(test)]
@@ -238,6 +248,58 @@ mod tests {
         let got = rt.block_on(resolve_by_npub(&npub, &[silent.url(), good.url()]));
         assert!(started.elapsed() < Duration::from_secs(12), "took {:?}", started.elapsed());
         assert_eq!(got.expect("resolved").endpoints, vec!["ws://198.51.100.7:6767".to_string()]);
+    }
+
+    /// Fix round 2 (R1-L2): the relays are asked at once, so four stalled relays ahead of a healthy one (each
+    /// holding its connect for `CONNECT_CAP`, 12 s in turn, past `RESOLVE_CAP`) no longer use up the bound.
+    #[test]
+    fn stalled_relays_ahead_of_a_healthy_one_do_not_use_up_the_bound() {
+        use crate::test_relays::{MockRelay, eose_frame};
+        use nostr::{EventBuilder, JsonUtil, Keys, Kind, Tag, Timestamp};
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (op, runtime) = (Keys::generate(), Keys::generate());
+        let now = Timestamp::now().as_secs();
+        let att = rt
+            .block_on(crate::server_identity::attestation::mint_attestation(
+                &op,
+                &runtime.public_key(),
+                Timestamp::from(now - 60),
+                Timestamp::from(now + 86_400),
+                &[CARD_KIND],
+                "S",
+                None,
+            ))
+            .unwrap();
+        let card = EventBuilder::new(Kind::Custom(CARD_KIND), "")
+            .tags([
+                Tag::parse(["d", "server"]).unwrap(),
+                Tag::parse(["op", &op.public_key().to_hex()]).unwrap(),
+                Tag::parse(["endpoint", "ws://198.51.100.8:6767"]).unwrap(),
+                Tag::parse(["name", "Test"]).unwrap(),
+            ])
+            .sign_with_keys(&runtime)
+            .unwrap();
+        let (att_json, card_json) = (att.as_json(), card.as_json());
+        let silent: Vec<MockRelay> = (0..4).map(|_| MockRelay::silent()).collect();
+        let good = MockRelay::scripted(Duration::ZERO, move |sub, filter| {
+            let kinds = filter["kinds"].as_array().cloned().unwrap_or_default();
+            let mut frames = Vec::new();
+            if kinds.contains(&serde_json::json!(ATTESTATION_KIND)) {
+                frames.push(format!("[\"EVENT\",\"{sub}\",{att_json}]"));
+            }
+            if kinds.contains(&serde_json::json!(CARD_KIND)) {
+                frames.push(format!("[\"EVENT\",\"{sub}\",{card_json}]"));
+            }
+            frames.push(eose_frame(sub));
+            frames
+        });
+        let mut urls: Vec<String> = silent.iter().map(MockRelay::url).collect();
+        urls.push(good.url());
+        let npub = nostr::ToBech32::to_bech32(&op.public_key()).unwrap();
+        let started = std::time::Instant::now();
+        let got = rt.block_on(resolve_by_npub(&npub, &urls));
+        assert!(started.elapsed() < CONNECT_CAP, "took {:?}", started.elapsed());
+        assert_eq!(got.expect("resolved").endpoints, vec!["ws://198.51.100.8:6767".to_string()]);
     }
 
     /// A relay list of nothing but stalled relays ends by `RESOLVE_CAP`.

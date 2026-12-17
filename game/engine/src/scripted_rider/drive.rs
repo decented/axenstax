@@ -553,6 +553,11 @@ impl Driver {
     }
 
     fn riding(&mut self, s: &mut crate::GameState, since: Instant, from: Option<Persona>, mut left: bool) -> Phase {
+        // A ride on asks first ("Ride on to <name>?"): the rider answers Ride on once the prompt takes a press.
+        if s.far_ride_ask.open().is_some_and(|p| p.shown.elapsed() >= crate::gate_travel::FAR_RIDE_ARM) {
+            self.emit("ride_on_asked", json!({}));
+            s.answer_far_ride(Some(crate::gate_travel_ui::FarRidePress::RideOn));
+        }
         let connected_to = if self.seen.connected() { s.joined_host.as_ref().map(|h| h.persona) } else { None };
         let playing = matches!(s.mode, GameMode::Playing);
         left |= match from {

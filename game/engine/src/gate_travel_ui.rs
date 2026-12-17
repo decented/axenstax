@@ -93,6 +93,42 @@ pub fn draw_travelling(ctx: &egui::Context, crossing: &crate::gate_travel::Cross
     press
 }
 
+/// A press on the "Ride on to <name>?" prompt (fix round 2, R1-M3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FarRidePress {
+    RideOn,
+    Stay,
+}
+
+/// Draw the "Ride on to <name>?" prompt (`line`, [`crate::gate_travel::ride_on_line`]) a joined client shows when
+/// the far host says it rode an arch whose line runs to one of its own contacts. The buttons take a press only
+/// when `interactable` (the cursor is free) and `armed` (the prompt has been up a moment).
+pub fn draw_far_ride(ctx: &egui::Context, line: &str, interactable: bool, armed: bool) -> Option<FarRidePress> {
+    use crate::gate_travel::{FAR_RIDE_TITLE, RIDE_ON, STAY};
+    let mut press = None;
+    egui::Window::new(FAR_RIDE_TITLE)
+        .id(egui::Id::new("gate_far_ride"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .order(egui::Order::Foreground)
+        .interactable(interactable)
+        .show(ctx, |ui| {
+            ui.set_min_width(260.0);
+            ui.label(line);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.add_enabled(armed, egui::Button::new(RIDE_ON)).clicked() {
+                    press = Some(FarRidePress::RideOn);
+                }
+                if ui.add_enabled(armed, egui::Button::new(STAY)).clicked() {
+                    press = Some(FarRidePress::Stay);
+                }
+            });
+        });
+    press
+}
+
 /// What the arch window shows, read when it opened and after each change (the lamp reads the household files
 /// and the book: never every frame).
 #[derive(Clone, Debug, PartialEq, Eq)]

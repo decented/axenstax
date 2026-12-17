@@ -137,9 +137,14 @@ impl Invite {
             self.expires_at,
             pct_encode(&self.world_name),
         ));
-        if let Some(a) = self.attestation.as_ref().and_then(compact_attestation) {
-            s.push_str("&a=");
-            s.push_str(&a);
+        if let Some(ev) = self.attestation.as_ref() {
+            match compact_attestation(ev) {
+                Some(a) => {
+                    s.push_str("&a=");
+                    s.push_str(&a);
+                }
+                None => log::warn!("invite: this install's attestation cannot be written in a link; the link goes without it"),
+            }
         }
         s
     }
@@ -226,12 +231,16 @@ impl Invite {
         }
         crate::handover::context::RootContext::new(host_runtime, &host_persona, expires_at, &relays, now)
             .map_err(|_| InviteError::BadField("root context"))?;
-        let attestation = match attestation_field {
-            Some(a) => Some(
-                checked_attestation(&a, &host_persona, &host_runtime, now).ok_or(InviteError::BadField("a"))?,
-            ),
-            None => None,
-        };
+        // Fix round 2 (R1-L5): an `a=` that does not check (a host on a build with other attestation tags, a
+        // swapped key, a forged or lapsed attestation) counts as absent, so the runtime key is then called only
+        // when this player's book already holds it (`runtime_is_bound`). No weaker: anyone can strip `a=`.
+        let attestation = attestation_field.and_then(|a| {
+            let checked = checked_attestation(&a, &host_persona, &host_runtime, now);
+            if checked.is_none() {
+                log::info!("invite: the link's attestation does not check; the runtime key must be known already");
+            }
+            checked
+        });
 
         Ok(Invite {
             host_persona,
@@ -365,16 +374,25 @@ mod tests {
         let mut swapped = inv.clone();
         swapped.host_runtime = nostr::Keys::generate().public_key().to_bytes();
         let swapped_link = link.replace(&hex::encode(inv.host_runtime), &hex::encode(swapped.host_runtime));
-        assert_eq!(Invite::parse(&swapped_link, now), Err(InviteError::BadField("a")));
+        // Fix round 2 (R1-L5): an `a=` that does not check counts as absent, and an unknown runtime key is
+        // then not called.
+        let unchecked = |link: &str, at: u64| {
+            let inv = Invite::parse(link, at).expect("the link parses without its attestation");
+            assert!(inv.attestation.is_none());
+            assert!(!inv.runtime_is_bound(&[]), "an unknown runtime key is not called");
+        };
+        unchecked(&swapped_link, now);
         // The attacker's own attestation of their key, beside the host's npub.
         let other = attested(&nostr::Keys::generate(), &runtime, now);
         let other_a = other.to_link().split("&a=").nth(1).unwrap().to_string();
         let forged = format!("{}&a={other_a}", link.split("&a=").next().unwrap());
-        assert_eq!(Invite::parse(&forged, now), Err(InviteError::BadField("a")));
+        unchecked(&forged, now);
         // An attestation that has run out (the link itself not yet expired).
         let later = now + 91 * 86_400;
         let long = Invite { expires_at: later + 3600, ..inv.clone() };
-        assert_eq!(Invite::parse(&long.to_link(), later), Err(InviteError::BadField("a")));
+        unchecked(&long.to_link(), later);
+        // One this build cannot read (another build's compact form): absent too.
+        unchecked(&format!("{}&a=2.1.2.3.zz", link.split("&a=").next().unwrap()), now);
 
         // A link with no attestation (an older host): bound only by the book's runtime row.
         let bare = Invite { attestation: None, ..inv.clone() };

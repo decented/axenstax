@@ -1783,6 +1783,10 @@ pub(crate) struct GameState {
     /// lobby while the Transit stands; `None` once it arrives, goes back, or is closed (`gate_travel_game`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) crossing: Option<crate::gate_travel::Crossing>,
+    /// Fix round 2 (R1-M3) — a joined client's one "Ride on to <name>?" prompt and its quiet time
+    /// (`gate_travel_game::far_ride_frame`): a ride on leaves only on the player's press.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) far_ride_ask: crate::gate_travel::FarRideAsk,
     /// Tier 3 S12c (fix round 1) — the home line the ride out wrote (its persona's file, the far host and the
     /// row), so the way home checks that world's identity and spends only that row. Read only while the
     /// Transit it was written with stands.
@@ -2729,6 +2733,8 @@ impl GameState {
             transit: None,
             #[cfg(not(target_arch = "wasm32"))]
             crossing: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            far_ride_ask: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             transit_line: None,
             #[cfg(not(target_arch = "wasm32"))]

@@ -2567,7 +2567,8 @@ impl RemoteClient {
     ///
     /// 2026-12 security review: only a ride this client saw is handed on: seat 0 on a cart near that arch's
     /// buffer just now, at an arch packet 83 told with the same tag ([`crate::gate_travel::FarRideWatch`]).
-    /// Any other is dropped, and so is every later one on this connection.
+    /// Any other is dropped; a later real ride on the same connection is still handed on (fix round 2,
+    /// R1-L3). A ride on leaves only on the player's press (`gate_travel::FarRideAsk`).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn take_gate_entered(&mut self, now: web_time::Instant) -> Option<crate::gates_wire::GateEnteredPacket> {
         let packet = self.gate_entered.take()?;
@@ -3705,9 +3706,10 @@ mod tests {
         (Box::new(srv), rc)
     }
 
-    /// 2026-12 security review (gate travel): a packet 84 moves a joined client only for a ride it made. On
-    /// foot, a host's word of a ride is dropped, and so is every later one on that connection; control: a
-    /// fresh connection whose seat was just seen on a cart at the buffer of an arch told with that tag rides.
+    /// 2026-12 security review (gate travel): a packet 84 is handed on only for a ride this client made. On
+    /// foot, a host's word of a ride is dropped; fix round 2 (R1-L3): that miss spends nothing, so a real ride
+    /// later on the same connection is handed on. Control: a fresh connection whose seat was just seen on a
+    /// cart at the buffer of an arch told with that tag rides.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_gate_entered_without_a_ride_does_not_leave() {
@@ -3737,10 +3739,10 @@ mod tests {
         tell(&*srv, &mut rc, tag);
         ride(&*srv, &mut rc, tag);
         assert!(rc.take_gate_entered(now).is_none(), "a joiner on foot is not moved");
-        // The guard is spent: even a real ride later on this connection is not acted on.
+        // R1-L3: the miss spends nothing; a real ride later on this connection is handed on.
         rc.saw_own_cart(at_buffer, now);
         ride(&*srv, &mut rc, tag);
-        assert!(rc.take_gate_entered(now).is_none(), "no second guess on this connection");
+        assert_eq!(rc.take_gate_entered(now).map(|p| p.keystone()), Some(keystone), "a real ride after a miss");
 
         // A cart far from the arch, or a tag the arch was not told with: not believed.
         let (srv, mut rc) = connected_client();

@@ -50,6 +50,36 @@ pub const CHAT_NEEDS_SIGN_IN_LINE: &str = "Chat needs a verified sign-in.";
 pub const CHAT_TOO_FAST_LINE: &str = "You're chatting too fast \u{2014} slow down a moment.";
 /// The system line the world's operator gets on joining without a direct connection.
 pub const OPERATOR_NEEDS_DIRECT_LINE: &str = "Operator tools need a direct connection.";
+/// The 2026-12 security review (D11): the system line a signed-in player gets on joining a server that
+/// keeps a record of visits for longer than [`SESSION_RECORD_MAX_DAYS`] (the number is left out).
+pub const SESSION_RECORD_LONG_LINE: &str = "This server keeps a record of when you join and leave.";
+/// The most days [`session_record_line`] names. A server that keeps its record longer says
+/// [`SESSION_RECORD_LONG_LINE`] instead, so the client's check stays a fixed shape.
+pub const SESSION_RECORD_MAX_DAYS: u32 = 36_500;
+
+/// The system line a signed-in player gets on joining a server that keeps a record of when players join
+/// and leave, for `days` days (D11). The number is the only part a host chooses: a client reads it
+/// back with [`session_record_days`] and shows this build's own copy of the line.
+pub fn session_record_line(days: u32) -> String {
+    if days > SESSION_RECORD_MAX_DAYS {
+        return SESSION_RECORD_LONG_LINE.to_string();
+    }
+    let unit = if days == 1 { "day" } else { "days" };
+    format!("This server keeps a record of when you join and leave, for {days} {unit}.")
+}
+
+/// The number of days in a line that is exactly [`session_record_line`]'s shape (digits only, at most
+/// [`SESSION_RECORD_MAX_DAYS`], no sign, space or leading zero), or `None`.
+pub fn session_record_days(text: &str) -> Option<u32> {
+    let rest = text.strip_prefix("This server keeps a record of when you join and leave, for ")?;
+    let digits = rest.strip_suffix(" days.").or_else(|| rest.strip_suffix(" day."))?;
+    if digits.is_empty() || digits.len() > 5 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let days: u32 = digits.parse().ok()?;
+    // Round trip: the line must be the one this build writes for that number.
+    (days <= SESSION_RECORD_MAX_DAYS && session_record_line(days) == text).then_some(days)
+}
 const INPUT_ID: &str = "engine_chat_input";
 
 pub struct ChatState {

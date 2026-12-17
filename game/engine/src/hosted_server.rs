@@ -476,14 +476,24 @@ const KICK_REASON: &str = "You were removed from this world by its operator.";
 /// (Spec 08 §9.0.1, T-JOIN-RELAY). Normal play is unaffected.
 const OPERATOR_NEEDS_DIRECT_NOTICE: &str = crate::chat_ui::OPERATOR_NEEDS_DIRECT_LINE;
 
+/// Fix round 2 (R1-L6) — the designs this world keeps behind its plaques, as last read
+/// (`plan_build::design_kept_here`), and what they were read from.
+#[cfg(not(target_arch = "wasm32"))]
+struct KeptDesigns {
+    revision: u64,
+    markers: std::collections::BTreeSet<[u8; 32]>,
+    designs: std::collections::BTreeSet<[u8; 32]>,
+}
+
 /// 2026-12 security review (D11): the line a signed-in joiner is sent when this server keeps a session log
 /// (`privacy` `sessions:<days>`); `None` when nothing about the visit is kept (no tracking, or a guest).
 #[cfg(not(target_arch = "wasm32"))]
 fn session_log_notice(level: &crate::privacy::PrivacyLevel, pubkey: Option<[u8; 32]>) -> Option<String> {
     match level {
-        crate::privacy::PrivacyLevel::Sessions { retention_days } if pubkey.is_some() => Some(format!(
-            "This server keeps a record of when you join and leave, for {retention_days} days."
-        )),
+        // One shared template: the client matches this shape and shows its own copy (`chat_rules::game_line`).
+        crate::privacy::PrivacyLevel::Sessions { retention_days } if pubkey.is_some() => {
+            Some(crate::chat_ui::session_record_line(*retention_days))
+        }
         _ => None,
     }
 }
@@ -824,6 +834,11 @@ pub struct HostedServer {
     /// pending captures. In memory only; dropped at release and retired at a handover freeze.
     #[cfg(not(target_arch = "wasm32"))]
     plan_uploads: plan_upload::PlanUploads,
+    /// Fix round 2 (R1-L6) — the design hashes of the Plans this world keeps behind its plaques, with the
+    /// keep's revision they were read at (`plan_build::design_kept_here`): read again only after the keep
+    /// changes (or its bound markers do), not for every refused upload.
+    #[cfg(not(target_arch = "wasm32"))]
+    kept_designs: Option<KeptDesigns>,
     /// Per-slot Great Works window (Tier 3 S9-9, `works_wire`, packet 85): the one open view, the highest
     /// `opening` taken and the offer behind it. Reset wherever `hearth_slots` is.
     work_slots: Vec<crate::works_wire::WorkSlot>,
@@ -1459,6 +1474,8 @@ impl HostedServer {
             plan_bodies: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plan_uploads: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            kept_designs: None,
             work_slots: (0..num_local_players).map(|_| Default::default()).collect(),
             chunk_sync: crate::chunk_push::chunk_sync(),
             verdicts: crate::chunk_verdict::Verdicts::default(),
@@ -5577,6 +5594,14 @@ impl HostedServer {
         tx
     }
 
+    /// Test-only: attach `transport` as a remote, as the accept thread hands one over (fix round 2, R1-M4:
+    /// a slow-draining link).
+    #[cfg(test)]
+    pub(crate) fn attach_test_remote_transport(&mut self, transport: Box<dyn ServerTransport>) {
+        self.current_remote.fetch_add(1, Ordering::Relaxed);
+        self.attach_remote_transport(transport);
+    }
+
     /// Test-only: like [`Self::attach_test_remote`], but the server side of the
     /// transport reports `binding` as its channel binding (stands in for the
     /// QUIC TLS exporter).
@@ -8914,7 +8939,14 @@ impl HostedServer {
                 self.strict_bridge_teardown(i, crate::strict_admission::StrictTeardown::FellBehind, "authoritative action history could not be delivered");
                 continue;
             }
-            for pkt in outbox.drain_packets(&template) {
+            // Fix round 2 (R1-M4) — back-pressure: while the transport holds more than
+            // `TRANSPORT_HOLD_BYTES` unwritten, only the tick's snapshot goes; the queued deltas and
+            // chunk pushes wait for the link, so a slow honest link is paced, never disconnected.
+            let held = self.transports[i]
+                .queued_bytes()
+                .is_some_and(|q| q > crate::state_outbox::TRANSPORT_HOLD_BYTES);
+            let packets = if held { outbox.drain_held(&template) } else { outbox.drain_packets(&template) };
+            for pkt in packets {
                 self.transports[i].send_to_client(&pkt);
             }
             #[cfg(test)]
@@ -12948,7 +12980,7 @@ pub(crate) mod tests {
     #[test]
     fn a_joiner_is_told_when_the_server_keeps_a_session_log() {
         use crate::transport::ClientTransport as _;
-        let told = |tag: &str, level: crate::privacy::PrivacyLevel| -> Vec<String> {
+        let told = |tag: &str, level: crate::privacy::PrivacyLevel| -> Vec<protocol::ChatDeliverPacket> {
             let mut hs = start_room_test_server(tag, 1);
             let dir = std::env::temp_dir().join(format!("axe_d11_{tag}_{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
@@ -12962,19 +12994,40 @@ pub(crate) mod tests {
                 let Some((protocol::PacketType::ChatDeliver, payload)) = protocol::deserialize_header(&pkt) else { continue };
                 let cd: protocol::ChatDeliverPacket = protocol::safe_deserialize(payload).unwrap();
                 if cd.kind == protocol::ChatWireKind::System {
-                    lines.push(cd.text);
+                    lines.push(cd);
                 }
             }
             let _ = std::fs::remove_dir_all(&dir);
             lines
         };
+        // What this build's client shows for those packets: its gate (`Hearing::heard`) and its chat line,
+        // on a screen whose typed chat is off (the notice is the game's, heard at every level).
+        let shown = |tag: &str, packets: &[protocol::ChatDeliverPacket]| -> Vec<String> {
+            use crate::admin::Body;
+            let mut rig = crate::admin::test_rig::Rig::new(tag);
+            let admin = nostr::Keys::generate();
+            rig.claim(&admin).unwrap();
+            let child = nostr::Keys::generate().public_key();
+            rig.add(&admin, Body::Approve { subject: child, contact: None }).unwrap();
+            let off = [crate::capability::Limit::TypedChat].into_iter().collect();
+            rig.add(&admin, Body::Limits { subject: Some(child), off, guests: None }).unwrap();
+            let screen = crate::chat_rules::Screen { owner: Some(child), seats: 1 };
+            let hearing =
+                crate::chat_rules::Hearing::of(rig.store.household(), &screen, vec![], None, crate::admin::test_rig::now());
+            assert_eq!(hearing.level(), crate::comms::CommsLevel::Blocked);
+            packets
+                .iter()
+                .filter_map(|d| hearing.heard(d))
+                .map(|heard| crate::GameState::chat_line_for_delivery(&heard, 0, None).text)
+                .collect()
+        };
         let kept = told("d11-kept", crate::privacy::PrivacyLevel::Sessions { retention_days: 30 });
-        assert!(
-            kept.iter().any(|l| l == "This server keeps a record of when you join and leave, for 30 days."),
-            "{kept:?}"
-        );
+        let line = "This server keeps a record of when you join and leave, for 30 days.";
+        assert!(kept.iter().any(|d| d.text == line), "{kept:?}");
+        let on_screen = shown("d11-kept-client", &kept);
+        assert!(on_screen.iter().any(|l| l == line), "the client shows the notice: {on_screen:?}");
         let none = told("d11-none", crate::privacy::PrivacyLevel::None);
-        assert!(!none.iter().any(|l| l.contains("keeps a record")), "{none:?}");
+        assert!(!none.iter().any(|d| d.text.contains("keeps a record")), "{none:?}");
         assert_eq!(session_log_notice(&crate::privacy::PrivacyLevel::Sessions { retention_days: 7 }, None), None);
     }
 
