@@ -124,6 +124,20 @@ export function isCanonicalBlossomUrl(url, sha256) {
 }
 
 /**
+ * The mirror URLs in the order the event lists them: the `<sha>.AppImage`
+ * form first. The updater names its temporary download file after the first
+ * URL whose last path segment is a safe AppImage filename (and derives one
+ * from the hash when none is), so listing that form first keeps the file
+ * name readable; every URL is still tried and held to the signed hash. Order
+ * is otherwise kept, and repeats are dropped.
+ */
+export function orderReleaseUrls(urls) {
+	const unique = [...new Set(urls)];
+	const named = unique.filter((u) => /\.AppImage$/.test(u));
+	return [...named, ...unique.filter((u) => !named.includes(u))];
+}
+
+/**
  * The unsigned kind-30063 template announcing one AppImage build. Throws on
  * any invalid field — a malformed release event must never reach
  * finalizeEvent. Tag order: d, version, x, size, then one url per mirror.
@@ -190,14 +204,15 @@ export function buildBlossomAuth({ sha256, createdAt }) {
  * "no releases yet" — correct for a channel that has never been announced
  * for real. Returns `{ version, sha256, sizeBytes, urls, createdAt }` or
  * null; anything malformed is silently skipped, same fail-quiet posture
- * Vitark's query-latest.mjs uses.
+ * Vitark's query-latest.mjs uses. `pinnedHex` defaults to the pinned key;
+ * tests pass their own so the signature check is exercised with a test key.
  */
-export function verifyReleaseEvent(ev, verifyEventFn) {
+export function verifyReleaseEvent(ev, verifyEventFn, pinnedHex = RELEASE_PUBKEY_HEX) {
 	if (typeof ev !== 'object' || ev === null) return null;
 	if (ev.kind !== SOFTWARE_RELEASE_KIND) return null;
 	const tags = Array.isArray(ev.tags) ? ev.tags : [];
 	if (tags.find((t) => t[0] === 'd')?.[1] !== RELEASE_CHANNEL) return null;
-	if (!HEX64.test(RELEASE_PUBKEY_HEX) || ev.pubkey !== RELEASE_PUBKEY_HEX) return null;
+	if (!HEX64.test(pinnedHex) || ev.pubkey !== pinnedHex) return null;
 	if (!verifyEventFn(ev)) return null;
 	const version = tags.find((t) => t[0] === 'version')?.[1];
 	const sha256 = tags.find((t) => t[0] === 'x')?.[1];

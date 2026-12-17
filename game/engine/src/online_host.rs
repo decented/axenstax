@@ -187,6 +187,10 @@ struct SeenEvents {
 }
 
 impl SeenEvents {
+    fn contains(&self, id: &EventId) -> bool {
+        self.ids.contains(id)
+    }
+
     /// `true` if this id is new (and is now remembered).
     fn check_and_insert(&mut self, id: EventId) -> bool {
         if !self.ids.insert(id) {
@@ -666,10 +670,19 @@ impl OnlineHost {
                 continue;
             }
             // A four-relay set hands back four copies of one offer. Drop the
-            // repeats before spending a signature check on them.
-            if !self.seen.check_and_insert(ev.id) {
+            // repeats of one already handled. The id does not cover the
+            // signature, so an id is remembered only once its signature holds:
+            // a copy with a broken signature, delivered first, must not have
+            // the genuine copy dropped as its repeat (the 2026-12 security
+            // review).
+            if self.seen.contains(&ev.id) {
                 continue;
             }
+            if !ev.verify_signature() {
+                out.push(HostEvent::Dropped(format!("{:?}", crate::rendezvous::verify::RendezvousError::BadOuterSignature)));
+                continue;
+            }
+            self.seen.check_and_insert(ev.id);
             let verified = match verify_offer(&ev, self.identity.keys(), &mut self.guard, now) {
                 Ok(v) => v,
                 Err(e) => {
@@ -1583,6 +1596,36 @@ pub(crate) mod tests {
                     .any(|e| matches!(e, HostEvent::Admitted { .. })),
                 "the genuine offer must survive the squatter: {events:?}"
             );
+        });
+    }
+
+    /// A relay that forwards the genuine offer with one signature byte
+    /// flipped, ahead of the genuine copy, does not get the genuine one
+    /// dropped as a repeat (the 2026-12 security review).
+    #[test]
+    fn a_bad_signature_copy_does_not_shadow_the_genuine_offer() {
+        rt().block_on(async {
+            let hub = FakeRelayHub::new();
+            let caller = Caller::new();
+            let (mut host, host_runtime) = a_host(
+                &hub,
+                vec![a_contact(caller.persona.public_key().to_bytes(), crate::comms::Tier::Kith)],
+            );
+            let joiner_relay = hub.client();
+            let offer = caller.offer(None, crate::protocol::PROTOCOL_VERSION).await;
+            let genuine = seal_offer(&caller.runtime, &host_runtime.public_key(), &offer).await.unwrap();
+            let mut broken: serde_json::Value = serde_json::from_str(&nostr::JsonUtil::as_json(&genuine)).unwrap();
+            let sig = broken["sig"].as_str().unwrap().to_string();
+            let first = if sig.starts_with('0') { '1' } else { '0' };
+            let flipped = format!("{first}{}", &sig[1..]);
+            broken["sig"] = serde_json::Value::String(flipped);
+            let broken: nostr::Event = nostr::JsonUtil::from_json(broken.to_string()).unwrap();
+            assert_eq!(broken.id, genuine.id);
+            joiner_relay.publish(&broken).unwrap();
+            joiner_relay.publish(&genuine).unwrap();
+            let events = host.poll(NOW, 1, 5);
+            let admits = events.iter().filter(|e| matches!(e, HostEvent::Admitted { .. })).count();
+            assert_eq!(admits, 1, "the genuine copy is admitted: {events:?}");
         });
     }
 

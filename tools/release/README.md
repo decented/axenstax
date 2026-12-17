@@ -132,10 +132,11 @@ installed build some other way, so it is a deliberate, disruptive act.
    - Signs and publishes the kind-30063 event to every release relay, and
      succeeds if **any** relay accepts it.
 
-   `--dry-run` signs and prints the event but touches **no network at
-   all** — no live-version query, no upload, no publish. It still needs a
-   real key file to sign with (see below). Use it to sanity-check the
-   event shape before committing to a real run.
+   `--dry-run` prints the event but touches **no network at all** — no
+   live-version query, no upload, no publish — and never loads the release
+   key: it signs with a throwaway key, so the printed event can never be
+   taken for (or replace) a real release. Use it to sanity-check the event
+   shape before committing to a real run.
    `--force` overrides the monotonicity refusal only — it does not bypass
    the filename/Cargo.toml version check, and it does not bypass the
    Blossom-upload-must-verify check.

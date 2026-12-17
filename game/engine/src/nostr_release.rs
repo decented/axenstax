@@ -83,6 +83,10 @@ const RELEASE_D_TAG: &str = "axenstax-appimage";
 
 const RELEASE_KIND: u16 = 30063;
 
+/// The most `url` tags read from one release event (the first is the primary
+/// location, the rest mirrors).
+const MAX_RELEASE_URLS: usize = 8;
+
 // No relay list of its own: the release feed is read from the player's
 // "Your relays" list (`GraphicsSettings.online_relays`), which defaults to
 // `server_resolve::PUBLIC_DEFAULT_RELAYS`. `tools/release/` publishes to those
@@ -128,57 +132,108 @@ fn parse_release_event(event: &Event, pinned_hex: &str) -> Option<Latest> {
 
     let version = tag_value("version").filter(|v| !v.is_empty())?;
     let sha256 = update_check::normalize_sha256(&tag_value("x")?)?;
-    // First `url` tag wins. The tag is repeatable (mirrors), but nothing
-    // downstream of `Latest` (self_update) fetches more than one URL, so
-    // trying additional mirrors on a failed download is future work, not a
-    // regression here — today's HTTP path only ever carried one URL either.
-    let url = tag_value("url").filter(|v| !v.is_empty())?;
-    let filename = url.rsplit('/').next().filter(|s| !s.is_empty())?.to_string();
-    // `self_update` builds its `.part` path from this name: an unsafe one is
-    // refused outright (no install), even from the signed event.
+    // Every `url` tag is a download location, tried in order, and every one
+    // is held to the signed sha256. The local filename (it only names the
+    // `.part` temp file) is the first URL basename that is a safe AppImage
+    // name, or else one derived from the signed hash, so a first `url` in the
+    // bare Blossom form (`<server>/<sha256>`) no longer drops the release (the
+    // 2026-12 security review).
+    let urls: Vec<String> = event
+        .tags
+        .iter()
+        .filter_map(|t| {
+            let v = t.as_slice();
+            (v.first().map(String::as_str) == Some("url")).then(|| v.get(1).cloned()).flatten()
+        })
+        .filter(|u| !u.is_empty())
+        .take(MAX_RELEASE_URLS)
+        .collect();
+    let (url, mirrors) = urls.split_first()?;
+    let filename = urls
+        .iter()
+        .filter_map(|u| u.rsplit('/').next())
+        .find(|name| update_check::is_valid_appimage_filename(name))
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("axenstax-engine_{}.AppImage", &sha256[..16]));
+    // `self_update` builds its `.part` path from this name: never an unsafe one.
     if !update_check::is_valid_appimage_filename(&filename) {
-        log::warn!("[update] release event names an unsafe AppImage filename; ignoring it");
+        log::warn!("[update] release event gives no safe AppImage filename; ignoring it");
         return None;
     }
+    let (url, mirrors) = (url.clone(), mirrors.to_vec());
 
     Some(Latest {
         version,
-        appimage: Some(AppImageRef { filename, url, sha256, mirrors: Vec::new() }),
+        appimage: Some(AppImageRef { filename, url, sha256, mirrors }),
     })
+}
+
+/// How long one relay has to open its socket and take the subscription. A
+/// relay that accepts TCP and never finishes the TLS or WebSocket handshake
+/// must not hold the update check (the 2026-12 security review).
+const CONNECT_CAP: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long one relay has, after the subscription is sent, to answer it.
+const QUERY_CAP: std::time::Duration = std::time::Duration::from_secs(8);
+/// The whole lookup, every relay at once. Each relay is done well inside it
+/// (`CONNECT_CAP + QUERY_CAP`); this is the backstop that guarantees the HTTPS
+/// manifest check after it always runs.
+const LOOKUP_CAP: std::time::Duration = std::time::Duration::from_secs(15);
+/// The most events kept from one relay. The query asks for 10; a relay that
+/// streams more is cut off there rather than held in memory until the cap.
+const MAX_EVENTS_PER_RELAY: usize = 10;
+/// The largest frame read from a relay. A release event is about 1 KiB.
+const MAX_FRAME: usize = 64 * 1024;
+
+fn socket_config() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+    tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(MAX_FRAME))
+        .max_frame_size(Some(MAX_FRAME))
 }
 
 /// OWNER BOUNDARY (live relay). Open a one-shot subscription on `url` for
 /// kind-30063 events from `pinned_hex` with `d = axenstax-appimage`,
-/// collecting events until EOSE or an 8s cap. `nostr_frames::Frame::Wrap`
-/// is not reused because naming a release event a "wrap" would be misleading.
+/// collecting at most [`MAX_EVENTS_PER_RELAY`] events until EOSE or the
+/// relay's deadline (`CONNECT_CAP + QUERY_CAP` from the start). The connect
+/// and the send share [`CONNECT_CAP`]; a frame over [`MAX_FRAME`] closes the
+/// socket and keeps what came before it. `nostr_frames::Frame::Wrap` is not
+/// reused because naming a release event a "wrap" would be misleading.
 async fn fetch_release_events(url: &str, pinned_hex: &str) -> Result<Vec<Event>, String> {
     use futures_util::{SinkExt, StreamExt};
+    use tokio::time::{Instant, timeout_at};
     use tokio_tungstenite::tungstenite::Message;
 
-    let (ws, _) =
-        tokio_tungstenite::connect_async(url).await.map_err(|e| format!("connect {url}: {e}"))?;
+    let start = Instant::now();
+    let opened = start + CONNECT_CAP;
+    let deadline = opened + QUERY_CAP;
+    let (ws, _) = timeout_at(opened, tokio_tungstenite::connect_async_with_config(url, Some(socket_config()), false))
+        .await
+        .map_err(|_| format!("connect {url}: timed out"))?
+        .map_err(|e| format!("connect {url}: {e}"))?;
     let (mut sink, mut stream) = ws.split();
     let sub_id = "rel";
     let req = serde_json::json!(["REQ", sub_id, {
         "kinds": [RELEASE_KIND],
         "authors": [pinned_hex],
         "#d": [RELEASE_D_TAG],
-        "limit": 10,
+        "limit": MAX_EVENTS_PER_RELAY,
     }])
     .to_string();
-    sink.send(Message::Text(req.into())).await.map_err(|e| format!("send: {e}"))?;
+    timeout_at(opened, sink.send(Message::Text(req.into())))
+        .await
+        .map_err(|_| "send: timed out".to_string())?
+        .map_err(|e| format!("send: {e}"))?;
 
     let mut out = Vec::new();
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(8), async {
-        while let Some(Ok(msg)) = stream.next().await {
+    let _ = timeout_at(deadline, async {
+        while out.len() < MAX_EVENTS_PER_RELAY {
+            let Some(Ok(msg)) = stream.next().await else { break };
             let Message::Text(t) = msg else { continue };
-            let Ok(serde_json::Value::Array(arr)) = serde_json::from_str::<serde_json::Value>(&t)
-            else {
+            let Ok(serde_json::Value::Array(mut arr)) = serde_json::from_str::<serde_json::Value>(&t) else {
                 continue;
             };
             match arr.first().and_then(|x| x.as_str()) {
-                Some("EVENT") if arr.get(1).and_then(|x| x.as_str()) == Some(sub_id) => {
-                    if let Some(Ok(ev)) = arr.get(2).map(|v| serde_json::from_value::<Event>(v.clone())) {
+                Some("EVENT") if arr.get(1).and_then(|x| x.as_str()) == Some(sub_id) && arr.len() > 2 => {
+                    if let Ok(ev) = serde_json::from_value::<Event>(arr.swap_remove(2)) {
                         out.push(ev);
                     }
                 }
@@ -192,21 +247,30 @@ async fn fetch_release_events(url: &str, pinned_hex: &str) -> Result<Vec<Event>,
 }
 
 /// Query every relay in `relays` for the pinned author's release event and
-/// return every event that verifies and is from the pinned author. A relay
-/// serving a stale copy is dealt with by [`choose_release`]. Empty when every
-/// relay is unreachable or nothing verifiable came back.
+/// return every event that verifies and is from the pinned author. The relays
+/// are asked at once, so a slow one adds nothing to the others' time, and the
+/// whole lookup ends by [`LOOKUP_CAP`]. A relay serving a stale copy is dealt
+/// with by [`choose_release`]. Empty when every relay is unreachable or
+/// nothing verifiable came back.
 async fn collect_release_events(pinned_hex: &str, relays: &[String]) -> Vec<Event> {
-    let mut out = Vec::new();
-    for url in relays {
-        let url = url.as_str();
+    let asks = relays.iter().map(|url| async move {
         match fetch_release_events(url, pinned_hex).await {
-            Ok(events) => {
-                out.extend(events.into_iter().filter(|ev| ev.verify().is_ok() && ev.pubkey.to_hex() == pinned_hex));
+            Ok(events) => events,
+            Err(e) => {
+                log::debug!("[update] relay {url} unreachable for release event: {e}");
+                Vec::new()
             }
-            Err(e) => log::debug!("[update] relay {url} unreachable for release event: {e}"),
         }
-    }
-    out
+    });
+    let Ok(answers) = tokio::time::timeout(LOOKUP_CAP, futures_util::future::join_all(asks)).await else {
+        log::debug!("[update] release lookup timed out");
+        return Vec::new();
+    };
+    answers
+        .into_iter()
+        .flatten()
+        .filter(|ev| ev.verify().is_ok() && ev.pubkey.to_hex() == pinned_hex)
+        .collect()
 }
 
 /// The highest verified release seen so far: its version and the event's
@@ -464,13 +528,115 @@ mod tests {
 
 
     #[test]
-    fn an_event_naming_an_unsafe_filename_is_rejected() {
+    fn an_unsafe_url_basename_never_becomes_the_filename() {
         let keys = Keys::generate();
         let pinned = keys.public_key().to_hex();
         for url in ["https://mirror.example/payload.sh", "https://mirror.example/a%2F..%2Fb.AppImage"] {
             let ev = release_event(&keys, "0.3.0", REAL_SHA, url);
-            assert_eq!(parse_release_event(&ev, &pinned), None, "{url}");
+            let r = parse_release_event(&ev, &pinned).and_then(|l| l.appimage).expect("parses");
+            assert!(update_check::is_valid_appimage_filename(&r.filename), "{url}: {}", r.filename);
+            assert!(!url.ends_with(&r.filename), "{url}: the unsafe basename was used");
         }
+    }
+
+    fn release_with_urls(keys: &Keys, urls: &[&str]) -> Event {
+        let mut tags = vec![
+            Tag::parse(["d", RELEASE_D_TAG]).unwrap(),
+            Tag::parse(["version", "0.3.0"]).unwrap(),
+            Tag::parse(["x", REAL_SHA]).unwrap(),
+        ];
+        tags.extend(urls.iter().map(|u| Tag::parse(["url", u]).unwrap()));
+        EventBuilder::new(Kind::Custom(RELEASE_KIND), "").tags(tags).sign_with_keys(keys).unwrap()
+    }
+
+    /// The publisher may list a bare Blossom URL (`<server>/<sha256>`) first:
+    /// the release still parses, every URL is kept in order, and the filename
+    /// comes from the first safe basename.
+    #[test]
+    fn a_bare_first_url_still_parses_and_keeps_every_url() {
+        let keys = Keys::generate();
+        let pinned = keys.public_key().to_hex();
+        let bare = format!("https://blossom.example/{REAL_SHA}");
+        let ext = format!("https://other.example/{REAL_SHA}.AppImage");
+        let ev = release_with_urls(&keys, &[&bare, &ext]);
+        let r = parse_release_event(&ev, &pinned).and_then(|l| l.appimage).expect("parses");
+        assert_eq!(r.url, bare);
+        assert_eq!(r.mirrors, vec![ext]);
+        assert_eq!(r.filename, format!("{REAL_SHA}.AppImage"));
+    }
+
+    #[test]
+    fn an_event_with_only_a_bare_url_gets_a_safe_derived_filename() {
+        let keys = Keys::generate();
+        let pinned = keys.public_key().to_hex();
+        let bare = format!("https://blossom.example/{REAL_SHA}");
+        let r = parse_release_event(&release_with_urls(&keys, &[&bare]), &pinned)
+            .and_then(|l| l.appimage)
+            .expect("parses");
+        assert_eq!(r.url, bare);
+        assert!(r.mirrors.is_empty());
+        assert_eq!(r.filename, format!("axenstax-engine_{}.AppImage", &REAL_SHA[..16]));
+        assert!(update_check::is_valid_appimage_filename(&r.filename));
+    }
+
+    // ---- relay bounds (the 2026-12 security review) ----
+
+    use crate::test_relays::{MockRelay, eose_frame, event_frame};
+    use std::time::{Duration, Instant};
+
+    fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+    }
+
+    /// A relay that accepts TCP and never finishes the handshake neither holds
+    /// the lookup nor hides a good relay listed after it.
+    #[test]
+    fn a_stalled_relay_does_not_hold_the_update_check() {
+        let keys = Keys::generate();
+        let pinned = keys.public_key().to_hex();
+        let ev = release_at(&keys, "0.3.0", 1000);
+        let silent = MockRelay::silent();
+        let good = MockRelay::scripted(Duration::ZERO, move |sub, _| vec![event_frame(sub, &ev), eose_frame(sub)]);
+        let t = Instant::now();
+        let got = block_on(collect_release_events(&pinned, &[silent.url(), good.url()]));
+        assert_eq!(got.len(), 1, "the good relay's event is returned");
+        assert!(t.elapsed() < Duration::from_secs(12), "took {:?}", t.elapsed());
+
+        // The public entry point: a lone silent relay ends in bound, so the
+        // HTTPS manifest check that follows it always runs.
+        let t = Instant::now();
+        assert_eq!(fetch_latest(&[silent.url()]), None);
+        assert!(t.elapsed() < Duration::from_secs(12), "took {:?}", t.elapsed());
+    }
+
+    /// A relay that streams matching events with no EOSE is cut off at ten.
+    #[test]
+    fn a_relay_flood_stops_at_ten_events() {
+        let keys = Keys::generate();
+        let pinned = keys.public_key().to_hex();
+        let ev = release_at(&keys, "0.3.0", 1000);
+        let flood = MockRelay::scripted(Duration::ZERO, move |sub, _| vec![event_frame(sub, &ev); 1000]);
+        let t = Instant::now();
+        let got = block_on(collect_release_events(&pinned, &[flood.url()]));
+        assert_eq!(got.len(), MAX_EVENTS_PER_RELAY);
+        assert!(t.elapsed() < Duration::from_secs(5), "took {:?}", t.elapsed());
+    }
+
+    /// A 1 MiB frame is never read into memory: the socket closes there and
+    /// what came before it is kept.
+    #[test]
+    fn an_oversized_frame_is_not_read() {
+        let keys = Keys::generate();
+        let pinned = keys.public_key().to_hex();
+        let (a, b) = (release_at(&keys, "0.3.0", 1000), release_at(&keys, "0.3.1", 1001));
+        let big = format!("[\"NOTICE\",\"{}\"]", "x".repeat(1024 * 1024));
+        let relay = MockRelay::scripted(Duration::ZERO, move |sub, _| {
+            vec![event_frame(sub, &a), big.clone(), event_frame(sub, &b), eose_frame(sub)]
+        });
+        let t = Instant::now();
+        let got = block_on(collect_release_events(&pinned, &[relay.url()]));
+        assert_eq!(got.len(), 1, "only the event before the oversized frame");
+        assert!(t.elapsed() < Duration::from_secs(5), "took {:?}", t.elapsed());
     }
 
     // ---- high-water mark ----

@@ -285,8 +285,10 @@ fn guest_join_commit(checked: u64, send: &mut dyn FnMut()) -> Result<(), String>
 /// Resolve an `axenstax://<npub>` connect-string to a live endpoint and dial it
 /// (Spec A task 7). OWNER BOUNDARY: the relay lookup needs a live relay. Resolution
 /// runs on a worker thread with its own runtime (matching `native_join_sign_driver`),
-/// but the caller blocks on the result — so the UI pauses up to the ~5s relay
-/// timeout during a join-by-npub. An async "Connecting…" screen is a follow-up.
+/// but the caller blocks on the result — so the UI pauses during a join-by-npub, for at
+/// most `server_resolve_native::RESOLVE_CAP` (10 s, every relay and both lookups; a relay
+/// that never finishes its handshake gives up after 3 s). An async "Connecting…" screen
+/// is a follow-up.
 /// The server is recorded in the local My Servers list once its join proof checks.
 /// `player_relays` is the player's "Your relays" list — discovery reads only
 /// those (never a hidden fallback).

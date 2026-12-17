@@ -222,6 +222,40 @@ const MAX_PENDING_PUBLISH: usize = 8;
 /// the whole worker for the OS timeout.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long one send to one relay may take. Every relay shares the worker's
+/// one task, so a relay that stops reading (its socket fills, and a send never
+/// completes) would otherwise stop the worker reading every other relay. Past
+/// this the socket is dropped and redialled later (the 2026-12 security review).
+const SEND_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The most a relay socket holds unsent. tungstenite's default is unlimited,
+/// and it queues a pong for every ping it reads, so a relay that pings and
+/// never reads would grow it without end. Past this the socket fails.
+const MAX_WRITE_BUFFER: usize = 256 * 1024;
+
+/// The largest frame and message read from a relay. A sealed offer or answer
+/// is a few KiB (`payload::MAX_SEALED_CONTENT` caps its content at 16 KiB);
+/// anything bigger is junk, and reading it would cost memory and a hash on the
+/// game thread. A bigger frame closes the socket.
+const MAX_MESSAGE: usize = 512 * 1024;
+
+/// A relay socket's limits ([`MAX_WRITE_BUFFER`], [`MAX_MESSAGE`]), the same
+/// as the signer link's.
+fn socket_config() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+    tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .write_buffer_size(0)
+        .max_write_buffer_size(MAX_WRITE_BUFFER)
+        .max_message_size(Some(MAX_MESSAGE))
+        .max_frame_size(Some(MAX_MESSAGE))
+}
+
+/// Send one frame to one relay within [`SEND_TIMEOUT`]. `false` means the
+/// socket is no use (an error, or a send that did not complete in time) and
+/// the caller drops it.
+async fn send_bounded(ws: &mut RelaySocket, frame: String) -> bool {
+    matches!(tokio::time::timeout(SEND_TIMEOUT, ws.send(Message::Text(frame.into()))).await, Ok(Ok(())))
+}
+
 /// Backoff ceiling for a relay that will not come up.
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
@@ -452,7 +486,10 @@ async fn relay_worker(
             let url = urls[i].clone();
             let tx = dial_tx.clone();
             tokio::spawn(async move {
-                let r = tokio::time::timeout(DIAL_TIMEOUT, tokio_tungstenite::connect_async(url))
+                let r = tokio::time::timeout(
+                    DIAL_TIMEOUT,
+                    tokio_tungstenite::connect_async_with_config(url, Some(socket_config()), false),
+                )
                     .await
                     .map_err(|_| "timed out".to_string())
                     .and_then(|r| r.map_err(|e| e.to_string()))
@@ -465,9 +502,13 @@ async fn relay_worker(
             match dial {
                 Ok(mut ws) => {
                     log::info!("[rendezvous] connected {}", urls[i]);
-                    if let Some((kind, p)) = standing.clone() {
-                        let _ =
-                            ws.send(Message::Text(req_frame(SUB_ID, kind, &p, sub_since()).into())).await;
+                    if let Some((kind, p)) = standing.clone()
+                        && !send_bounded(&mut ws, req_frame(SUB_ID, kind, &p, sub_since())).await
+                    {
+                        log::warn!("[rendezvous] {} did not take the subscription", urls[i]);
+                        next_try[i] = std::time::Instant::now() + backoff[i];
+                        backoff[i] = (backoff[i] * 2).min(MAX_BACKOFF);
+                        continue;
                     }
                     sockets[i] = Some(ws);
                     connected_at[i] = Some(std::time::Instant::now());
@@ -492,8 +533,12 @@ async fn relay_worker(
                 Cmd::Subscribe { kind, p } => {
                     standing = Some((kind, p.clone()));
                     let frame = req_frame(SUB_ID, kind, &p, sub_since());
-                    for ws in sockets.iter_mut().flatten() {
-                        let _ = ws.send(Message::Text(frame.clone().into())).await;
+                    for i in 0..n {
+                        let Some(ws) = sockets[i].as_mut() else { continue };
+                        if !send_bounded(ws, frame.clone()).await {
+                            log::warn!("[rendezvous] {} stopped taking frames; dropping it", urls[i]);
+                            drop_socket(i, &mut sockets, &mut connected_at, &mut next_try, &mut backoff);
+                        }
                     }
                 }
                 Cmd::Publish(ev) => {
@@ -515,13 +560,16 @@ async fn relay_worker(
         //     loses handshakes.
         if !pending.is_empty() {
             for p in pending.iter_mut() {
-                for (i, socket) in sockets.iter_mut().enumerate() {
+                for i in 0..n {
                     if p.sent[i] {
                         continue;
                     }
-                    let Some(ws) = socket.as_mut() else { continue };
-                    if ws.send(Message::Text(p.frame.clone().into())).await.is_ok() {
+                    let Some(ws) = sockets[i].as_mut() else { continue };
+                    if send_bounded(ws, p.frame.clone()).await {
                         p.sent[i] = true;
+                    } else {
+                        log::warn!("[rendezvous] {} stopped taking frames; dropping it", urls[i]);
+                        drop_socket(i, &mut sockets, &mut connected_at, &mut next_try, &mut backoff);
                     }
                 }
             }
@@ -583,9 +631,25 @@ async fn relay_worker(
     }
 
     for ws in sockets.iter_mut().flatten() {
-        let _ = ws.close(None).await;
+        let _ = tokio::time::timeout(SEND_TIMEOUT, ws.close(None)).await;
     }
     log::info!("[rendezvous] relay worker stopped");
+}
+
+/// Put down relay `i`'s socket after a send failed or stalled, and schedule
+/// its redial with a grown backoff (a relay that stops reading is not one to
+/// hammer).
+fn drop_socket(
+    i: usize,
+    sockets: &mut [Option<RelaySocket>],
+    connected_at: &mut [Option<std::time::Instant>],
+    next_try: &mut [std::time::Instant],
+    backoff: &mut [Duration],
+) {
+    sockets[i] = None;
+    connected_at[i] = None;
+    next_try[i] = std::time::Instant::now() + backoff[i];
+    backoff[i] = (backoff[i] * 2).min(MAX_BACKOFF);
 }
 
 #[cfg(test)]
@@ -1116,6 +1180,56 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(relay.state.lock().unwrap().seen.len(), frames_before);
         assert_eq!(relay.accepted.load(Ordering::Relaxed), 1);
+    }
+
+    /// A relay that stops reading must not stall the worker's one task: a
+    /// send to it gives up after `SEND_TIMEOUT`, and a good relay's event
+    /// still reaches the consumer (the 2026-12 security review). On loopback
+    /// the sender's socket buffer grows past what this sends, so this did not
+    /// stall before the bound either: it pins the behaviour, it does not
+    /// reproduce the stall.
+    #[test]
+    fn a_relay_that_never_reads_does_not_stall_the_others() {
+        use crate::test_relays::{MockRelay, event_frame};
+        let ev = rt().block_on(async {
+            addressed_to(&Keys::generate(), &Keys::generate().public_key(), 20900).await
+        });
+        let wanted = ev.id;
+        let stuck = MockRelay::never_reads();
+        let good = MockRelay::scripted(Duration::from_secs(3), move |sub, _| vec![event_frame(sub, &ev)]);
+        let m = MultiRelay::start(vec![stuck.url(), good.url()]);
+        m.subscribe(20900, &"ab".repeat(32)).unwrap();
+        // Enough to fill the stuck relay's socket buffers several times over.
+        let big = rt().block_on(async {
+            EventBuilder::new(Kind::Custom(20900), "x".repeat(120 * 1024)).sign(&Keys::generate()).await.unwrap()
+        });
+        for _ in 0..MAX_PENDING_PUBLISH {
+            m.publish(&big).unwrap();
+        }
+        let started = std::time::Instant::now();
+        let mut got = None;
+        while started.elapsed() < Duration::from_secs(10) && got.is_none() {
+            got = m.try_recv();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(got.map(|e| e.id), Some(wanted), "the good relay's event arrived within 10 s");
+    }
+
+    /// A frame over `MAX_MESSAGE` closes that socket: nothing from it is parsed
+    /// or queued.
+    #[test]
+    fn an_oversized_event_frame_is_refused() {
+        use crate::test_relays::{MockRelay, event_frame};
+        let big = rt().block_on(async {
+            addressed_to(&Keys::generate(), &Keys::generate().public_key(), 20900).await
+        });
+        let mut big = big;
+        big.content = "x".repeat(1024 * 1024);
+        let relay = MockRelay::scripted(Duration::ZERO, move |sub, _| vec![event_frame(sub, &big)]);
+        let m = MultiRelay::start(vec![relay.url()]);
+        m.subscribe(20900, &"ab".repeat(32)).unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(m.try_recv().is_none(), "an oversized frame reached the queue");
     }
 
     /// OWNER BOUNDARY (live relay) — needs network, not run in CI.

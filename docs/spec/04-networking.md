@@ -431,7 +431,27 @@ runtime-key and `p`-tagged to the recipient:
 Verification, in order: outer signature; kind + decrypt + parse + `v == 1`;
 attestation valid, `role=player`, and naming **the outer signer**; the payload's
 `persona` equal to the attestation's signer; `sent_at` within ±120 s; `session`
-unseen. Any failure is a silent drop.
+unseen. Any failure is a silent drop. Since the 2026-12 security review: sealed
+content over 16 KiB (`payload::MAX_SEALED_CONTENT`) is refused before it is
+decrypted, and a `session` that is not exactly 32 lower-case hex characters (what
+`new_session_id` makes) is refused before the replay guard remembers it, for
+offers and answers alike. The host remembers an event id for its repeat filter
+only once the event's signature holds, so a copy with a broken signature,
+delivered first by one relay, cannot have the genuine copy dropped as a repeat.
+
+**Relay sockets (2026-12 security review).** The rendezvous worker keeps one
+socket per relay on one task. Each socket reads frames of at most 512 KiB and
+holds at most 256 KiB unsent; every send to a relay must finish within 2 s, or
+that socket is dropped and redialled with a growing backoff, so one relay that
+stops reading cannot stop the others being read. The QR pairing wait
+(`signet-nip46-client`) treats a refusal as non-final: anyone who can see the
+app's `#p` filter can send one, so the wait goes on until the signer echoes the
+secret or the timeout, which then reports the last refusal seen. A handover
+continuation lookup skips a relay that runs into a limit of its own (more than
+16 candidates, more than its 512 KiB share of the operation's 4 MiB, an oversized
+frame) and keeps the others' answers. Join by operator npub
+(`server_resolve_native`) gives each relay 3 s to connect and 5 s per query,
+keeps at most 32 events a query, and ends the whole resolve by 10 s.
 
 **Admission.** Contacts at Kin or Kith are admitted. A 16-byte invite bearer lets
 one person into this hosted world until it expires: the first persona admitted with
@@ -516,8 +536,9 @@ removal likewise run off-thread against a pure schedule (retry 300 s, renew
 3600 s, lease 7200 s). Both sides send 3 `AXNS-PUNCH` datagrams per candidate
 100 ms apart, then the joiner races QUIC connects across all candidates
 staggered 150 ms, first ALPN completion wins, 8 s deadline. **At most 8 of a
-peer's candidate addresses are ever acted on** (`nat::candidates::parse_addrs`)
-on both sides: the list arrives inside somebody else's ciphertext and both sides
+peer's candidate addresses are ever acted on** (`nat::candidates::parse_addrs`),
+and never an unspecified, multicast or IPv4 broadcast address or port 0 (2026-12
+security review), on both sides: the list arrives inside somebody else's ciphertext and both sides
 send packets to every address in it, so an uncapped list would make either
 machine a packet reflector. The STUN read loop carries an overall 1500 ms
 deadline as well as a per-read timeout, so a continuous flood of junk cannot

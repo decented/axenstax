@@ -97,12 +97,26 @@ pub const MAX_CANDIDATE_ADDRS: usize = 8;
 
 /// The dialable addresses, in order, at most [`MAX_CANDIDATE_ADDRS`] of them.
 /// Unparseable entries are skipped — one garbled candidate must not cost the
-/// peer the rest.
+/// peer the rest. So are addresses no peer can be at: unspecified, multicast,
+/// the IPv4 limited broadcast, and port 0, so a peer cannot aim this machine's
+/// punches at a whole network segment (the 2026-12 security review).
 pub fn parse_addrs(list: &[Candidate]) -> Vec<SocketAddr> {
     list.iter()
         .filter_map(|c| c.addr.parse::<SocketAddr>().ok())
+        .filter(is_routable_target)
         .take(MAX_CANDIDATE_ADDRS)
         .collect()
+}
+
+/// False for an address no single peer can be listening at.
+fn is_routable_target(addr: &SocketAddr) -> bool {
+    if addr.port() == 0 {
+        return false;
+    }
+    match addr.ip().to_canonical() {
+        IpAddr::V4(v4) => !(v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast()),
+        IpAddr::V6(v6) => !(v6.is_unspecified() || v6.is_multicast()),
+    }
 }
 
 /// This machine's outbound IPv4, found by the routing-table trick: `connect` a
@@ -307,6 +321,25 @@ mod tests {
         assert!(reachable_beyond_lan(&[c("v6", "[2001:db8::1]:7700")]));
         assert!(reachable_beyond_lan(&[c("upnp", "198.51.100.7:7700")]));
         assert!(reachable_beyond_lan(&[c("stun", "203.0.113.9:41234")]));
+    }
+
+    #[test]
+    fn parse_addrs_drops_unroutable_targets() {
+        let list: Vec<Candidate> = [
+            "224.0.0.1:1900",
+            "255.255.255.255:9",
+            "0.0.0.0:7",
+            "1.2.3.4:0",
+            "[ff02::1]:7",
+            "[::]:7",
+            "[::ffff:224.0.0.1]:7",
+        ]
+        .iter()
+        .map(|a| Candidate { kind: "lan".into(), addr: a.to_string() })
+        .collect();
+        assert!(parse_addrs(&list).is_empty(), "{:?}", parse_addrs(&list));
+        let ok = [Candidate { kind: "lan".into(), addr: "1.2.3.4:7700".into() }];
+        assert_eq!(parse_addrs(&ok).len(), 1);
     }
 
     #[test]

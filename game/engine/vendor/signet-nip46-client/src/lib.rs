@@ -531,6 +531,40 @@ fn accept_connect_event(
     }
 }
 
+/// What the pairing wait has seen so far. A refusal is remembered, never final:
+/// a `connect` reply is accepted from any author (we do not know the signer's key
+/// yet), and the relay operator sees our app key in the `#p` filter, so anyone
+/// could send a refusal and end every pairing attempt on every relay. Only an
+/// exact echo of our secret ends the wait early; a refusal seen meanwhile is what
+/// the timeout reports (the 2026-12 security review).
+#[derive(Default)]
+struct ConnectWait {
+    refusal: Option<String>,
+}
+
+impl ConnectWait {
+    /// `Some(signer)` once a reply echoes our secret.
+    fn feed(&mut self, event: &Event, app_keys: &Keys, secret: &str) -> Option<PublicKey> {
+        match accept_connect_event(event, app_keys, secret)? {
+            Ok(remote) => Some(remote),
+            Err(refusal) => {
+                // Unauthenticated text: short, printable, on one line.
+                let clean: String = refusal.chars().filter(|c| !c.is_control()).take(120).collect();
+                self.refusal = Some(clean);
+                None
+            }
+        }
+    }
+
+    /// The error at the timeout: the last refusal seen, if any.
+    fn timed_out(&self) -> Error {
+        match &self.refusal {
+            Some(refusal) => Error::Signer(format!("signer refused the pairing: {refusal}")),
+            None => Error::Signer("timed out waiting for the signer to scan and approve".to_string()),
+        }
+    }
+}
+
 /// Shuts the handshake's relay pool down even if the handshake future is dropped
 /// mid-wait (caller cancelled / runtime tearing down the task).
 struct PoolGuard(Option<RelayPool>);
@@ -572,18 +606,13 @@ async fn await_nostrconnect_handshake(
             .await
             .map_err(|e| Error::Connect(e.to_string()))?;
 
+        let mut seen = ConnectWait::default();
         let wait = async {
             loop {
                 match notifications.recv().await {
                     Ok(RelayPoolNotification::Event { event, .. }) => {
-                        match accept_connect_event(&event, app_keys, secret) {
-                            Some(Ok(remote)) => return Ok(remote),
-                            Some(Err(refusal)) => {
-                                return Err(Error::Signer(format!(
-                                    "signer refused the pairing: {refusal}"
-                                )))
-                            }
-                            None => {}
+                        if let Some(remote) = seen.feed(&event, app_keys, secret) {
+                            return Ok(remote);
                         }
                     }
                     Ok(_) | Err(RecvError::Lagged(_)) => continue,
@@ -595,9 +624,8 @@ async fn await_nostrconnect_handshake(
                 }
             }
         };
-        tokio::time::timeout(timeout, wait).await.map_err(|_| {
-            Error::Signer("timed out waiting for the signer to scan and approve".to_string())
-        })?
+        let waited = tokio::time::timeout(timeout, wait).await;
+        waited.unwrap_or_else(|_| Err(seen.timed_out()))
     }
     .await;
     // Normal completion: shut down inline (the guard only covers a dropped future).
@@ -855,6 +883,33 @@ mod tests {
             &format!(r#"{{"id":"r","result":"{secret}","error":"denied"}}"#),
         );
         assert_eq!(accept_connect_event(&ev, &app, secret), Some(Err("denied".to_string())));
+    }
+
+    /// A refusal from a key that is not our signer (anyone who sees our `#p`
+    /// filter can send one) does not end the wait; the genuine reply that
+    /// follows still pairs (the 2026-12 security review).
+    #[test]
+    fn an_unrelated_refusal_does_not_end_the_wait() {
+        let app = Keys::generate();
+        let (stranger, signer) = (Keys::generate(), Keys::generate());
+        let secret = "0123456789abcdef0123456789abcdef";
+        let refusal = reply_event(&stranger, &app.public_key(), r#"{"id":"x","error":"denied"}"#);
+        let genuine = reply_event(&signer, &app.public_key(), &format!(r#"{{"id":"r","result":"{secret}"}}"#));
+        let mut wait = ConnectWait::default();
+        assert_eq!(wait.feed(&refusal, &app, secret), None, "a refusal is not final");
+        assert_eq!(wait.feed(&genuine, &app, secret), Some(signer.public_key()));
+    }
+
+    /// With no genuine reply, the timeout reports the refusal it saw.
+    #[test]
+    fn a_refusal_is_what_the_timeout_reports() {
+        let app = Keys::generate();
+        let secret = "0123456789abcdef0123456789abcdef";
+        let mut wait = ConnectWait::default();
+        assert!(matches!(wait.timed_out(), Error::Signer(m) if m.starts_with("timed out")));
+        let refusal = reply_event(&Keys::generate(), &app.public_key(), r#"{"id":"x","error":"no\nthanks"}"#);
+        assert_eq!(wait.feed(&refusal, &app, secret), None);
+        assert!(matches!(wait.timed_out(), Error::Signer(m) if m == "signer refused the pairing: nothanks"));
     }
 
     #[test]

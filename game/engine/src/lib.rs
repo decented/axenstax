@@ -821,6 +821,10 @@ mod test_harness;
 mod test_integration;
 #[cfg(test)]
 mod tick_laps;
+// Misbehaving loopback relays for the relay-socket bounds (2026-12 security review).
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod test_relays;
 // Tier 3 S10a (decision 11): the web build has no network join (reads the engine's own source).
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]

@@ -25,8 +25,19 @@ pub struct Budget {
     seen: BTreeSet<Hash>,
     hops: u8,
     relays: BTreeMap<String, usize>,
+    /// Bytes each relay has sent, against its own [`RELAY_BYTES`] share, so one
+    /// relay that floods cannot use up the others' part of the whole-operation
+    /// total (the 2026-12 security review).
+    relay_bytes: BTreeMap<String, usize>,
     root: Option<Hash>,
 }
+
+/// The whole operation's byte total.
+const TOTAL_BYTES: usize = 4 * 1024 * 1024;
+/// One relay's share of [`TOTAL_BYTES`]: the total split over the most relays
+/// an operation may use (8), so the total is never what stops an honest relay.
+/// It is also 16 candidates of one full frame each.
+pub(crate) const RELAY_BYTES: usize = TOTAL_BYTES / 8;
 impl Default for Budget {
     fn default() -> Self {
         Self::new()
@@ -41,6 +52,7 @@ impl Budget {
             seen: BTreeSet::new(),
             hops: 0,
             relays: BTreeMap::new(),
+            relay_bytes: BTreeMap::new(),
             root: None,
         }
     }
@@ -73,13 +85,22 @@ impl Budget {
             .bytes
             .checked_add(n)
             .ok_or(Error::Limit("lookup bytes"))?;
-        if self.bytes > 4 * 1024 * 1024 {
+        if self.bytes > TOTAL_BYTES {
             return Err(Error::Limit("lookup bytes"));
         }
         if n > super::RELAY_FRAME_LIMIT {
             return Err(Error::Limit("relay frame"));
         }
         Ok(())
+    }
+    /// [`Budget::charge_frame`], and `url`'s own share ([`RELAY_BYTES`]).
+    fn charge_relay_frame(&mut self, url: &str, n: usize) -> Result<()> {
+        let used = self.relay_bytes.entry(url.to_owned()).or_default();
+        *used = used.saturating_add(n);
+        if *used > RELAY_BYTES {
+            return Err(Error::Limit("relay bytes"));
+        }
+        self.charge_frame(n)
     }
     fn authorise_relay(&mut self, url: &str, root: &RootContext) -> Result<()> {
         self.check()?;
@@ -295,7 +316,7 @@ async fn lookup_inner(
             let Some(Ok(msg)) = msg else {
                 return Err(Error::Io);
             };
-            budget.charge_frame(msg.len())?;
+            budget.charge_relay_frame(url, msg.len())?;
             let Message::Text(text) = msg else { continue };
             match parse(&text, &id) {
                 Frame::Event(ev) => {

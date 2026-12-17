@@ -214,6 +214,44 @@ fn handover_original_invitation_resolves_handback_and_later_epoch_without_cache(
     });
 }
 
+/// A relay named in an invite that sends more candidates than one relay may,
+/// or more bytes than its share, is skipped: the lookup keeps the other
+/// relays' answer instead of failing every join by that invite (the 2026-12
+/// security review).
+#[test]
+fn one_relay_over_its_candidate_share_is_skipped() {
+    use crate::test_relays::{MockRelay, eose_frame};
+    runtime().block_on(async {
+        let f = Fixture::new().await;
+        let flooder = MockRelay::scripted(std::time::Duration::ZERO, |sub, _| {
+            let mut frames: Vec<String> = (0..17).map(|_| format!("[\"EVENT\",\"{sub}\",{{}}]")).collect();
+            frames.push(eose_frame(sub));
+            frames
+        });
+        let byte_flooder = MockRelay::scripted(std::time::Duration::ZERO, |sub, _| {
+            let junk = format!("[\"NOTICE\",\"{}\"]", "x".repeat(30 * 1024));
+            // More than the whole operation's 4 MiB, from this one relay.
+            let mut frames = vec![junk; 4 * 1024 * 1024 / (30 * 1024) + 2];
+            frames.push(eose_frame(sub));
+            frames
+        });
+        for bad in [&flooder, &byte_flooder] {
+            let root = RootContext::new(
+                f.actors[0].runtime.public_key().to_bytes(),
+                &f.actors[0].persona.public_key().to_bech32().unwrap(),
+                900,
+                &[bad.url(), f.relay.url()],
+                100,
+            )
+            .unwrap();
+            let resolved = lookup(root, Bearer::new([1; 16]), None, 100, &AtomicBool::new(false))
+                .await
+                .expect("the other relay's answer stands");
+            assert_eq!(resolved.authority().unwrap().epoch(), 0, "no successor");
+        }
+    });
+}
+
 #[test]
 fn handover_original_invitation_prepared_only_cannot_route_and_known_commit_cannot_roll_back() {
     runtime().block_on(async {

@@ -116,6 +116,35 @@ fn the_work_view_goes_only_to_the_asker() {
     }
 }
 
+/// A second joined client standing as close as the asker hears nothing of the
+/// asker's Work view, and the asker's plaque reply carries none of the Work's
+/// persons, neither as an npub nor as the raw 32-byte key (the 2026-12 security
+/// review).
+#[test]
+fn the_work_view_never_reaches_a_second_joiner() {
+    for mode in modes() {
+        let (mut j, plaque) = rig(&format!("wv-second-{mode:?}"), mode);
+        let (mut other, _) = super::c3d_door_tests::second_guest(&mut j.hs);
+        let before = other.work_replies_seen();
+        for target in [WorkTarget::Stone(STONE), WorkTarget::Plaque(plaque)] {
+            j.rc.open_work(target);
+            for _ in 0..3 {
+                j.pump();
+                other.poll();
+            }
+            assert!(j.rc.work_body().is_some(), "{mode:?}: the asker has its {target:?} body");
+            let bytes = bincode::serialize(j.rc.work_body().unwrap()).unwrap();
+            for n in [1u8, 2] {
+                let npub = testing::npub(n);
+                assert!(!bytes.windows(npub.len()).any(|w| w == npub.as_bytes()), "{mode:?}: person {n}'s npub was sent");
+                assert!(!bytes.windows(32).any(|w| w == [n; 32]), "{mode:?}: person {n}'s raw key was sent");
+            }
+        }
+        assert_eq!(other.work_replies_seen(), before, "{mode:?}: the second joiner was sent a Work reply");
+        assert!(other.work_body().is_none(), "{mode:?}: the second joiner holds no Work body");
+    }
+}
+
 #[test]
 fn work_view_refresh_is_bounded_per_seat_on_the_wire() {
     let (mut j, _) = rig("wv-refresh", InventoryMode::Mirror);
