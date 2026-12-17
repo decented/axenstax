@@ -481,9 +481,10 @@ const OPERATOR_NEEDS_DIRECT_NOTICE: &str = crate::chat_ui::OPERATOR_NEEDS_DIRECT
 #[cfg(not(target_arch = "wasm32"))]
 fn session_log_notice(level: &crate::privacy::PrivacyLevel, pubkey: Option<[u8; 32]>) -> Option<String> {
     match level {
-        crate::privacy::PrivacyLevel::Sessions { retention_days } if pubkey.is_some() => Some(format!(
-            "This server keeps a record of when you join and leave, for {retention_days} days."
-        )),
+        // One shared template: the client matches this shape and shows its own copy (`chat_rules::game_line`).
+        crate::privacy::PrivacyLevel::Sessions { retention_days } if pubkey.is_some() => {
+            Some(crate::chat_ui::session_record_line(*retention_days))
+        }
         _ => None,
     }
 }
@@ -12948,7 +12949,7 @@ pub(crate) mod tests {
     #[test]
     fn a_joiner_is_told_when_the_server_keeps_a_session_log() {
         use crate::transport::ClientTransport as _;
-        let told = |tag: &str, level: crate::privacy::PrivacyLevel| -> Vec<String> {
+        let told = |tag: &str, level: crate::privacy::PrivacyLevel| -> Vec<protocol::ChatDeliverPacket> {
             let mut hs = start_room_test_server(tag, 1);
             let dir = std::env::temp_dir().join(format!("axe_d11_{tag}_{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
@@ -12962,19 +12963,40 @@ pub(crate) mod tests {
                 let Some((protocol::PacketType::ChatDeliver, payload)) = protocol::deserialize_header(&pkt) else { continue };
                 let cd: protocol::ChatDeliverPacket = protocol::safe_deserialize(payload).unwrap();
                 if cd.kind == protocol::ChatWireKind::System {
-                    lines.push(cd.text);
+                    lines.push(cd);
                 }
             }
             let _ = std::fs::remove_dir_all(&dir);
             lines
         };
+        // What this build's client shows for those packets: its gate (`Hearing::heard`) and its chat line,
+        // on a screen whose typed chat is off (the notice is the game's, heard at every level).
+        let shown = |tag: &str, packets: &[protocol::ChatDeliverPacket]| -> Vec<String> {
+            use crate::admin::Body;
+            let mut rig = crate::admin::test_rig::Rig::new(tag);
+            let admin = nostr::Keys::generate();
+            rig.claim(&admin).unwrap();
+            let child = nostr::Keys::generate().public_key();
+            rig.add(&admin, Body::Approve { subject: child, contact: None }).unwrap();
+            let off = [crate::capability::Limit::TypedChat].into_iter().collect();
+            rig.add(&admin, Body::Limits { subject: Some(child), off, guests: None }).unwrap();
+            let screen = crate::chat_rules::Screen { owner: Some(child), seats: 1 };
+            let hearing =
+                crate::chat_rules::Hearing::of(rig.store.household(), &screen, vec![], None, crate::admin::test_rig::now());
+            assert_eq!(hearing.level(), crate::comms::CommsLevel::Blocked);
+            packets
+                .iter()
+                .filter_map(|d| hearing.heard(d))
+                .map(|heard| crate::GameState::chat_line_for_delivery(&heard, 0, None).text)
+                .collect()
+        };
         let kept = told("d11-kept", crate::privacy::PrivacyLevel::Sessions { retention_days: 30 });
-        assert!(
-            kept.iter().any(|l| l == "This server keeps a record of when you join and leave, for 30 days."),
-            "{kept:?}"
-        );
+        let line = "This server keeps a record of when you join and leave, for 30 days.";
+        assert!(kept.iter().any(|d| d.text == line), "{kept:?}");
+        let on_screen = shown("d11-kept-client", &kept);
+        assert!(on_screen.iter().any(|l| l == line), "the client shows the notice: {on_screen:?}");
         let none = told("d11-none", crate::privacy::PrivacyLevel::None);
-        assert!(!none.iter().any(|l| l.contains("keeps a record")), "{none:?}");
+        assert!(!none.iter().any(|d| d.text.contains("keeps a record")), "{none:?}");
         assert_eq!(session_log_notice(&crate::privacy::PrivacyLevel::Sessions { retention_days: 7 }, None), None);
     }
 

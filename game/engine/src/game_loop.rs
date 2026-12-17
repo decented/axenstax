@@ -27997,7 +27997,7 @@ impl super::GameState {
         look_alike: Option<&str>,
     ) -> crate::commands::ChatLine {
         match heard {
-            crate::chat_rules::Heard::Game(words) => crate::commands::ChatLine::system(*words, tick),
+            crate::chat_rules::Heard::Game(words) => crate::commands::ChatLine::system(words.clone(), tick),
             crate::chat_rules::Heard::Said { room, name, text, copied, .. } => {
                 let said = format!("{}: {}", crate::look_alike::with_note(name, look_alike), text);
                 if *room {

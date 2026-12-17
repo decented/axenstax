@@ -363,7 +363,7 @@ fn a_blocked_screen_drops_a_free_text_system_line() {
         crate::chat_ui::OPERATOR_NEEDS_DIRECT_LINE,
         crate::comms::ChatReject::TooLong.message(),
     ] {
-        assert_eq!(blocked.heard(&system(words)), Some(Heard::Game(words)), "{words}");
+        assert_eq!(blocked.heard(&system(words)), Some(Heard::Game(words.into())), "{words}");
     }
     // A known line with anything added is not the game's.
     assert_eq!(blocked.heard(&system(&format!("{} Meet me.", crate::chat_ui::ROOM_ATTACHED_LINE))), None);
@@ -415,4 +415,43 @@ fn a_delivered_line_with_a_control_character_is_dropped() {
     assert!(hearing.heard(&delivery(ChatWireKind::Player, Some(kin), "Friend", "hi", false)).is_some(), "control");
     assert_eq!(hearing.heard(&delivery(ChatWireKind::Player, Some(kin), "Friend", "hi\n[1] said x", false)), None);
     assert_eq!(hearing.heard(&delivery(ChatWireKind::Player, Some(kin), "Friend", "   ", false)), None);
+}
+
+/// The 2026-12 security review (D11 after the merge): the visit-record notice has one number the host
+/// chooses. Its shape is matched, the number is bounded, and the screen shows this build's own words.
+#[test]
+fn the_visit_record_notice_is_shown_by_its_shape_and_nothing_else_gets_through() {
+    use crate::chat_ui::{session_record_days, session_record_line, SESSION_RECORD_LONG_LINE, SESSION_RECORD_MAX_DAYS};
+    let mut h = administered("d11-shape");
+    let child = h.child;
+    h.limit(Some(child), &[Limit::TypedChat]);
+    let blocked = h.hearing(one(child), vec![]);
+    assert_eq!(blocked.level(), CommsLevel::Blocked);
+    for days in [0, 1, 7, 30, 365, SESSION_RECORD_MAX_DAYS] {
+        let words = session_record_line(days);
+        assert_eq!(session_record_days(&words), Some(days));
+        assert_eq!(blocked.heard(&system(&words)), Some(Heard::Game(words.clone().into())), "{words}");
+    }
+    assert_eq!(session_record_line(1), "This server keeps a record of when you join and leave, for 1 day.");
+    assert_eq!(session_record_line(SESSION_RECORD_MAX_DAYS + 1), SESSION_RECORD_LONG_LINE);
+    assert_eq!(blocked.heard(&system(SESSION_RECORD_LONG_LINE)), Some(Heard::Game(SESSION_RECORD_LONG_LINE.into())));
+    let base = "This server keeps a record of when you join and leave, for ";
+    for bad in [
+        format!("{base}36501 days."),
+        format!("{base}99999 days."),
+        format!("{base}007 days."),
+        format!("{base}+7 days."),
+        format!("{base} 7 days."),
+        format!("{base}7days."),
+        format!("{base}7 days. Meet me at spawn."),
+        format!("{base}meet me days."),
+        format!("{base}1 days."),
+        format!("{base}2 day."),
+        format!("{base}\u{0663} days."),
+        format!("{base}4294967296 days."),
+        format!("{base} days."),
+    ] {
+        assert_eq!(session_record_days(&bad), None, "{bad}");
+        assert_eq!(blocked.heard(&system(&bad)), None, "{bad}");
+    }
 }
