@@ -123,10 +123,14 @@ impl SessionLog {
         self.sessions.retain(|s| s.npub != npub);
     }
 
-    /// Erase the whole session log.
-    #[allow(dead_code)] // session-log reset for the console; only the tests call it today
+    /// Erase the whole session log (a purge, or the privacy level turned to `none`).
     pub fn clear(&mut self) {
         self.sessions.clear();
+    }
+
+    /// Whether the log holds no session.
+    pub fn is_empty(&self) -> bool {
+        self.sessions.is_empty()
     }
 
     /// Persist the whole log as JSONL to `<dir>/sessions.jsonl`.

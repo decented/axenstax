@@ -61,6 +61,269 @@ pub fn release_seat(current: &std::sync::atomic::AtomicUsize) {
     let _ = current.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
 }
 
+/// 2026-12 security review (A3): connections that have not finished their join are counted in their own
+/// pool, not against the player seats, so a few idle sockets can no longer keep a server full. The pool has a
+/// total cap and a cap per source address (an IPv6 address counts by its /64), so one source cannot fill it.
+/// A connection takes a [`PreAuthTicket`] at accept and gives it back when its join completes or the
+/// connection goes, whichever is first.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pre_auth {
+    use std::collections::HashMap;
+    use std::net::IpAddr;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    /// At most this many connections may be waiting to finish their join at once. It is larger than any
+    /// usual seat count: an honest join waits here for at most the join challenge's minute (the player's
+    /// signer approving on their phone).
+    pub const PRE_AUTH_POOL: usize = 32;
+
+    /// At most this many of them from one source address (a household behind one router joining together
+    /// fits).
+    pub const PRE_AUTH_PER_SOURCE: usize = 4;
+
+    /// The address a pending connection is counted against: an IPv4 address (an IPv4-mapped IPv6 address
+    /// counts as its IPv4 address), or the /64 network of an IPv6 address.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub struct Source(IpAddr);
+
+    impl Source {
+        pub fn of(ip: IpAddr) -> Source {
+            match ip {
+                IpAddr::V4(v4) => Source(IpAddr::V4(v4)),
+                IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+                    Some(v4) => Source(IpAddr::V4(v4)),
+                    None => {
+                        let mut seg = v6.segments();
+                        seg[4..].fill(0);
+                        Source(IpAddr::V6(std::net::Ipv6Addr::from(seg)))
+                    }
+                },
+            }
+        }
+    }
+
+    /// Whether a connection from `ip` is from a reverse proxy in front of this server (the Docker image's
+    /// TLS front reaches the engine from a private address): only then is its `X-Forwarded-For` believed.
+    pub fn is_proxy_peer(ip: IpAddr) -> bool {
+        match ip {
+            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+            IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+                Some(v4) => v4.is_loopback() || v4.is_private(),
+                None => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+            },
+        }
+    }
+
+    /// The client address a proxy appended to `X-Forwarded-For`: its last entry.
+    pub fn forwarded_client(header: &str) -> Option<IpAddr> {
+        let last = header.rsplit(',').next()?.trim();
+        last.parse::<IpAddr>()
+            .ok()
+            .or_else(|| last.parse::<std::net::SocketAddr>().ok().map(|a| a.ip()))
+    }
+
+    #[derive(Default)]
+    struct State {
+        total: usize,
+        by_source: HashMap<Source, usize>,
+    }
+
+    impl State {
+        fn take(&mut self, source: Source, per_source: usize) -> bool {
+            let n = self.by_source.entry(source).or_insert(0);
+            if *n >= per_source {
+                if *n == 0 {
+                    self.by_source.remove(&source);
+                }
+                return false;
+            }
+            *n += 1;
+            true
+        }
+
+        fn give(&mut self, source: Source) {
+            if let Some(n) = self.by_source.get_mut(&source) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    self.by_source.remove(&source);
+                }
+            }
+        }
+    }
+
+    /// The pool of pending connections one accept loop shares.
+    pub struct PreAuthPool {
+        state: Mutex<State>,
+        total_cap: usize,
+        per_source_cap: usize,
+    }
+
+    /// Why a pending connection was refused.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Refusal {
+        /// Too many connections are waiting to join.
+        PoolFull,
+        /// Too many of them are from this address.
+        SourceFull,
+    }
+
+    impl std::fmt::Display for Refusal {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Refusal::PoolFull => f.write_str("too many joins are waiting"),
+                Refusal::SourceFull => f.write_str("too many joins are waiting from one address"),
+            }
+        }
+    }
+
+    impl PreAuthPool {
+        pub fn new() -> Arc<PreAuthPool> {
+            PreAuthPool::with_caps(PRE_AUTH_POOL, PRE_AUTH_PER_SOURCE)
+        }
+
+        pub fn with_caps(total_cap: usize, per_source_cap: usize) -> Arc<PreAuthPool> {
+            Arc::new(PreAuthPool { state: Mutex::new(State::default()), total_cap, per_source_cap })
+        }
+
+        fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+            self.state.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        /// How many connections are waiting to finish their join.
+        pub fn pending(&self) -> usize {
+            self.lock().total
+        }
+
+        /// Take a place in the pool for a connection from `ip`. A connection from a reverse proxy
+        /// ([`is_proxy_peer`]) counts only against the total until [`PreAuthTicket::rekey`] names the client
+        /// the proxy forwarded: every client behind it shares its address.
+        pub fn admit(self: &Arc<Self>, ip: IpAddr) -> Result<PreAuthTicket, Refusal> {
+            let mut state = self.lock();
+            if state.total >= self.total_cap {
+                return Err(Refusal::PoolFull);
+            }
+            let source = if is_proxy_peer(ip) { None } else { Some(Source::of(ip)) };
+            if let Some(source) = source
+                && !state.take(source, self.per_source_cap)
+            {
+                return Err(Refusal::SourceFull);
+            }
+            state.total += 1;
+            drop(state);
+            Ok(PreAuthTicket { pool: self.clone(), live: AtomicBool::new(true), source: Mutex::new(source) })
+        }
+    }
+
+    /// One pending connection's place in its [`PreAuthPool`]: given back by [`PreAuthTicket::end`] (the
+    /// join completed) or when dropped (the connection went).
+    pub struct PreAuthTicket {
+        pool: Arc<PreAuthPool>,
+        live: AtomicBool,
+        source: Mutex<Option<Source>>,
+    }
+
+    impl PreAuthTicket {
+        /// Count the connection against `ip` instead (the client address a proxy forwarded). `false`, with
+        /// the ticket unchanged, when that address already has its share waiting.
+        pub fn rekey(&self, ip: IpAddr) -> bool {
+            let to = Source::of(ip);
+            let mut mine = self.source.lock().unwrap_or_else(|e| e.into_inner());
+            if !self.live.load(Ordering::Acquire) || *mine == Some(to) {
+                return true;
+            }
+            let mut state = self.pool.lock();
+            if !state.take(to, self.pool.per_source_cap) {
+                return false;
+            }
+            if let Some(from) = mine.replace(to) {
+                state.give(from);
+            }
+            true
+        }
+
+        /// The join completed (or the connection is gone): give the place back. Once only.
+        pub fn end(&self) {
+            let mine = self.source.lock().unwrap_or_else(|e| e.into_inner());
+            if !self.live.swap(false, Ordering::AcqRel) {
+                return;
+            }
+            let mut state = self.pool.lock();
+            if let Some(source) = *mine {
+                state.give(source);
+            }
+            state.total = state.total.saturating_sub(1);
+        }
+    }
+
+    impl Drop for PreAuthTicket {
+        fn drop(&mut self) {
+            self.end();
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn ip(s: &str) -> IpAddr {
+            s.parse().unwrap()
+        }
+
+        #[test]
+        fn the_pool_caps_its_total_and_each_source() {
+            let pool = PreAuthPool::with_caps(3, 2);
+            let a1 = pool.admit(ip("203.0.113.1")).unwrap();
+            let _a2 = pool.admit(ip("203.0.113.1")).unwrap();
+            assert_eq!(pool.admit(ip("203.0.113.1")).err(), Some(Refusal::SourceFull));
+            let _b = pool.admit(ip("203.0.113.2")).unwrap();
+            assert_eq!(pool.admit(ip("203.0.113.3")).err(), Some(Refusal::PoolFull));
+            a1.end();
+            a1.end();
+            assert_eq!(pool.pending(), 2, "ending twice gives one place back");
+            drop(a1);
+            assert_eq!(pool.pending(), 2, "and dropping it after gives nothing more");
+            let _a3 = pool.admit(ip("203.0.113.1")).unwrap();
+            assert_eq!(pool.pending(), 3);
+        }
+
+        #[test]
+        fn an_ipv6_source_counts_by_its_64() {
+            let pool = PreAuthPool::with_caps(10, 1);
+            let _a = pool.admit(ip("2001:db8:1:2::1")).unwrap();
+            assert_eq!(pool.admit(ip("2001:db8:1:2:ffff::9")).err(), Some(Refusal::SourceFull));
+            assert!(pool.admit(ip("2001:db8:1:3::1")).is_ok());
+        }
+
+        #[test]
+        fn a_ticket_moves_to_the_forwarded_address_only_when_it_has_room() {
+            let pool = PreAuthPool::with_caps(10, 1);
+            let proxied = pool.admit(ip("172.18.0.2")).unwrap();
+            // The proxy's own address is not capped: every client behind it shares it.
+            let other = pool.admit(ip("172.18.0.2")).unwrap();
+            assert!(proxied.rekey(ip("198.51.100.7")));
+            assert!(!other.rekey(ip("198.51.100.7")), "that client already has its share waiting");
+            drop(proxied);
+            assert!(other.rekey(ip("198.51.100.7")));
+            drop(other);
+            assert_eq!(pool.pending(), 0);
+        }
+
+        #[test]
+        fn only_a_private_peer_is_a_proxy_and_its_last_forwarded_entry_is_the_client() {
+            assert!(is_proxy_peer(ip("127.0.0.1")));
+            assert!(is_proxy_peer(ip("172.18.0.2")));
+            assert!(is_proxy_peer(ip("::1")));
+            assert!(is_proxy_peer(ip("fd00::2")));
+            assert!(!is_proxy_peer(ip("203.0.113.1")));
+            assert!(!is_proxy_peer(ip("2001:db8::1")));
+            assert_eq!(forwarded_client("10.0.0.1, 198.51.100.7"), Some(ip("198.51.100.7")));
+            assert_eq!(forwarded_client("2001:db8::5"), Some(ip("2001:db8::5")));
+            assert_eq!(forwarded_client("not an address"), None);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

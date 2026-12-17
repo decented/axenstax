@@ -112,12 +112,39 @@ impl AdminCommand {
     }
 }
 
-/// Parse the `["cmd", verb, arg]` tag into a command.
-fn parse_cmd(event: &Event) -> Option<AdminCommand> {
-    let tag = event.tags.iter().find_map(|t| {
+/// The tag naming the one-off key a command's content is sealed with (2026-12 security review, D8).
+const EPHEMERAL_TAG: &str = "eph";
+
+/// 2026-12 security review (D8): a command's verb and argument (often a player's npub) used to ride as a
+/// plain `["cmd", verb, arg]` tag, so anyone reading the public relay saw who was let in, blocked or
+/// forgotten. They are now the event's content, NIP-44 sealed to the server's runtime key with a one-off
+/// key (named by the `eph` tag), so the operator's signer only has to sign, as before. Returns the content
+/// and that tag.
+fn seal_cmd(verb: &str, arg: &str, server: &PublicKey) -> Result<(String, Tag), String> {
+    let one_off = nostr::Keys::generate();
+    let plain = serde_json::to_string(&[verb, arg]).map_err(|e| e.to_string())?;
+    let sealed = nostr::nips::nip44::encrypt(one_off.secret_key(), server, plain, nostr::nips::nip44::Version::V2)
+        .map_err(|e| e.to_string())?;
+    let tag = Tag::parse([EPHEMERAL_TAG, &one_off.public_key().to_hex()]).map_err(|e| e.to_string())?;
+    Ok((sealed, tag))
+}
+
+/// Open a command's sealed content with the server's runtime key: its verb and argument. `None` for anything
+/// that does not open (no `eph` tag, a ciphertext for another key or tampered with, not a pair of strings).
+fn open_cmd(event: &Event, server: &nostr::Keys) -> Option<(String, String)> {
+    let one_off = event.tags.iter().find_map(|t| {
         let s = t.as_slice();
-        (s.len() >= 2 && s[0] == "cmd").then_some(s)
+        (s.len() >= 2 && s[0] == EPHEMERAL_TAG).then(|| PublicKey::parse(&s[1]).ok())?
     })?;
+    let plain = nostr::nips::nip44::decrypt(server.secret_key(), &one_off, &event.content).ok()?;
+    let [verb, arg]: [String; 2] = serde_json::from_str(&plain).ok()?;
+    Some((verb, arg))
+}
+
+/// Parse a command's opened verb and argument.
+fn parse_cmd(event: &Event, server: &nostr::Keys) -> Option<AdminCommand> {
+    let (verb, arg) = open_cmd(event, server)?;
+    let tag = ["cmd".to_string(), verb, arg];
     match tag.get(1).map(String::as_str)? {
         "whitelist-add" => PublicKey::parse(tag.get(2)?)
             .ok()
@@ -168,7 +195,8 @@ fn parse_cmd(event: &Event) -> Option<AdminCommand> {
 /// the server silently dropping a malformed command.
 ///
 /// `server` is the target server's runtime pubkey; it is bound into the event
-/// as `["server", <npub>]` so the command is valid on that server only.
+/// as `["server", <npub>]` so the command is valid on that server only, and the
+/// command itself is sealed to it (D8): a relay sees which server, never what.
 pub async fn sign_admin_command<S: NostrSigner>(
     signer: &S,
     verb: &str,
@@ -187,11 +215,11 @@ pub async fn sign_admin_command<S: NostrSigner>(
     if !recognised {
         return Err(format!("unrecognised admin command: '{verb} {arg}'"));
     }
-    let tag = Tag::parse(["cmd", verb, arg]).map_err(|e| e.to_string())?;
+    let (sealed, one_off) = seal_cmd(verb, arg, server)?;
     let Ok(server_npub) = server.to_bech32();
     let audience = Tag::parse(["server", &server_npub]).map_err(|e| e.to_string())?;
-    EventBuilder::new(Kind::Custom(ADMIN_CMD_KIND), "")
-        .tags([tag, audience])
+    EventBuilder::new(Kind::Custom(ADMIN_CMD_KIND), sealed)
+        .tags([audience, one_off])
         .sign(signer)
         .await
         .map_err(|e| e.to_string())
@@ -208,15 +236,17 @@ fn audience(event: &Event) -> Option<PublicKey> {
 
 /// Verify an operator admin command: valid signature, authored by `operator`,
 /// fresh (`|created_at - now| <= max_skew_secs`), addressed to `server` (this
-/// server's runtime pubkey) by its `server` tag, and a recognised command.
+/// server's runtime key) by its `server` tag, and a recognised command once its
+/// sealed content is opened with that key (one that does not open is `Malformed`).
 /// Replay dedupe is the caller's [`AdminReplayGuard`].
 pub fn verify_admin_command(
     event: &Event,
     operator: &PublicKey,
-    server: &PublicKey,
+    server_keys: &nostr::Keys,
     now: Timestamp,
     max_skew_secs: u64,
 ) -> Result<AdminCommand, AdminError> {
+    let server = &server_keys.public_key();
     if event.verify().is_err() {
         return Err(AdminError::BadSignature);
     }
@@ -232,7 +262,7 @@ pub fn verify_admin_command(
     if audience(event).as_ref() != Some(server) {
         return Err(AdminError::WrongServer);
     }
-    parse_cmd(event).ok_or(AdminError::Malformed)
+    parse_cmd(event, server_keys).ok_or(AdminError::Malformed)
 }
 
 /// Remembers the ids of accepted admin commands for the freshness window, so
@@ -319,7 +349,7 @@ pub fn accept_admin_command_in(
     dir: &Path,
     event: &Event,
     operator: &PublicKey,
-    server: &PublicKey,
+    server: &nostr::Keys,
     now: Timestamp,
     max_skew_secs: u64,
 ) -> Result<AdminCommand, AdminError> {
@@ -333,9 +363,13 @@ mod tests {
     use super::*;
     use nostr::{EventBuilder, Keys, Tag};
 
-    /// The server every test command is addressed to.
+    /// The server every test command is addressed to: its runtime key, and its public half.
+    fn srv_keys() -> Keys {
+        Keys::new(nostr::SecretKey::from_slice(&[0x5e; 32]).unwrap())
+    }
+
     fn srv() -> PublicKey {
-        Keys::new(nostr::SecretKey::from_slice(&[0x5e; 32]).unwrap()).public_key()
+        srv_keys().public_key()
     }
 
     async fn signed_cmd_to(
@@ -345,11 +379,12 @@ mod tests {
         created_at: u64,
         server: Option<&str>,
     ) -> Event {
-        let mut tags = vec![Tag::parse(["cmd", verb, arg]).unwrap()];
+        let (sealed, one_off) = seal_cmd(verb, arg, &srv()).unwrap();
+        let mut tags = vec![one_off];
         if let Some(s) = server {
             tags.push(Tag::parse(["server", s]).unwrap());
         }
-        EventBuilder::new(Kind::Custom(ADMIN_CMD_KIND), "")
+        EventBuilder::new(Kind::Custom(ADMIN_CMD_KIND), sealed)
             .tags(tags)
             .custom_created_at(Timestamp::from(created_at))
             .sign(op)
@@ -366,7 +401,7 @@ mod tests {
         let op = Keys::generate();
         let ev = signed_cmd_to(&op, "require-signin", "true", 1_000, None).await;
         assert_eq!(
-            verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_000), 300),
+            verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_000), 300),
             Err(AdminError::WrongServer)
         );
     }
@@ -377,7 +412,7 @@ mod tests {
         let other = Keys::generate().public_key().to_bech32().unwrap();
         let ev = signed_cmd_to(&op, "require-signin", "true", 1_000, Some(&other)).await;
         assert_eq!(
-            verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_000), 300),
+            verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_000), 300),
             Err(AdminError::WrongServer)
         );
     }
@@ -390,17 +425,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let now = Timestamp::from(1_010);
         assert_eq!(
-            accept_admin_command_in(&dir, &ev, &op.public_key(), &srv(), now, 300),
+            accept_admin_command_in(&dir, &ev, &op.public_key(), &srv_keys(), now, 300),
             Ok(AdminCommand::SetRequireSignin(true))
         );
         assert_eq!(
-            accept_admin_command_in(&dir, &ev, &op.public_key(), &srv(), now, 300),
+            accept_admin_command_in(&dir, &ev, &op.public_key(), &srv_keys(), now, 300),
             Err(AdminError::Replayed)
         );
         // A distinct command (new id) is still accepted.
         let ev2 = signed_cmd(&op, "require-signin", "false", 1_001).await;
         assert_eq!(
-            accept_admin_command_in(&dir, &ev2, &op.public_key(), &srv(), now, 300),
+            accept_admin_command_in(&dir, &ev2, &op.public_key(), &srv_keys(), now, 300),
             Ok(AdminCommand::SetRequireSignin(false))
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -436,8 +471,8 @@ mod tests {
         let (op_pk, now) = (op.public_key(), Timestamp::from(1_000));
         let a_cmd = signed_cmd(&op, "announce", "true", 1_000).await;
         let b_cmd = signed_cmd(&op, "announce", "false", 1_000).await;
-        let a = |ev: &Event| accept_admin_command_in(&dir, ev, &op_pk, &srv(), now, 300);
-        let b = |ev: &Event| accept_admin_command_in(&dir, ev, &op_pk, &srv(), now, 300);
+        let a = |ev: &Event| accept_admin_command_in(&dir, ev, &op_pk, &srv_keys(), now, 300);
+        let b = |ev: &Event| accept_admin_command_in(&dir, ev, &op_pk, &srv_keys(), now, 300);
         assert!(a(&a_cmd).is_ok(), "A records its command");
         assert!(b(&b_cmd).is_ok(), "B records a different command");
         assert_eq!(b(&a_cmd), Err(AdminError::Replayed), "B rejects the id A recorded");
@@ -459,7 +494,7 @@ mod tests {
         let op = Keys::generate();
         let target = Keys::generate().public_key();
         let ev = signed_cmd(&op, "whitelist-add", &target.to_hex(), 1_000).await;
-        let cmd = verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_010), 300).unwrap();
+        let cmd = verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_010), 300).unwrap();
         assert_eq!(cmd, AdminCommand::WhitelistAdd(target.to_bytes()));
 
         let mut wl = Vec::new();
@@ -475,7 +510,7 @@ mod tests {
     async fn require_signin_command_sets_flag() {
         let op = Keys::generate();
         let ev = signed_cmd(&op, "require-signin", "true", 1_000).await;
-        let cmd = verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_000), 300).unwrap();
+        let cmd = verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_000), 300).unwrap();
         let mut wl = Vec::new();
         let mut require = false;
         cmd.apply_to(&mut wl, &mut require, &mut Vec::new());
@@ -486,10 +521,10 @@ mod tests {
     async fn whitelist_off_is_a_signed_command_with_no_argument() {
         let op = Keys::generate();
         let ev = signed_cmd(&op, "whitelist-off", "", 1_000).await;
-        let cmd = verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_000), 300).unwrap();
+        let cmd = verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_000), 300).unwrap();
         assert_eq!(cmd, AdminCommand::WhitelistOff);
         let signed = sign_admin_command(&op, "whitelist-off", "", &srv()).await.unwrap();
-        let again = verify_admin_command(&signed, &op.public_key(), &srv(), signed.created_at, 300).unwrap();
+        let again = verify_admin_command(&signed, &op.public_key(), &srv_keys(), signed.created_at, 300).unwrap();
         assert_eq!(again, AdminCommand::WhitelistOff);
     }
 
@@ -498,7 +533,7 @@ mod tests {
         let op = Keys::generate();
         let target = Keys::generate().public_key();
         let ev = signed_cmd(&op, "whitelist-remove", &target.to_hex(), 1_000).await;
-        let cmd = verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_000), 300).unwrap();
+        let cmd = verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_000), 300).unwrap();
         let mut wl = vec![target.to_bytes(), [9u8; 32]];
         let mut require = true;
         cmd.apply_to(&mut wl, &mut require, &mut Vec::new());
@@ -511,7 +546,7 @@ mod tests {
         let target = Keys::generate().public_key();
 
         let ev = signed_cmd(&op, "blacklist-add", &target.to_hex(), 1_000).await;
-        let cmd = verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_000), 300).unwrap();
+        let cmd = verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_000), 300).unwrap();
         assert_eq!(cmd, AdminCommand::BlacklistAdd(target.to_bytes()));
         let mut bl = Vec::new();
         cmd.apply_to(&mut Vec::new(), &mut false, &mut bl);
@@ -521,7 +556,7 @@ mod tests {
         assert_eq!(bl.len(), 1);
 
         let ev = signed_cmd(&op, "blacklist-remove", &target.to_hex(), 1_000).await;
-        let cmd = verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_000), 300).unwrap();
+        let cmd = verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_000), 300).unwrap();
         cmd.apply_to(&mut Vec::new(), &mut false, &mut bl);
         assert!(bl.is_empty());
     }
@@ -547,7 +582,7 @@ mod tests {
         ];
         for (verb, arg, expected) in cases {
             let ev = signed_cmd(&op, verb, arg, 1_000).await;
-            let cmd = verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_000), 300)
+            let cmd = verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_000), 300)
                 .unwrap_or_else(|e| panic!("verb {verb}: {e:?}"));
             assert_eq!(cmd, expected, "verb {verb}");
         }
@@ -558,11 +593,11 @@ mod tests {
         let op = Keys::generate();
         let target = Keys::generate().public_key();
         let ev = signed_cmd(&op, "forget", &target.to_hex(), 1_000).await;
-        let cmd = verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_000), 300).unwrap();
+        let cmd = verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_000), 300).unwrap();
         assert_eq!(cmd, AdminCommand::ForgetPlayer(target.to_bytes()));
 
         let ev = signed_cmd(&op, "purge-history", "", 1_000).await;
-        let cmd = verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_000), 300).unwrap();
+        let cmd = verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_000), 300).unwrap();
         assert_eq!(cmd, AdminCommand::PurgeAllHistory);
     }
 
@@ -572,7 +607,7 @@ mod tests {
         let imposter = Keys::generate();
         let ev = signed_cmd(&imposter, "require-signin", "true", 1_000).await;
         assert_eq!(
-            verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_000), 300),
+            verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_000), 300),
             Err(AdminError::NotOperator)
         );
     }
@@ -583,7 +618,7 @@ mod tests {
         let mut ev = signed_cmd(&op, "require-signin", "true", 1_000).await;
         ev.content = "tampered".to_string();
         assert_eq!(
-            verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_000), 300),
+            verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_000), 300),
             Err(AdminError::BadSignature)
         );
     }
@@ -594,7 +629,7 @@ mod tests {
         let ev = signed_cmd(&op, "require-signin", "true", 1_000).await;
         // now is 10000s later, far outside a 300s window.
         assert_eq!(
-            verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(11_000), 300),
+            verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(11_000), 300),
             Err(AdminError::Stale)
         );
     }
@@ -607,9 +642,69 @@ mod tests {
         let ev = sign_admin_command(&op, "whitelist-add", &target.to_hex(), &srv())
             .await
             .unwrap();
-        let cmd = verify_admin_command(&ev, &op.public_key(), &srv(), ev.created_at, 300)
+        let cmd = verify_admin_command(&ev, &op.public_key(), &srv_keys(), ev.created_at, 300)
             .unwrap();
         assert_eq!(cmd, AdminCommand::WhitelistAdd(target.to_bytes()));
+    }
+
+    /// 2026-12 security review (D8): what a relay carries names the server and nothing else: the player's npub
+    /// (or its hex) is not in the event, the server's key opens it, another key does not, and a ciphertext
+    /// tampered with (and signed again by the operator) is refused.
+    #[tokio::test]
+    async fn a_relayed_command_carries_no_player_npub_and_only_its_server_opens_it() {
+        let op = Keys::generate();
+        let target = Keys::generate().public_key();
+        let ev = sign_admin_command(&op, "whitelist-add", &target.to_bech32().unwrap(), &srv()).await.unwrap();
+        let json = nostr::JsonUtil::as_json(&ev);
+        assert!(!json.contains(&target.to_bech32().unwrap()) && !json.contains(&target.to_hex()), "{json}");
+        assert!(!json.contains("whitelist-add"), "the verb is sealed too");
+        let dir = std::env::temp_dir().join(format!("axe_admin_sealed_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            accept_admin_command_in(&dir, &ev, &op.public_key(), &srv_keys(), ev.created_at, 300),
+            Ok(AdminCommand::WhitelistAdd(target.to_bytes())),
+            "the listener applies it after opening it"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        // Another server's key cannot open it (its audience tag is also wrong, so build one that names it).
+        let other = Keys::generate();
+        let (sealed, one_off) = seal_cmd("whitelist-add", &target.to_hex(), &srv()).unwrap();
+        let misdirected = EventBuilder::new(Kind::Custom(ADMIN_CMD_KIND), sealed)
+            .tags([one_off, Tag::parse(["server", &other.public_key().to_bech32().unwrap()]).unwrap()])
+            .sign(&op)
+            .await
+            .unwrap();
+        assert_eq!(
+            verify_admin_command(&misdirected, &op.public_key(), &other, misdirected.created_at, 300),
+            Err(AdminError::Malformed)
+        );
+        // A tampered ciphertext, signed again by the operator, does not open.
+        let (sealed, one_off) = seal_cmd("whitelist-add", &target.to_hex(), &srv()).unwrap();
+        let mut bytes = sealed.into_bytes();
+        let mid = bytes.len() / 2;
+        bytes[mid] = if bytes[mid] == b'A' { b'B' } else { b'A' };
+        let tampered = EventBuilder::new(Kind::Custom(ADMIN_CMD_KIND), String::from_utf8(bytes).unwrap())
+            .tags([one_off, Tag::parse(["server", &srv().to_bech32().unwrap()]).unwrap()])
+            .sign(&op)
+            .await
+            .unwrap();
+        assert_eq!(
+            verify_admin_command(&tampered, &op.public_key(), &srv_keys(), tampered.created_at, 300),
+            Err(AdminError::Malformed)
+        );
+        // The old plain-tag form is no longer taken.
+        let plain = EventBuilder::new(Kind::Custom(ADMIN_CMD_KIND), "")
+            .tags([
+                Tag::parse(["cmd", "whitelist-add", &target.to_hex()]).unwrap(),
+                Tag::parse(["server", &srv().to_bech32().unwrap()]).unwrap(),
+            ])
+            .sign(&op)
+            .await
+            .unwrap();
+        assert_eq!(
+            verify_admin_command(&plain, &op.public_key(), &srv_keys(), plain.created_at, 300),
+            Err(AdminError::Malformed)
+        );
     }
 
     #[tokio::test]
@@ -623,7 +718,7 @@ mod tests {
         let op = Keys::generate();
         let ev = signed_cmd(&op, "self-destruct", "now", 1_000).await;
         assert_eq!(
-            verify_admin_command(&ev, &op.public_key(), &srv(), Timestamp::from(1_000), 300),
+            verify_admin_command(&ev, &op.public_key(), &srv_keys(), Timestamp::from(1_000), 300),
             Err(AdminError::Malformed)
         );
     }

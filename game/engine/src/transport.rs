@@ -71,6 +71,50 @@ fn charge(packet: &Packet) -> usize {
     packet.len() + INBOUND_ENTRY_OVERHEAD
 }
 
+/// 2026-12 security review (A7): what a connection's bridge (the QUIC and WebSocket readers) may hold for
+/// the game thread before the game thread has read it. The bridge keeps reading while the game thread is
+/// stalled (see [`MAX_INBOUND_BYTES`]), so without this a client that floods during a host's stall grew the
+/// host's memory at network rate until the stall ended. Twice the queue's bound, charged as it is: past
+/// it the bridge closes the connection itself.
+#[cfg(not(target_arch = "wasm32"))]
+pub const MAX_BRIDGE_INBOUND_BYTES: usize = 2 * MAX_INBOUND_BYTES;
+
+/// A7 — the bytes a bridge has handed over and the game thread has not yet read, each packet charged as
+/// the [`InboundQueue`] charges it. The bridge's reader charges a packet before it hands it over
+/// ([`BridgeInbound::charge`]); the transport gives the charge back as the game thread takes it.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Default)]
+pub struct BridgeInbound(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl BridgeInbound {
+    /// Charge `packet` before it is handed over; `false` (nothing charged) when that would take the bridge
+    /// past [`MAX_BRIDGE_INBOUND_BYTES`], and the bridge must close the connection. Only the reader charges,
+    /// so the count cannot pass the bound between the check and the charge.
+    pub fn charge(&self, packet: &Packet) -> bool {
+        let c = charge(packet);
+        if self.0.load(Ordering::Acquire) + c > MAX_BRIDGE_INBOUND_BYTES {
+            return false;
+        }
+        self.0.fetch_add(c, Ordering::AcqRel);
+        true
+    }
+
+    /// The game thread took `packet`: give its charge back (never below nothing: a synthetic `Disconnect`
+    /// is handed over uncharged).
+    pub fn taken(&self, packet: &Packet) {
+        let c = charge(packet);
+        #[allow(deprecated)]
+        let _ = self.0.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| Some(n.saturating_sub(c)));
+    }
+
+    /// What is charged now.
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 impl InboundQueue {
     /// Move everything `transport` has received to the back of the queue;
     /// returns how many packets that was. Stops reading, with the overflow, as
@@ -266,6 +310,17 @@ pub trait ServerTransport: MaybeSend {
     /// the gate was asked about (for the Keep's list of who is playing).
     #[cfg(not(target_arch = "wasm32"))]
     fn seated(&self, _persona: &[u8; 32], _name: &str) {}
+    /// 2026-12 security review (A3): the join completed, so this connection gives back its place in the
+    /// accept loop's pool of connections still joining (`admission::pre_auth`). A transport without one
+    /// (an in-process channel, Fray, a Keep's pipe) does nothing.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn end_pre_auth(&self) {}
+    /// Whether this connection came in through an accept loop's pending pool (A3): such a join is refused
+    /// at the end of its handshake when every player seat is taken.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn holds_pre_auth(&self) -> bool {
+        false
+    }
 }
 
 /// Client-side handle to the server.

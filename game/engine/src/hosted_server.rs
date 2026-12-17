@@ -463,6 +463,10 @@ const PRE_AUTH_TIMEOUT_TICKS: u64 = 60 * 20;
 /// own signer shows an older host's "Join timed out" as that sentence (`remote_client`).
 pub const JOIN_TIMED_OUT: &str = "Join timed out";
 
+/// What a joiner is told when every player seat was taken while it was joining (A3).
+#[cfg(not(target_arch = "wasm32"))]
+const SERVER_FULL: &str = "This world is full. Try again later.";
+
 /// What a kicked player is told before their connection closes.
 const KICK_REASON: &str = "You were removed from this world by its operator.";
 
@@ -471,6 +475,18 @@ const KICK_REASON: &str = "You were removed from this world by its operator.";
 /// replay of the operator's signature, so it never carries operator privileges
 /// (Spec 08 §9.0.1, T-JOIN-RELAY). Normal play is unaffected.
 const OPERATOR_NEEDS_DIRECT_NOTICE: &str = crate::chat_ui::OPERATOR_NEEDS_DIRECT_LINE;
+
+/// 2026-12 security review (D11): the line a signed-in joiner is sent when this server keeps a session log
+/// (`privacy` `sessions:<days>`); `None` when nothing about the visit is kept (no tracking, or a guest).
+#[cfg(not(target_arch = "wasm32"))]
+fn session_log_notice(level: &crate::privacy::PrivacyLevel, pubkey: Option<[u8; 32]>) -> Option<String> {
+    match level {
+        crate::privacy::PrivacyLevel::Sessions { retention_days } if pubkey.is_some() => Some(format!(
+            "This server keeps a record of when you join and leave, for {retention_days} days."
+        )),
+        _ => None,
+    }
+}
 
 /// FU1 — the packets the server processes per client per tick (its CPU
 /// budget for one client's traffic). Packets past it are NOT dropped: they
@@ -2724,8 +2740,42 @@ impl HostedServer {
         // Settings are config — always refresh (picks up `privacy`/`name`/announce
         // admin-command edits) so the operator snapshot reflects the live posture.
         self.console_settings = crate::console_settings::ConsoleSettings::load(&dir);
+        // 2026-12 security review (D5): a level that keeps no history keeps none at all,
+        // so the log already written goes too (at start-up as when the level changes).
+        if !crate::privacy::should_persist(&level) && !self.session_log.is_empty() {
+            self.session_log.clear();
+            if let Err(e) = self.session_log.save(&dir) {
+                log::warn!("telemetry: could not empty the session log: {e}");
+            }
+        }
         self.telemetry_dir = Some(dir);
         self.privacy_level = level;
+    }
+
+    /// 2026-12 security review (D4): apply the erasure requests queued in `<dir>/forget` (one npub a line, or
+    /// `*` for everything) by the Operator Console and the `forget` / `purge` admin commands. The running
+    /// server owns `sessions.jsonl` and rewrites it every pass, so an erasure only holds once it is applied
+    /// here. The queue is moved to `forget.applying` under the policy lock; it is deleted only after the
+    /// emptied log is saved, and a save that fails keeps it, to be applied again first next pass (a token
+    /// applied twice changes nothing). Native-only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn process_pending_forgets(&mut self, dir: &std::path::Path) {
+        let Some(tokens) = take_forget_queue(dir) else { return };
+        for token in &tokens {
+            if token == "*" {
+                self.session_log.clear();
+            } else {
+                self.session_log.forget_player(token);
+            }
+        }
+        match self.session_log.save(dir) {
+            Ok(()) => {
+                if let Err(e) = std::fs::remove_file(dir.join(FORGET_APPLYING)) {
+                    log::warn!("forget: can't remove the applied queue: {e}");
+                }
+            }
+            Err(e) => log::warn!("forget: the session log could not be saved; will try again: {e}"),
+        }
     }
 
     /// Apply retention + persist the session log (Spec C). Called from the
@@ -5180,6 +5230,14 @@ impl HostedServer {
         }
     }
 
+    /// Remote slots whose join has completed and that are still connected.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn joined_remote_count(&self) -> usize {
+        (self.num_local_players..self.transports.len())
+            .filter(|&j| self.handshake_done[j] && !self.disconnected[j])
+            .count()
+    }
+
     /// Keep slice 2a: `server_tick` carries on from a clock this server just
     /// took (a save's, or its host client's at the first phase). It never runs
     /// backwards, and a slot attached before the jump keeps its join time. Audit
@@ -6226,6 +6284,13 @@ impl HostedServer {
                         if let Some(personal) = &self.server.players[i].personal && crate::personal_sync::snapshot(personal, action_session, action_life, 1, 1).is_err() {
                             let _ = self.release_slot(i, Some("This player's complete progress is too large to deliver. Nothing was reset.")); break;
                         }
+                        // 2026-12 security review (A3): a connection still joining holds no seat, so
+                        // the seat cap is checked here, as the join completes.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if self.transports[i].holds_pre_auth() && self.joined_remote_count() >= self.max_remote_players {
+                            let _ = self.release_slot(i, Some(SERVER_FULL));
+                            break;
+                        }
                         #[cfg(not(target_arch = "wasm32"))]
                         if gate_join::refused_before_accept() {
                             let _ = self.release_slot(i, Some("refused before the accept (test)"));
@@ -6293,6 +6358,8 @@ impl HostedServer {
                         let pkt = protocol::serialize_packet(protocol::PacketType::JoinAccept, &accept);
                         self.transports[i].send_to_client(&pkt);
                         self.handshake_done[i] = true;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        self.transports[i].end_pre_auth();
                         // Every refusal before JoinAccept must leave the player's
                         // previous window available to a later verified attempt.
                         #[cfg(not(target_arch = "wasm32"))]
@@ -6390,6 +6457,13 @@ impl HostedServer {
                                 self.server.players[i].verified_pubkey,
                                 current_unix_ts() as u64,
                             );
+                            // 2026-12 security review (D11): a player whose visits are written down is told so,
+                            // with how long they are kept (what the server declares; a guest is not recorded).
+                            if let Some(line) =
+                                session_log_notice(&self.privacy_level, self.server.players[i].verified_pubkey)
+                            {
+                                self.send_chat_system(i, &line);
+                            }
                         }
 
                         // Server-suggested resource pack (Spec 03 §11.6): if the
@@ -10036,6 +10110,69 @@ fn take_kick_queue_with(dir: &std::path::Path, after_move: impl FnOnce()) -> Vec
         .collect()
 }
 
+/// D4 — the erasure queue's file names in the identity directory.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const FORGET_QUEUE: &str = "forget";
+#[cfg(not(target_arch = "wasm32"))]
+const FORGET_APPLYING: &str = "forget.applying";
+
+/// D4 — a queued erasure token: `*`, or an npub (`[a-z0-9]`, at most 128 characters).
+#[cfg(not(target_arch = "wasm32"))]
+fn forget_token(line: &str) -> Option<String> {
+    let t = line.trim();
+    let npub = !t.is_empty() && t.len() <= 128 && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    (t == "*" || npub).then(|| t.to_string())
+}
+
+/// D4 — move `<dir>/forget` to `forget.applying` under the policy lock (merged into one an earlier pass could
+/// not finish), and read the tokens to apply. `None` when there is nothing to apply.
+#[cfg(not(target_arch = "wasm32"))]
+fn take_forget_queue(dir: &std::path::Path) -> Option<Vec<String>> {
+    let queue = dir.join(FORGET_QUEUE);
+    let applying = dir.join(FORGET_APPLYING);
+    if !queue.exists() && !applying.exists() {
+        return None;
+    }
+    let lock = match crate::server_policy::lock(dir) {
+        Ok(lock) => lock,
+        Err(e) => {
+            log::warn!("forget: can't take the policy lock: {e}");
+            return None;
+        }
+    };
+    if queue.exists() {
+        let moved = if applying.exists() {
+            let merged = std::fs::read_to_string(&applying).and_then(|mut held| {
+                let new = std::fs::read_to_string(&queue)?;
+                if !held.is_empty() && !held.ends_with('\n') {
+                    held.push('\n');
+                }
+                held.push_str(&new);
+                Ok(held)
+            });
+            match merged {
+                Ok(merged) => crate::save::write_atomic_unique_tmp(&applying, merged.as_bytes())
+                    .and_then(|()| std::fs::remove_file(&queue).map_err(|e| e.to_string())),
+                Err(e) => Err(e.to_string()),
+            }
+        } else {
+            std::fs::rename(&queue, &applying).map_err(|e| e.to_string())
+        };
+        if let Err(e) = moved {
+            log::warn!("forget: can't take the queue, will try again: {e}");
+        }
+    }
+    drop(lock);
+    match std::fs::read_to_string(&applying) {
+        Ok(contents) => Some(contents.lines().filter_map(forget_token).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            log::warn!("forget: can't read the queue, will try again: {e}");
+            None
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::too_many_arguments)] // each arg is a distinct join input/policy
 fn resolve_join_identity(
@@ -10180,16 +10317,37 @@ fn spawn_quic_accept_thread(
                     }
                 };
 
+                let pre_auth = crate::admission::pre_auth::PreAuthPool::new();
                 while !shutdown.load(Ordering::Relaxed) {
                     let accept_future = endpoint.accept();
                     match tokio::time::timeout(Duration::from_secs(1), accept_future).await {
                         Ok(Some(incoming)) => {
-                            if current_remote.load(Ordering::Relaxed) >= max_remote_players {
+                            // 2026-12 security review (A3): validate the address first (a Retry
+                            // round trip), so a forged source holds nothing; a spoofed Initial
+                            // never answers it.
+                            if !incoming.remote_address_validated() && incoming.may_retry() {
+                                if let Err(e) = incoming.retry() {
+                                    e.into_incoming().ignore();
+                                }
+                                continue;
+                            }
+                            // The seats are for players who finished their join; a connection
+                            // still joining counts in the pending pool (its own caps).
+                            let joined = current_remote.load(Ordering::Relaxed).saturating_sub(pre_auth.pending());
+                            if joined >= max_remote_players {
                                 log::info!("Rejecting connection — server full");
                                 incoming.refuse();
                                 continue;
                             }
-                            // Reserve the seat now (so concurrent handshakes
+                            let ticket = match pre_auth.admit(incoming.remote_address().ip()) {
+                                Ok(ticket) => ticket,
+                                Err(refusal) => {
+                                    log::info!("Rejecting connection — {refusal}");
+                                    incoming.refuse();
+                                    continue;
+                                }
+                            };
+                            // Reserve the connection now (so concurrent handshakes
                             // can't overshoot the cap) and finish the handshake
                             // in its own task, so one stalled peer never holds
                             // up the accept loop (audit 2026-09-27).
@@ -10200,12 +10358,9 @@ fn spawn_quic_accept_thread(
                                 let handed_over =
                                     match tokio::time::timeout(QUIC_HANDSHAKE_TIMEOUT, incoming).await {
                                         Ok(Ok(connection)) => {
-                                            log::info!(
-                                                "Remote player connected from {}",
-                                                connection.remote_address()
-                                            );
+                                            log::info!("A remote player connected");
                                             let transport =
-                                                crate::network::bridge_server_connection(connection);
+                                                crate::network::bridge_server_connection(connection).with_pre_auth(ticket);
                                             remote_tx.send(Box::new(transport)).is_ok()
                                         }
                                         Ok(Err(e)) => {
@@ -12788,6 +12943,41 @@ pub(crate) mod tests {
         assert_eq!(OPERATOR_NEEDS_DIRECT_NOTICE, "Operator tools need a direct connection.");
     }
 
+    /// 2026-12 security review (D11): a signed-in joiner of a server that keeps a session log is told so, with
+    /// the retention it declares; a server that keeps none says nothing.
+    #[test]
+    fn a_joiner_is_told_when_the_server_keeps_a_session_log() {
+        use crate::transport::ClientTransport as _;
+        let told = |tag: &str, level: crate::privacy::PrivacyLevel| -> Vec<String> {
+            let mut hs = start_room_test_server(tag, 1);
+            let dir = std::env::temp_dir().join(format!("axe_d11_{tag}_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            hs.set_telemetry(dir.clone(), level);
+            let client = hs.attach_test_remote_with_binding(Some([0x5b; 32]));
+            send_signed_join(&client, [0x33; 32], Some([0x5b; 32]));
+            hs.tick();
+            let mut lines = Vec::new();
+            while let Some(pkt) = client.try_recv_from_server() {
+                let Some((protocol::PacketType::ChatDeliver, payload)) = protocol::deserialize_header(&pkt) else { continue };
+                let cd: protocol::ChatDeliverPacket = protocol::safe_deserialize(payload).unwrap();
+                if cd.kind == protocol::ChatWireKind::System {
+                    lines.push(cd.text);
+                }
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+            lines
+        };
+        let kept = told("d11-kept", crate::privacy::PrivacyLevel::Sessions { retention_days: 30 });
+        assert!(
+            kept.iter().any(|l| l == "This server keeps a record of when you join and leave, for 30 days."),
+            "{kept:?}"
+        );
+        let none = told("d11-none", crate::privacy::PrivacyLevel::None);
+        assert!(!none.iter().any(|l| l.contains("keeps a record")), "{none:?}");
+        assert_eq!(session_log_notice(&crate::privacy::PrivacyLevel::Sessions { retention_days: 7 }, None), None);
+    }
+
     #[test]
     fn a_bound_operator_join_still_gets_the_snapshot() {
         let (snapshot, notice) = operator_join_over("op-bound", Some([0x5a; 32]));
@@ -13097,6 +13287,167 @@ mod block_machine_flag_tests {
         std::fs::write(dir.join("kick"), npub_line(&b)).unwrap();
         assert_eq!(take_kick_queue(&dir), vec![a]);
         assert_eq!(take_kick_queue(&dir), vec![b]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// 2026-12 security review (A3): what a connection that never finishes its join may hold.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod pre_auth_tests {
+    use super::*;
+
+    /// A QUIC Initial from a source that never answers (a forged address) used to reserve a seat for the
+    /// whole handshake timeout. The accept loop now validates the address first (a Retry), so it holds
+    /// nothing; a real client, which answers the Retry, still connects.
+    #[test]
+    fn a_quic_initial_that_never_completes_holds_no_seat() {
+        let _guard = crate::save::WorldsRootGuard::new("quic-forged");
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let server_addr = sock.local_addr().unwrap();
+        let mut hs = HostedServer::start_online(1, "quic-forged".into(), 7, 2, sock, HostWorld::Owned)
+            .expect("start an online host");
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        // The client's real Initial, caught by a socket that stands in for a forged source.
+        let catcher = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        catcher.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let client = rt.block_on(async { crate::network::create_client_endpoint() }).unwrap();
+        let connecting = {
+            let _in_rt = rt.enter();
+            client.connect(catcher.local_addr().unwrap(), "axenstax-server").unwrap()
+        };
+        let mut buf = [0u8; 4096];
+        let (n, _) = catcher.recv_from(&mut buf).expect("the client's Initial");
+        let forger = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        forger.send_to(&buf[..n], server_addr).unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(hs.current_remote.load(Ordering::Relaxed), 0, "a source that never answers holds no seat");
+
+        // A real client still gets in.
+        let real = crate::network::connect_to_server_with(server_addr, crate::network::Liveness::DEFAULT).unwrap();
+        let mut reserved = false;
+        for _ in 0..200 {
+            hs.tick();
+            if hs.current_remote.load(Ordering::Relaxed) == 1 {
+                reserved = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(reserved, "a client that answers the Retry connects");
+        drop(real);
+        hs.shutdown();
+        rt.block_on(async move {
+            drop(connecting);
+            drop(client);
+        });
+    }
+}
+
+/// 2026-12 security review (D4, D5): the session log's erasures are applied by the running server.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod forget_tests {
+    use super::*;
+
+    fn dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("axe_forget_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn server(dir: &std::path::Path, level: crate::privacy::PrivacyLevel) -> HostedServer {
+        let world = format!("test-forget-{}-{}", std::process::id(), dir.file_name().unwrap().to_string_lossy());
+        let mut hs = HostedServer::start(0, world, 7, 0, RemoteTransport::WebSocket { port: 0 }).expect("a server");
+        hs.set_telemetry(dir.to_path_buf(), level);
+        hs
+    }
+
+    const SESSIONS: crate::privacy::PrivacyLevel = crate::privacy::PrivacyLevel::Sessions { retention_days: 30 };
+
+    fn on_disk(dir: &std::path::Path) -> Vec<String> {
+        let log = crate::console_telemetry::SessionLog::load(dir);
+        log.sessions.iter().map(|s| s.npub.clone()).collect()
+    }
+
+    #[test]
+    fn a_queued_forget_is_applied_and_survives_the_next_flush() {
+        let _guard = crate::save::WorldsRootGuard::new("forget-one");
+        let dir = dir("one");
+        let mut hs = server(&dir, SESSIONS);
+        let now = current_unix_ts() as u64;
+        hs.session_log.record_connect("npub1aaa", now);
+        hs.session_log.record_connect("npub1bbb", now);
+        hs.flush_telemetry();
+        std::fs::write(dir.join("forget"), "npub1aaa\n").unwrap();
+        hs.process_pending_forgets(&dir);
+        hs.flush_telemetry();
+        assert_eq!(on_disk(&dir), vec!["npub1bbb".to_string()], "A is gone, B stays");
+        assert!(!dir.join("forget").exists() && !dir.join("forget.applying").exists(), "the queue is used up");
+        std::fs::write(dir.join("forget"), "*\n").unwrap();
+        hs.process_pending_forgets(&dir);
+        hs.flush_telemetry();
+        assert!(on_disk(&dir).is_empty(), "a purge empties the log");
+        assert_eq!(std::fs::read_to_string(dir.join("sessions.jsonl")).unwrap(), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_forget_whose_save_failed_is_applied_again_with_the_next() {
+        let _guard = crate::save::WorldsRootGuard::new("forget-retry");
+        let dir = dir("retry");
+        let mut hs = server(&dir, SESSIONS);
+        let now = current_unix_ts() as u64;
+        for npub in ["npub1aaa", "npub1bbb", "npub1ccc"] {
+            hs.session_log.record_connect(npub, now);
+        }
+        // The log cannot be written: a directory where its file goes.
+        std::fs::create_dir_all(dir.join("sessions.jsonl")).unwrap();
+        std::fs::write(dir.join("forget"), "npub1aaa\n").unwrap();
+        hs.process_pending_forgets(&dir);
+        assert!(dir.join("forget.applying").exists(), "kept for the next pass");
+        // A new request comes in, and the log can be written again.
+        std::fs::write(dir.join("forget"), "npub1bbb\n").unwrap();
+        std::fs::remove_dir_all(dir.join("sessions.jsonl")).unwrap();
+        hs.process_pending_forgets(&dir);
+        assert_eq!(on_disk(&dir), vec!["npub1ccc".to_string()], "both requests applied");
+        assert!(!dir.join("forget").exists() && !dir.join("forget.applying").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_line_that_is_not_an_npub_or_a_star_is_skipped() {
+        assert_eq!(forget_token(" npub1abc "), Some("npub1abc".into()));
+        assert_eq!(forget_token("*"), Some("*".into()));
+        assert_eq!(forget_token("NPUB1ABC"), None);
+        assert_eq!(forget_token("../etc"), None);
+        assert_eq!(forget_token(""), None);
+        assert_eq!(forget_token(&"a".repeat(129)), None);
+    }
+
+    #[test]
+    fn privacy_none_empties_the_log() {
+        let _guard = crate::save::WorldsRootGuard::new("forget-none");
+        let dir = dir("none");
+        let mut hs = server(&dir, SESSIONS);
+        hs.session_log.record_connect("npub1aaa", current_unix_ts() as u64);
+        hs.flush_telemetry();
+        assert_eq!(on_disk(&dir).len(), 1);
+        hs.set_telemetry(dir.clone(), crate::privacy::PrivacyLevel::None);
+        hs.flush_telemetry();
+        assert_eq!(std::fs::read_to_string(dir.join("sessions.jsonl")).unwrap(), "", "turning tracking off erases the history");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_server_started_at_privacy_none_empties_a_log_left_on_disk() {
+        let _guard = crate::save::WorldsRootGuard::new("forget-start");
+        let dir = dir("start");
+        let mut old = crate::console_telemetry::SessionLog::default();
+        old.record_connect("npub1aaa", current_unix_ts() as u64);
+        old.save(&dir).unwrap();
+        let mut hs = server(&dir, crate::privacy::PrivacyLevel::None);
+        hs.flush_telemetry();
+        assert_eq!(std::fs::read_to_string(dir.join("sessions.jsonl")).unwrap(), "");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

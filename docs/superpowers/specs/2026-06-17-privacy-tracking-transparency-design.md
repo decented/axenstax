@@ -215,7 +215,15 @@ held. The model maps cleanly onto the pieces built in Specs A + B:
   `badge`, `should_persist`, `retention_cutoff`, `should_show_notice` (task C1/C2/C4).
 - `console_telemetry` gated by level — `record_connect_gated` (None ⇒ nothing persisted) +
   `apply_retention` (purge by cutoff) + `forget_player`/`clear` erasure (C2/C3).
-- `AdminCommand::ForgetPlayer`/`PurgeAllHistory` + the file-apply erasure path (C3).
+- `AdminCommand::ForgetPlayer`/`PurgeAllHistory` + the file-apply erasure path (C3). **Amended by the
+  2026-12 security review (D4, D5):** the running server owns `sessions.jsonl` and rewrites it every
+  reload, so an erasure edited into the file did not hold. Erasures now go through a queue,
+  `<identity>/forget` (one npub a line, or `*` for everything), written under the `.policy.lock` flock
+  by the console and by the `forget` / `purge-history` admin commands. Each reload pass the server moves
+  it to `forget.applying` under the lock, applies it to its in-memory log, saves, and only then deletes
+  it; a failed save keeps it to be applied again first (`HostedServer::process_pending_forgets`).
+  A privacy level of `none` (at start-up or on a change) empties the log and saves it at once
+  (`set_telemetry`).
 - `my_servers` per-server `privacy_ack` + `should_show_notice` decision (C4).
 - Publisher wiring — the `--announce` Card now carries the **configured** privacy (via
   `privacy::encode(from_settings(..))`) + descriptor/cap from `ConsoleSettings`, defaulting to
@@ -225,7 +233,11 @@ held. The model maps cleanly onto the pieces built in Specs A + B:
 - **Live telemetry capture:** wiring `record_connect_gated` on a real join + `apply_retention`
   on the reload — needs a live server (the capture itself is owner-boundary).
 - **Player-facing notice MODAL + badge display** in the My Servers / connect UI — visual; the
-  *decision* (`should_show_notice`) + the badge *string* + the ack store are built.
+  *decision* (`should_show_notice`) + the badge *string* + the ack store are built. **Interim (2026-12
+  security review, D11):** a server at `sessions:<days>` sends each signed-in joiner, as the join
+  completes, the system line "This server keeps a record of when you join and leave, for <days> days."
+  (`hosted_server::session_log_notice`; nothing for a guest or at `none`). It tells, it does not ask:
+  the pre-join Join / Cancel notice with a stored ack is still not built (owner call).
 - **L3 attested reproducible build** — the future "provably running the audited binary" tier;
   this spec reserves it (§8). L1 (signed declaration) ships via the Card privacy tag; L2 is the
   open-source default build.

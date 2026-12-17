@@ -753,8 +753,13 @@ hosting panel; the dedicated server and the Keep read **`--plans-from-outside <w
 the host, every local seat on the computer, and the host's contacts at Kin or Kith (`online_admission::admits_play`; a Ken
 contact is not a member). `anyone` is everyone who can play. It governs **admission only**, a file open and a folio draw. It
 **never gates export** and never a plaque copy (that Plan is already in the world). Today it can only be seen at work on the
-host's own seats, which every policy admits; it bites for S6b's joiners, who arrive with a contact tier. Nothing reads it for
-a dedicated server's joiners yet.
+host's own seats, which every policy admits; it bites for S6b's joiners, who arrive with a contact tier. Since the 2026-12
+security review it is read for a joiner's **auto-build** (`plan_build::judge_build`, at admission and again at the press): a
+joined seat is never the host or a local seat, its contact tier is its tier in the host's book (seat 0's; none on a dedicated
+server), and a design this world keeps behind a plaque (`plan_keep`, by design hash) is not from outside, so a copy taken here
+always builds. Refused as `UploadRefusal::RefusedMark` ("This world doesn't take that Plan."), no new wire code. A drawing
+left in a Library (`Leave`, `shelf_leave::ask_for_proof`) is a Plan from outside too and is judged the same way (owner
+decision, 2026-12), so on a dedicated server's default (`host`) joiners leave nothing on its shelves.
 
 **refused-marks.txt (D12, T6).** `refused_marks.rs`, in the world's folder (`<worlds>/<world>/refused-marks.txt`). One mark a
 line, as its **two words** (any case and spacing; only a pair a mark can show counts) or its **64 hex characters**; blank

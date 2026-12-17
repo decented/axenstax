@@ -55,6 +55,10 @@ impl ServerIdentity {
     pub fn runtime_pubkey(&self) -> PublicKey {
         self.runtime.public_key()
     }
+    /// The runtime key itself: what opens an operator's sealed admin command (D8).
+    pub fn runtime_keys(&self) -> &Keys {
+        &self.runtime
+    }
     pub fn attestation(&self) -> Option<&Attestation> {
         self.attestation.as_ref()
     }
