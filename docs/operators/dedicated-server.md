@@ -412,10 +412,11 @@ Plan with no mark is never refused. A two-word line is broad by design. Removing
 under the world's ordinary rules, and a Commons still protects its authors' blocks from everyone, you included: remove the
 Commons Stone first if you want a refused build gone.
 
-**Not yet in force on a dedicated server.** The policy and the file are read by the game on the hosting machine for the seats
-on that computer. A dedicated server's joiners cannot yet bring a Plan in, so neither the flag nor the file changes anything
-for them today; the server accepts the flag and logs it so your setup is ready. Joined players' uploads, and the server
-reading the file, arrive with the joined Plan exchange (Tier 3 S6b).
+**On a dedicated server, joiners need you to open it.** A dedicated server has no host seat, and a joiner on it is nobody's
+contact, so under the default `host` (and under `members`) no joiner may auto-build a Plan this world does not already keep
+behind a plaque, or leave a drawing in a Library. Copies taken here still build. Such a joiner is told "The person who runs
+this server hasn't opened it to Plans from outside." To let them, start the server with `--plans-from-outside anyone` (or
+`AXENSTAX_PLANS_FROM_OUTSIDE=anyone`). The server reads the refused-marks file for its joiners' uploads too.
 
 ---
 
@@ -466,6 +467,15 @@ address").
 - **Not the full simulation yet.** The dedicated server currently does not tick
   pistons, hoppers, kegs, dispensers or crops, and inventory and combat are not yet
   server-authoritative. See `tools/dedicated-server/README.md`.
+- **At most four joins waiting from one address.** A connection counts against a pool
+  of 32 joins in progress (four from one IPv4 address or IPv6 /64) until its player has
+  finished joining; past that it is turned away (a WebSocket player is told "Too many
+  players are joining from your network at once. Try again in a minute."). The server
+  sees a proxy's clients by the `X-Forwarded-For` it sends only when the proxy reaches
+  it from loopback, so run any reverse proxy of your own on loopback (as the image's
+  Caddy does, inside the same container) or with host networking. A proxy in another
+  container, or Docker's userland proxy for IPv6 clients of port 6767, makes every
+  client look like one address.
 - This is a single self-hostable world server. AxeNStax runs no hosted fleet for
   anyone (the old Spec 07 Agones design is retired).
 

@@ -401,13 +401,15 @@ fn a_joined_maker_leaves_a_drawing_and_takes_it_down_and_the_copies_stay() {
 }
 
 /// 2026-12 security review (A4): a drawing left in a Library is a Plan from outside. Under `host` or `members` (a joiner
-/// on a dedicated server is neither) it is refused and nothing reaches the shelf; under `anyone` it is left.
+/// on a dedicated server is neither) it is refused and nothing reaches the shelf; under `anyone` it is left. The final
+/// security review, L8: the joiner is told the server's operator has not opened it to Plans from outside.
 #[test]
 fn a_drawing_left_in_a_library_asks_the_plans_from_outside_policy() {
     use crate::plans_from_outside::PlansFromOutside;
     let mut s = Seat::maker("outside");
     let (plan, home) = s.draw(block::OAK_PLANKS);
-    let refused = maker::refusal_words(crate::plan_upload_wire::UploadRefusal::RefusedMark, 0);
+    let refused = maker::refusal_words(crate::plan_upload_wire::UploadRefusal::RefusedMark, crate::plan_upload_wire::OUTSIDE_CLOSED);
+    assert_eq!(refused, crate::plan_upload_wire::OUTSIDE_CLOSED_WORDS);
     for policy in [PlansFromOutside::Host, PlansFromOutside::Members] {
         s.j.hs.server.plans_from_outside = policy;
         s.open();

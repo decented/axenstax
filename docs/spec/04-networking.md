@@ -5479,7 +5479,27 @@ connection ever made appended a permanent `ServerPlayer` + transport. A server f
   whatever the credit window, so before this a sign-heavy spawn on a slow link queued past 8 MiB and
   an honest joiner was dropped mid-join (`chunk_push::a_slow_link_gets_a_heavy_spawn_ring_without_being_disconnected`).
   The hard bound still closes a client that does not read at all, since the per-tick StateUpdate keeps
-  going.
+  going. **A hold has an end (fix round 3, R3-M1):** a held client whose transport's unwritten bytes do
+  not fall below their lowest since the hold began for `state_outbox::HOLD_STALL_TICKS` (600 ticks,
+  30 s) is closed with "Your connection couldn't keep up with this world, so you've been disconnected.
+  Try joining again." (`hosted_server::FELL_BEHIND_REASON`; `ClientOutbox::note_transport` returns
+  `Link::Stalled`); a link that drains at all faster than the snapshots it is still sent makes a new
+  lowest and is never closed by this (`chunk_push::a_slow_link_that_keeps_draining_is_never_closed`,
+  75 s at 2 KB a tick). Before this a client that stopped reading on a link that takes only the
+  snapshots was held for ever, its outbox growing. The outbox itself is bounded too: past
+  `OUTBOX_DEFERRED_MAX_BYTES` (8 MiB) of everything but chunk pushes (bounded by the push's credit
+  window), a remote outbox lets its whole queue go, queues nothing more, and the client is closed with
+  the same words (`state_outbox::an_outbox_past_its_bound_lets_everything_go`). The block-change
+  overflow pass (past `CLIENT_QUEUE_MAX_BYTES`) runs only once a tick's budget of block changes is
+  queued, so a backlog of other deltas does not rescan the queue for every block change.
+- **WebSocket liveness (fix round 3, R3-M1).** A WebSocket client gone without a close (lid shut,
+  Wi-Fi dropped) used to hold its seat until TCP gave up, about 15 minutes, and a dedicated server
+  refused that player's reconnect meanwhile (one seat per npub on an unbound transport, below). The
+  server now pings every 5 s and closes a connection from which nothing (input, acknowledgement, pong)
+  has come for 30 s (`ws_transport::WsLiveness`, the QUIC keep-alive and idle times). Frames written
+  are not counted as a sign of life: a dead socket's kernel buffer takes them for minutes. A joined
+  client sends an input every tick whatever its download is doing, and its socket task answers pings,
+  so a slow link is not closed by this.
 - **Seats are for players who joined (2026-12 security review, A3).** A connection still joining
   (from accept until its `JoinAccept`) holds no player seat: it waits in the accept loop's pending
   pool (`admission::pre_auth`: at most 32 at once, 4 from one address, an IPv6 address counted by
@@ -5493,7 +5513,15 @@ connection ever made appended a permanent `ServerPlayer` + transport. A server f
   or dodge the per-address cap. (Where a container runtime hides client addresses behind one
   private address, all clients share that address's 4 pending places.) The
   QUIC accept loop validates a source address with a Retry before it holds anything, so a forged
-  Initial holds nothing. The 60 s pre-join limit (the player's signer) is unchanged.
+  Initial holds nothing. The 60 s pre-join limit (the player's signer) is unchanged. **A WebSocket
+  connection the pool turns away is told why (fix round 3, L11):** the server finishes its upgrade and
+  closes it with a close frame (code 1013, try again later) whose reason is the words: "Too many players
+  are joining this server at once. Try again in a minute." (pool full) or "Too many players are joining
+  from your network at once. Try again in a minute." (its address's four places taken;
+  `admission::pre_auth::Refusal::words`). At most 8 are being told at once, each for at most 5 s; past
+  that a refused connection is dropped unanswered. The native client hands a close frame's reason to the
+  game as the server's refusal, so the join screen shows it. Nothing changes over QUIC. Operators: run any reverse proxy on loopback or with host networking,
+  so the server sees each player's own address (`docs/operators/dedicated-server.md`).
 - **Bridge inbound bound (2026-12 security review, A7):** each QUIC and WebSocket bridge charges
   what it hands the game thread (as the inbound queue charges it) and closes a connection that
   would take it past `MAX_BRIDGE_INBOUND_BYTES` (twice `MAX_INBOUND_BYTES`), so a flood during a

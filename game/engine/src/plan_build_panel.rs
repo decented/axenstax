@@ -215,7 +215,7 @@ impl crate::GameState {
                     self.joined_build.ready = Some((seq, marker, rows));
                     self.joined_build_line(format!("The price has changed. {line} Choose again."));
                 }
-                UploadAnswer::Refused { why, .. } => self.joined_build_line(why.words()),
+                UploadAnswer::Refused { why, detail, .. } => self.joined_build_line(why.words_with(detail)),
                 UploadAnswer::Taken { .. } => {}
             }
         }

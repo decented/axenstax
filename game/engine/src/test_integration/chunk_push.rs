@@ -691,3 +691,95 @@ fn a_slow_link_gets_a_heavy_spawn_ring_without_being_disconnected() {
     let most = link.lock().unwrap().most;
     assert!(most < crate::network::MAX_OUTBOUND_QUEUE_BYTES / 2, "the link never held more than {most} bytes");
 }
+
+/// Fix round 3 (R3-M1): a joiner whose spawn ring (about 10 MB of signs) is still queued, over a [`SlowLink`]
+/// written at 2 KB a tick from its join on. The link from the server's side, and the joiner.
+fn slow_heavy_join(tag: &str) -> (HostedServer, std::sync::Arc<std::sync::Mutex<SlowState>>, Joiner) {
+    let mut hs = start_host(tag);
+    let host = hs.server.players[0].player.pos;
+    let spawn = crate::chunk_stream::column_of(host + glam::Vec3::new(3.0, 0.0, 0.0));
+    for col in columns_within(spawn, 1) {
+        hs.server.ensure_column_loaded(col.0, col.1);
+        for cy in 5..=7 {
+            fill_with_signs(&mut hs.server.world, (col.0, cy, col.1), 3_000);
+        }
+    }
+    let (wire, client) = crate::transport::channel_pair();
+    let link = std::sync::Arc::new(std::sync::Mutex::new(SlowState {
+        wire,
+        pending: Default::default(),
+        queued: 0,
+        most: 0,
+        closed: false,
+        credit: 0,
+    }));
+    hs.attach_test_remote_transport(Box::new(SlowLink(link.clone())));
+    let mut ticks = 0usize;
+    let tick = {
+        let link = link.clone();
+        move |hs: &mut HostedServer| {
+            hs.tick();
+            ticks += 1;
+            link.lock().unwrap().drain(if ticks <= 2 { usize::MAX / 2 } else { 2 * 1024 });
+        }
+    };
+    let j = Joiner::join_over(&mut hs, client, 4, tick);
+    (hs, link, j)
+}
+
+/// Fix round 3 (R3-M1): a joiner whose link takes nothing more (a client that stopped reading, or a dead
+/// socket) is held, then closed 30 s on, told why, and its queue let go of; before the fix it was held for
+/// ever, its queued chunks and deltas kept in memory.
+#[test]
+fn a_link_that_never_drains_is_closed_and_its_queue_let_go() {
+    let (mut hs, link, j) = slow_heavy_join("stalled-link");
+    let slot = j.slot;
+    let mut held_from = None;
+    let mut closed_at = None;
+    for t in 0..3 * crate::state_outbox::HOLD_STALL_TICKS {
+        hs.tick();
+        link.lock().unwrap().drain(0);
+        if held_from.is_none() && link.lock().unwrap().queued > crate::state_outbox::TRANSPORT_HOLD_BYTES {
+            held_from = Some(t);
+        }
+        if hs.slot_is_free(slot) {
+            closed_at = Some(t);
+            break;
+        }
+    }
+    let held_from = held_from.expect("the link backed up past the hold");
+    let closed_at = closed_at.expect("a link that never drains is closed");
+    assert!(
+        closed_at >= held_from + crate::state_outbox::HOLD_STALL_TICKS
+            && closed_at <= held_from + crate::state_outbox::HOLD_STALL_TICKS + 2,
+        "closed 30 s after the hold began (held at {held_from}, closed at {closed_at})"
+    );
+    let st = link.lock().unwrap();
+    assert!(!st.closed, "closed by the server's own rule, not the transport's bound");
+    let last = st.pending.back().expect("the refusal was written");
+    let (kind, body) = protocol::deserialize_header(last).expect("a framed packet");
+    assert_eq!(kind, protocol::PacketType::JoinReject);
+    let reject: protocol::JoinRejectPacket = protocol::safe_deserialize(body).expect("a refusal");
+    assert_eq!(reject.reason, crate::hosted_server::FELL_BEHIND_REASON);
+    assert_eq!(hs.queued_state_bytes(slot), 0, "its queue is let go of");
+}
+
+/// Fix round 3 (R3-M1): a slow link that keeps draining is held as long as it needs and never closed: 75 s at
+/// 2 KB a tick (about 320 kbit/s) with its spawn ring still going out.
+#[test]
+fn a_slow_link_that_keeps_draining_is_never_closed() {
+    let (mut hs, link, j) = slow_heavy_join("slow-draining");
+    let slot = j.slot;
+    let mut held = 0;
+    for _ in 0..(75 * 20) {
+        hs.tick();
+        link.lock().unwrap().drain(2 * 1024);
+        if link.lock().unwrap().queued > crate::state_outbox::TRANSPORT_HOLD_BYTES {
+            held += 1;
+        }
+        assert!(!hs.slot_is_free(slot), "a draining link is never closed");
+        assert!(!link.lock().unwrap().closed);
+    }
+    assert!(held > 2 * crate::state_outbox::HOLD_STALL_TICKS, "held for more than a minute ({held} ticks)");
+    assert!(!link.lock().unwrap().pending.is_empty(), "still draining at the end");
+}

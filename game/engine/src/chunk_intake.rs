@@ -214,6 +214,28 @@ impl ColumnCheck {
     }
 }
 
+/// The final security review (A5): how far from the server's body (in columns, either axis) a "local" column
+/// can be that the server still keeps track of: the farthest push radius (a joiner's render distance, at most
+/// [`crate::graphics_settings::RENDER_DISTANCE_MAX`]) plus the unload hysteresis and the server's forget slack
+/// (`chunk_push::forget_far`). Beyond it the server forgets a column itself.
+pub const NOTE_REACH: i32 =
+    crate::graphics_settings::RENDER_DISTANCE_MAX + crate::chunk_stream::UNLOAD_HYSTERESIS + crate::chunk_push::FORGET_SLACK;
+
+/// More "local" columns than an honest server can leave this client holding: every column within
+/// [`NOTE_REACH`] of the body, and one whole push ring round a new place (a respawn's notes, read before the
+/// update that moves the centre), with room to spare.
+pub const LOCAL_HONEST_MAX: usize = 4096;
+const _: () = assert!(
+    ((2 * NOTE_REACH + 1) * (2 * NOTE_REACH + 1)
+        + (2 * crate::graphics_settings::RENDER_DISTANCE_MAX + 1) * (2 * crate::graphics_settings::RENDER_DISTANCE_MAX + 1))
+        as usize
+        <= LOCAL_HONEST_MAX
+);
+
+fn within_reach(centre: (i32, i32), col: (i32, i32)) -> bool {
+    (col.0 - centre.0).abs() <= NOTE_REACH && (col.1 - centre.1).abs() <= NOTE_REACH
+}
+
 /// A joined client's pushed-chunk state. See the module docs.
 #[derive(Debug, Default)]
 pub struct ChunkIntake {
@@ -314,8 +336,19 @@ impl ChunkIntake {
     }
 
     /// Phase B2b — the server now holds this client's body in column `col`.
+    ///
+    /// The final security review (A5, completed): the "local" columns farther from it than the server keeps
+    /// anything ([`NOTE_REACH`]) are let go of here, as the server's own backstop forgets them
+    /// (`chunk_push::forget_far`), so a host's notes for far columns cannot pile up for the session. Run when
+    /// the centre moves, or when the set is larger than any honest one.
     pub fn set_server_centre(&mut self, col: (i32, i32)) {
+        let moved = self.server_centre != Some(col);
         self.server_centre = Some(col);
+        if moved || self.local.len() > LOCAL_HONEST_MAX {
+            let near = |c: &(i32, i32)| within_reach(col, *c);
+            self.local.retain(near);
+            self.unverified.retain(|c, _| near(c));
+        }
     }
 
     /// Phase B2b — take in a `ColumnLocal` note: the server said column
@@ -336,6 +369,13 @@ impl ChunkIntake {
         }
         if self.holds_pushed(col) {
             log::debug!("Local note for pushed column {col:?}; keeping the pushed copy");
+            return;
+        }
+        // The final security review (A5, completed): a note for a column beyond anything the server keeps round
+        // its body is taken (it may be the first of a new place's notes, read before the update that moves the
+        // centre there) only while the set is no larger than an honest one; past that it is counted and dropped.
+        if self.local.len() >= LOCAL_HONEST_MAX && !self.server_centre.is_some_and(|c| within_reach(c, col)) {
+            log::debug!("Local note for far column {col:?}; ignored");
             return;
         }
         self.local.insert(col);
@@ -1381,6 +1421,40 @@ mod tests {
         assert!(!intake.apply(&mut joiner, &mut loaded, &reg(), &cont));
         assert_eq!(intake.applied(), MAX_CHUNK_Y as u32 + 2);
         assert_eq!(joiner.meta_at(32, 0, 48), 0);
+    }
+
+    /// The final security review (A5, completed): a host's notes for columns far from the server's body do not
+    /// pile up. Far notes are let go of once the centre is known (as the server forgets them), and past an
+    /// honest set's size a far note is counted and dropped; notes near the body are always taken.
+    #[test]
+    fn a_note_far_from_the_server_centre_is_ignored() {
+        let mut intake = ChunkIntake::default();
+        intake.expect_notes(8, (0, 0));
+        // A respawn's notes can be read before the update that moves the centre: taken.
+        intake.note_local((500, 500), 1);
+        assert!(intake.is_local((500, 500)));
+        intake.set_server_centre((500, 500));
+        intake.note_local((0, 0), 1);
+        assert!(intake.is_local((500, 500)) && intake.is_local((0, 0)));
+        // The centre moves on: what is beyond the server's reach goes.
+        intake.set_server_centre((500, 500 + NOTE_REACH));
+        assert!(!intake.is_local((0, 0)), "the far column is let go of");
+        assert!(intake.is_local((500, 500)), "one within reach stays");
+        // A flood of far notes stops at an honest set's size, and a note near the body is still taken.
+        let centre = (0, 0);
+        intake.set_server_centre(centre);
+        let applied = intake.applied();
+        for i in 0..20_000 {
+            intake.note_local((1_000 + i, -1_000), 1);
+        }
+        assert_eq!(intake.applied(), applied + 20_000, "every note counts towards the ack");
+        assert!(intake.local.len() <= LOCAL_HONEST_MAX, "{}", intake.local.len());
+        intake.note_local((3, 3), 1);
+        assert!(intake.is_local((3, 3)), "a near note past the size is still taken");
+        // And the next update lets the far ones go.
+        intake.set_server_centre(centre);
+        assert!(intake.local.iter().all(|&c| within_reach(centre, c)), "only near columns are left");
+        assert!(intake.unverified.keys().all(|&c| within_reach(centre, c)));
     }
 
     #[test]

@@ -470,6 +470,10 @@ const SERVER_FULL: &str = "This world is full. Try again later.";
 /// What a kicked player is told before their connection closes.
 const KICK_REASON: &str = "You were removed from this world by its operator.";
 
+/// Fix round 3 (R3-M1): what a joiner is told when its connection could not keep up (held with no progress
+/// for 30 s, or its queue past its bound) and was closed.
+pub const FELL_BEHIND_REASON: &str = "Your connection couldn't keep up with this world, so you've been disconnected. Try joining again.";
+
 /// Told to the operator when they join over a transport with no channel
 /// binding (WebSocket — TLS ends at the proxy). Such a join could be a relayed
 /// replay of the operator's signature, so it never carries operator privileges
@@ -8942,9 +8946,18 @@ impl HostedServer {
             // Fix round 2 (R1-M4) — back-pressure: while the transport holds more than
             // `TRANSPORT_HOLD_BYTES` unwritten, only the tick's snapshot goes; the queued deltas and
             // chunk pushes wait for the link, so a slow honest link is paced, never disconnected.
-            let held = self.transports[i]
-                .queued_bytes()
-                .is_some_and(|q| q > crate::state_outbox::TRANSPORT_HOLD_BYTES);
+            // Fix round 3 (R3-M1) — but a held link that makes no progress for 30 s (it takes only the
+            // snapshots, or nothing: a dead socket), or an outbox past its bound, is closed.
+            let link = outbox.note_transport(self.server_tick, self.transports[i].queued_bytes());
+            if link == crate::state_outbox::Link::Stalled || outbox.fell_behind() {
+                let why = if outbox.fell_behind() { "its queue passed its bound" } else { "its held link made no progress" };
+                log::warn!("Player {i}: connection fell behind ({why}); disconnecting it");
+                if let Some(left) = self.release_slot(i, Some(FELL_BEHIND_REASON)) {
+                    self.send_to_joined_except(i, &left);
+                }
+                continue;
+            }
+            let held = link == crate::state_outbox::Link::Held;
             let packets = if held { outbox.drain_held(&template) } else { outbox.drain_packets(&template) };
             for pkt in packets {
                 self.transports[i].send_to_client(&pkt);

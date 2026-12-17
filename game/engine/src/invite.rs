@@ -51,8 +51,11 @@ pub struct Invite {
     pub attestation: Option<nostr::Event>,
 }
 
-/// What the player sees when an invite link cannot show that its key is the host's.
-pub const UNBOUND_INVITE: &str = "This invite link can't be checked. Ask for a fresh one.";
+/// What the player sees when an invite link cannot show that its key is the host's. Only a link with no
+/// (readable) attestation gets here, and only an older host writes one (0.7.0 and before), so the cure is the
+/// host updating, not a fresh link from the same build (the final security review, L4).
+pub const UNBOUND_INVITE: &str =
+    "This invite is from an older version of the game. Ask the host to update and send a new one.";
 
 /// Every way a pasted link can be wrong. Distinct variants so the UI can say
 /// something specific ("that invite has expired") instead of "bad link".
@@ -411,6 +414,9 @@ mod tests {
         assert!(!bare.runtime_is_bound(&[row(None)]));
         assert!(!bare.runtime_is_bound(&[row(Some([9; 32]))]));
         assert!(bare.runtime_is_bound(&[row(Some(inv.host_runtime))]), "the runtime a verified call taught");
+        // The final security review, L4: the refusal for such a link names the cure (the host updating); a
+        // fresh link from the same older host would fail the same way.
+        assert!(UNBOUND_INVITE.contains("older version") && UNBOUND_INVITE.contains("update"), "{UNBOUND_INVITE}");
     }
 
     #[test]

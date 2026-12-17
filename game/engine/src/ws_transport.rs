@@ -183,38 +183,97 @@ async fn killed(kill: &mut tokio::sync::watch::Receiver<bool>) {
     }
 }
 
+/// Fix round 3 (R3-M1): how a server-side WebSocket notices a client that is gone without closing (a laptop lid
+/// shut, Wi-Fi dropped: no FIN, so TCP alone takes about 15 minutes), as a QUIC connection does with its
+/// keep-alive and idle timeout (`network::Liveness::DEFAULT`, the same times): the server pings every
+/// `ping_every`, and a connection from which nothing (an input, an acknowledgement, a pong) has come for `idle`
+/// is closed. A joined client sends an input every tick, whatever its download is doing (the two directions of a
+/// TCP connection do not wait on each other), and its socket task answers every ping it reads. How fast frames
+/// are written is no sign of life: on a dead socket the kernel takes them into its send buffer, which on a link
+/// that was streaming chunks can hold minutes of game traffic.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WsLiveness {
+    pub ping_every: Duration,
+    pub idle: Duration,
+}
+
+impl WsLiveness {
+    pub(crate) const DEFAULT: WsLiveness = WsLiveness {
+        ping_every: match crate::network::Liveness::DEFAULT.keep_alive {
+            Some(every) => every,
+            None => Duration::from_secs(5),
+        },
+        idle: crate::network::Liveness::DEFAULT.idle,
+    };
+}
+
+/// The writer's side of [`WsLiveness`]: when to ping.
+struct WriterBeat {
+    ping_every: Duration,
+    start: tokio::time::Instant,
+}
+
+/// Resolves at the next ping time, never without a beat.
+async fn ping_due(ping: &mut Option<tokio::time::Interval>) {
+    match ping {
+        Some(every) => {
+            every.tick().await;
+        }
+        None => std::future::pending::<()>().await,
+    }
+}
+
+/// What the writer sends next.
+enum Out {
+    Frame(Charged),
+    Ping,
+}
+
 /// The server-side writer: each queued frame onto `sink`, its charge taken off `queued` as it is taken from the
-/// queue. `Some(sink)` once the game side let go (the caller closes it); `None` when the socket failed or the
-/// connection was killed (the queue went past its bound).
+/// queue, and a ping every [`WsLiveness::ping_every`] (R3-M1). `Some(sink)` once the game side let go (the caller
+/// closes it); `None` when the socket failed or the connection was killed (the queue went past its bound).
 async fn write_out<S>(
     mut sink: S,
     mut out_rx: tokio::sync::mpsc::UnboundedReceiver<Charged>,
     mut kill: tokio::sync::watch::Receiver<bool>,
+    beat: Option<WriterBeat>,
 ) -> Option<S>
 where
     S: futures_util::Sink<Message> + Unpin,
 {
+    let mut ping = beat.as_ref().map(|b| {
+        let mut every = tokio::time::interval_at(b.start + b.ping_every, b.ping_every);
+        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        every
+    });
     loop {
-        let frame = tokio::select! {
+        // The ping before the queue, so a backlog cannot keep it from being sent.
+        let next = tokio::select! {
             biased;
             _ = killed(&mut kill) => None,
+            _ = ping_due(&mut ping) => Some(Out::Ping),
             f = out_rx.recv() => match f {
-                Some(f) => Some(f),
+                Some(f) => Some(Out::Frame(f)),
                 None => return Some(sink),
             },
         };
-        let sent = match frame {
-            Some(frame) => {
-                let data = frame.take();
-                // tungstenite 0.26: `Binary` holds `Bytes`; `Vec<u8>` converts losslessly.
+        let message = match next {
+            // tungstenite 0.26: `Binary` holds `Bytes`; `Vec<u8>` converts losslessly.
+            Some(Out::Frame(frame)) => Some(Message::Binary(frame.take().into())),
+            Some(Out::Ping) => Some(Message::Ping(Default::default())),
+            None => None,
+        };
+        let sent = match message {
+            Some(message) => {
                 tokio::select! {
                     biased;
                     _ = killed(&mut kill) => false,
-                    r = sink.send(Message::Binary(data.into())) => r.is_ok(),
+                    r = sink.send(message) => r.is_ok(),
                 }
             }
             None => false,
         };
+
         if !sent {
             // The socket is gone or was killed (review of B1 to B3, fix 4): nothing queued will be
             // written. Closing and dropping the queue drops every frame in it, each giving its charge back; a
@@ -235,6 +294,14 @@ fn bridge_ws_server<S>(ws: tokio_tungstenite::WebSocketStream<S>) -> WebSocketSe
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
+    bridge_ws_server_with(ws, WsLiveness::DEFAULT)
+}
+
+/// [`bridge_ws_server`] with the given liveness times (tests shorten them).
+fn bridge_ws_server_with<S>(ws: tokio_tungstenite::WebSocketStream<S>, liveness: WsLiveness) -> WebSocketServerTransport
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel::<Charged>();
     let (in_tx, in_rx) = mpsc::channel::<Packet>();
     let (sink, mut stream) = ws.split();
@@ -245,11 +312,12 @@ where
     let mut kill_reader = kill.subscribe();
     let bridge_in = crate::transport::BridgeInbound::default();
     let bridge_in_reader = bridge_in.clone();
+    let beat = WriterBeat { ping_every: liveness.ping_every, start: tokio::time::Instant::now() };
 
     // Writer: drain the outbound queue onto the socket. When the game side
     // drops the transport (slot freed), flush and send a Close frame.
     tokio::spawn(async move {
-        if let Some(mut sink) = write_out(sink, out_rx, kill_writer.clone()).await {
+        if let Some(mut sink) = write_out(sink, out_rx, kill_writer.clone(), Some(beat)).await {
             let mut kill_writer = kill_writer;
             tokio::select! {
                 biased;
@@ -259,15 +327,20 @@ where
         }
     });
 
-    // Reader: socket → inbound queue; synthesize a Disconnect on close.
+    // Reader: socket → inbound queue; synthesize a Disconnect on close, or when nothing has come in for
+    // `liveness.idle` (R3-M1).
     tokio::spawn(async move {
         loop {
             let item = tokio::select! {
                 biased;
                 _ = killed(&mut kill_reader) => break,
-                item = stream.next() => match item {
-                    Some(item) => item,
-                    None => break,
+                item = tokio::time::timeout(liveness.idle, stream.next()) => match item {
+                    Ok(Some(item)) => item,
+                    Ok(None) => break,
+                    Err(_) => {
+                        log::info!("WebSocket: nothing heard from a client for {:?}; closing it", liveness.idle);
+                        break;
+                    }
                 },
             };
             match item {
@@ -284,7 +357,7 @@ where
                     }
                 }
                 Ok(Message::Close(_)) | Err(_) => break,
-                _ => {} // text/ping/pong — ignored (constant 20 TPS traffic keeps it warm)
+                _ => {} // text/ping/pong — nothing to hand on; hearing it is what keeps the connection (R3-M1)
             }
         }
         // Release after the last frame's send: whoever sees `closed` sees that frame (FU4a, L3).
@@ -331,6 +404,7 @@ pub fn spawn_ws_accept_thread(
 
             rt.block_on(async move {
                 let pre_auth = crate::admission::pre_auth::PreAuthPool::new();
+                let telling = Arc::new(AtomicUsize::new(0));
                 let bind_addr: SocketAddr =
                     format!("0.0.0.0:{port}").parse().expect("valid bind address");
                 let listener = match TcpListener::bind(bind_addr).await {
@@ -368,6 +442,7 @@ pub fn spawn_ws_accept_thread(
                                 Ok(ticket) => ticket,
                                 Err(refusal) => {
                                     log::info!("Rejecting a WebSocket connection: {refusal}");
+                                    tell_refusal(stream, refusal, &telling);
                                     continue;
                                 }
                             };
@@ -406,10 +481,10 @@ pub fn spawn_ws_accept_thread(
                                             .flatten()
                                             .and_then(|h| crate::admission::pre_auth::forwarded_client(&h));
                                         if client.is_some_and(|ip| !ticket.rekey(ip)) {
-                                            log::info!(
-                                                "Rejecting a WebSocket connection: {}",
-                                                crate::admission::pre_auth::Refusal::SourceFull
-                                            );
+                                            let refusal = crate::admission::pre_auth::Refusal::SourceFull;
+                                            log::info!("Rejecting a WebSocket connection: {refusal}");
+                                            let mut ws = ws;
+                                            let _ = tokio::time::timeout(REFUSAL_TELL_TIMEOUT, ws.close(Some(refusal_frame(refusal)))).await;
                                             false
                                         } else {
                                             log::info!("A WebSocket player connected");
@@ -486,7 +561,13 @@ pub fn connect_ws(url: &str) -> Result<WebSocketClientTransport, String> {
                     tokio::select! {
                         item = stream.next() => match item {
                             Some(Ok(Message::Binary(b))) => { let _ = in_tx.send(b.to_vec()); }
-                            Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                            Some(Ok(Message::Close(frame))) => {
+                                if let Some(reject) = close_reason_as_reject(frame.as_ref()) {
+                                    let _ = in_tx.send(reject);
+                                }
+                                break;
+                            }
+                            Some(Err(_)) | None => break,
                             _ => {}
                         },
                         out = out_rx.recv() => match out {
@@ -505,6 +586,51 @@ pub fn connect_ws(url: &str) -> Result<WebSocketClientTransport, String> {
         .map_err(|e| format!("Failed to spawn ws client thread: {e}"))?;
 
     Ok(WebSocketClientTransport { outbound: out_tx, inbound: in_rx, ws_host, _thread: Some(handle) })
+}
+
+/// The final security review, L11: a connection the pending pool turns away is told why (a WebSocket close frame
+/// with the refusal's words, `admission::pre_auth::Refusal::words`), so the player sees it rather than a dropped
+/// connection. At most this many are being told at once; past that one is dropped unanswered, so refusing costs the
+/// server little.
+const REFUSALS_TOLD_AT_ONCE: usize = 8;
+/// How long the server spends telling one refused connection (its upgrade and the close).
+const REFUSAL_TELL_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn refusal_frame(refusal: crate::admission::pre_auth::Refusal) -> tokio_tungstenite::tungstenite::protocol::CloseFrame {
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+    tokio_tungstenite::tungstenite::protocol::CloseFrame { code: CloseCode::Again, reason: refusal.words().into() }
+}
+
+/// Finish `stream`'s upgrade and close it with `refusal`'s words, off the accept loop and bounded
+/// ([`REFUSALS_TOLD_AT_ONCE`], [`REFUSAL_TELL_TIMEOUT`]).
+fn tell_refusal(stream: tokio::net::TcpStream, refusal: crate::admission::pre_auth::Refusal, telling: &Arc<AtomicUsize>) {
+    if telling.fetch_add(1, Ordering::Relaxed) >= REFUSALS_TOLD_AT_ONCE {
+        telling.fetch_sub(1, Ordering::Relaxed);
+        return;
+    }
+    let telling = telling.clone();
+    tokio::spawn(async move {
+        let _ = tokio::time::timeout(REFUSAL_TELL_TIMEOUT, async {
+            if let Ok(mut ws) = tokio_tungstenite::accept_async_with_config(stream, Some(server_ws_config())).await {
+                let _ = ws.close(Some(refusal_frame(refusal))).await;
+            }
+        })
+        .await;
+        telling.fetch_sub(1, Ordering::Relaxed);
+    });
+}
+
+/// The client half of [`refusal_frame`]: a close frame from the server that says why is handed to the game as the
+/// server's refusal (a `JoinReject` with those words, one line, at most the frame's 123 bytes), so the join screen
+/// shows it. A close with no words is an ordinary close.
+fn close_reason_as_reject(frame: Option<&tokio_tungstenite::tungstenite::protocol::CloseFrame>) -> Option<Vec<u8>> {
+    let reason: String = frame?.reason.as_str().chars().filter(|c| !c.is_control()).take(123).collect();
+    let reason = reason.trim();
+    if reason.is_empty() {
+        return None;
+    }
+    let reject = crate::protocol::JoinRejectPacket { reason: reason.to_string() };
+    Some(crate::protocol::serialize_packet(crate::protocol::PacketType::JoinReject, &reject))
 }
 
 /// D12 — the address to dial and the certificate pin, from `url`'s `#cert=<64 hex>` (the rest of the
@@ -602,7 +728,7 @@ mod tests {
         assert_eq!(queued.load(Ordering::Relaxed), 3_210);
         let gone = futures_util::sink::unfold((), |(), _m: super::Message| async { Err::<(), &str>("the socket is gone") });
         let (_kill, kill_rx) = tokio::sync::watch::channel(false);
-        let out = rt.block_on(super::write_out(Box::pin(gone), rx, kill_rx));
+        let out = rt.block_on(super::write_out(Box::pin(gone), rx, kill_rx, None));
         assert!(out.is_none(), "the writer ended on the failure");
         assert_eq!(queued.load(Ordering::Relaxed), 0, "no charge is left for a frame that will never be written");
         assert!(tx.send(super::Charged::new(vec![1], &queued)).is_err(), "nothing more is taken");
@@ -968,5 +1094,93 @@ mod tests {
         assert!(!reached(format!("wss://127.0.0.1:{port}/ws")), "no pin: a self-signed certificate is refused");
         assert!(super::connect_ws(&format!("ws://127.0.0.1:{port}/ws#cert={pin}")).is_err(), "a pin needs wss");
         assert!(super::connect_ws(&format!("wss://127.0.0.1:{port}/ws#cert=abc")).is_err(), "a short pin is refused");
+    }
+
+    /// A server-side transport on loopback with the given liveness times, and the raw client socket.
+    fn accepted_with(
+        rt: &tokio::runtime::Runtime,
+        liveness: super::WsLiveness,
+    ) -> (super::WebSocketServerTransport, tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) {
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let connect = rt.spawn(async move {
+            let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+            tokio_tungstenite::client_async(format!("ws://{addr}"), tcp).await.unwrap().0
+        });
+        let server = rt.block_on(async move {
+            let (stream, _) = listener.accept().await.expect("a connection");
+            let ws = tokio_tungstenite::accept_async_with_config(stream, Some(super::server_ws_config())).await.expect("the upgrade");
+            super::bridge_ws_server_with(ws, liveness)
+        });
+        (server, rt.block_on(connect).unwrap())
+    }
+
+    /// Fix round 3 (R3-M1): a client that is gone without closing (it sends nothing and answers no ping) is
+    /// closed once nothing has been heard for the idle time, and the game is told (a Disconnect), as a QUIC
+    /// connection is; before the fix only TCP noticed, after about 15 minutes. One that reads (so answers the
+    /// pings) but sends nothing of its own stays.
+    #[test]
+    fn a_silent_websocket_client_is_closed_and_a_listening_one_is_not() {
+        use crate::transport::ServerTransport;
+        use futures_util::StreamExt as _;
+        let liveness = super::WsLiveness { ping_every: Duration::from_millis(50), idle: Duration::from_millis(400) };
+        assert_eq!(super::WsLiveness::DEFAULT.idle, Duration::from_secs(30));
+        assert_eq!(super::WsLiveness::DEFAULT.ping_every, Duration::from_secs(5));
+        let rt = rt();
+
+        let (silent, _socket) = accepted_with(&rt, liveness);
+        let since = std::time::Instant::now();
+        assert!(wait_until(|| silent.is_closed()), "a silent client is closed");
+        assert!(since.elapsed() >= liveness.idle, "not before the idle time");
+        let mut told = false;
+        while let Some(p) = silent.try_recv_from_client() {
+            told |= crate::protocol::deserialize_header(&p).is_some_and(|(k, _)| k == crate::protocol::PacketType::Disconnect);
+        }
+        assert!(told, "the game is told");
+
+        let (listening, socket) = accepted_with(&rt, liveness);
+        let (_sink, mut stream) = socket.split();
+        rt.spawn(async move { while stream.next().await.is_some() {} });
+        std::thread::sleep(liveness.idle * 4);
+        assert!(!listening.is_closed(), "a client that answers the pings stays");
+        drop(listening);
+        drop(silent);
+        drop(rt);
+    }
+
+    /// The final security review, L11: a join the pending pool turns away is told why (a close frame with the
+    /// words), and the game shows those words; before the fix the connection was dropped unanswered.
+    #[test]
+    fn a_join_the_pending_pool_turns_away_is_told_why() {
+        let _guard = crate::save::WorldsRootGuard::new("ws-told");
+        let port = 47143; // fixed, unusual; distinct from the tests above.
+        let mut hs = HostedServer::start(0, "ws-told-world".into(), 7, 2, RemoteTransport::WebSocket { port })
+            .expect("start dedicated WebSocket server");
+        hs.set_ws_public_hosts(crate::signet::ws_host::PublicHosts::parse(&["127.0.0.1"], port).unwrap());
+        std::thread::sleep(Duration::from_millis(400));
+
+        let rt = rt();
+        let _silent: Vec<_> = (0..crate::admission::pre_auth::PRE_AUTH_POOL)
+            .map(|_| {
+                rt.block_on(tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}")))
+                    .expect("a silent socket upgrades")
+                    .0
+            })
+            .collect();
+        for _ in 0..20 {
+            hs.tick();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut late = RemoteClient::connect_websocket(&format!("ws://127.0.0.1:{port}"), "Late", None)
+            .expect("connect WebSocket client");
+        let state = join_within(&mut hs, &mut late);
+        hs.shutdown();
+        assert_eq!(state, Err(crate::admission::pre_auth::Refusal::PoolFull.words().to_string()));
+
+        // The words fit a close frame, and a close with none is an ordinary close.
+        for refusal in [crate::admission::pre_auth::Refusal::PoolFull, crate::admission::pre_auth::Refusal::SourceFull] {
+            assert!(refusal.words().len() <= 123);
+        }
+        assert!(super::close_reason_as_reject(None).is_none());
     }
 }

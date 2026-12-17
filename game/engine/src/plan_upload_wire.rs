@@ -161,6 +161,14 @@ pub enum UploadRefusal {
 /// announced as one).
 pub const COULD_NOT_READ: &str = "The host couldn't read that Plan.";
 
+/// [`UploadRefusal::RefusedMark`]'s `detail` when a dedicated server's "Plans from outside" setting said no (the
+/// final security review, L8): such a server has no host seat, so under its default (`host`) no joiner may build
+/// or shelve a Plan brought in. An older client reads the detail as nothing and keeps the plain refusal.
+pub const OUTSIDE_CLOSED: u8 = 1;
+
+/// What the joined panel says for [`OUTSIDE_CLOSED`].
+pub const OUTSIDE_CLOSED_WORDS: &str = "The person who runs this server hasn't opened it to Plans from outside.";
+
 impl UploadRefusal {
     pub fn to_wire(self) -> u8 {
         self as u8
@@ -211,6 +219,15 @@ impl UploadRefusal {
             ForeignPlot => "This land belongs to another player.",
             SignIn => ItemNote::SignInToBuild.toast().unwrap_or(COULD_NOT_READ),
             NoRoomForBuilder => ItemNote::NoRoomForBuilder.toast().unwrap_or(COULD_NOT_READ),
+        }
+    }
+
+    /// [`Self::words`], read with the refusal's `detail` where it says more: a dedicated server's closed "Plans from
+    /// outside" ([`OUTSIDE_CLOSED`]).
+    pub fn words_with(self, detail: u8) -> &'static str {
+        match (self, detail) {
+            (UploadRefusal::RefusedMark, OUTSIDE_CLOSED) => OUTSIDE_CLOSED_WORDS,
+            _ => self.words(),
         }
     }
 

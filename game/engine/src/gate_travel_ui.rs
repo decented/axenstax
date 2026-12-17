@@ -100,10 +100,25 @@ pub enum FarRidePress {
     Stay,
 }
 
+/// The line under the prompt's buttons when seat 0 has a controller.
+pub const FAR_RIDE_PAD_HINT: &str = "A to ride on · B to stay";
+
+/// The final security review, L5: the prompt's answer from seat 0's controller, `(A pressed, B pressed)` this
+/// frame (`None`: no controller): A rides on, B stays (B wins when both are pressed), and only once `armed`.
+pub fn far_ride_pad_press(pad: Option<(bool, bool)>, armed: bool) -> Option<FarRidePress> {
+    match pad? {
+        _ if !armed => None,
+        (_, true) => Some(FarRidePress::Stay),
+        (true, false) => Some(FarRidePress::RideOn),
+        (false, false) => None,
+    }
+}
+
 /// Draw the "Ride on to <name>?" prompt (`line`, [`crate::gate_travel::ride_on_line`]) a joined client shows when
 /// the far host says it rode an arch whose line runs to one of its own contacts. The buttons take a press only
-/// when `interactable` (the cursor is free) and `armed` (the prompt has been up a moment).
-pub fn draw_far_ride(ctx: &egui::Context, line: &str, interactable: bool, armed: bool) -> Option<FarRidePress> {
+/// when `interactable` (the cursor is free) and `armed` (the prompt has been up a moment). With `pad` (seat 0 has
+/// a controller) the line under them says which buttons answer ([`far_ride_pad_press`]).
+pub fn draw_far_ride(ctx: &egui::Context, line: &str, interactable: bool, armed: bool, pad: bool) -> Option<FarRidePress> {
     use crate::gate_travel::{FAR_RIDE_TITLE, RIDE_ON, STAY};
     let mut press = None;
     egui::Window::new(FAR_RIDE_TITLE)
@@ -125,6 +140,10 @@ pub fn draw_far_ride(ctx: &egui::Context, line: &str, interactable: bool, armed:
                     press = Some(FarRidePress::Stay);
                 }
             });
+            if pad {
+                ui.add_space(4.0);
+                ui.weak(FAR_RIDE_PAD_HINT);
+            }
         });
     press
 }

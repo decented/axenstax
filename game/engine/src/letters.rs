@@ -160,17 +160,25 @@ pub fn read(path: &Path) -> Result<Letters, String> {
 
 impl Letters {
     /// What the game would have written (the 2026-12 security review, B9): every row's persona as lower-case
-    /// hex, and no row that is not a key, that repeats an earlier row's key, that was issued in the future,
-    /// or that lasts longer than [`LETTER_DAYS`]. A hand-edited file cannot hold a letter that never lapses.
+    /// hex, and no row that is not a key, that repeats an earlier row's key, or that lasts longer than
+    /// [`LETTER_DAYS`]. A hand-edited file cannot hold a letter that never lapses.
+    ///
+    /// A row issued in the future (written while this computer's clock ran ahead, then put right) is not
+    /// dropped (the final security review, L7): its issue time is clamped to now and it lapses no later than
+    /// [`LETTER_DAYS`] from now, so the holder is still let in and the letter still cannot outlast its days.
     fn canonicalise(&mut self, now: u64) {
         let mut seen = std::collections::HashSet::new();
         self.letters.retain_mut(|l| {
             let Some(key) = l.key() else { return false };
-            if !seen.insert(key) || l.issued_at > now.saturating_add(DAY_SECS) {
+            if !seen.insert(key) {
                 return false;
             }
             if l.expires_at > l.issued_at.saturating_add(LETTER_DAYS * DAY_SECS) {
                 return false;
+            }
+            if l.issued_at > now {
+                l.issued_at = now;
+                l.expires_at = l.expires_at.min(now.saturating_add(LETTER_DAYS * DAY_SECS));
             }
             l.persona = hex::encode(key);
             true
@@ -324,8 +332,8 @@ mod tests {
         assert_eq!(l.letters.len(), 1, "writing again replaces the upper-case row");
     }
 
-    /// The 2026-12 security review, B9: a row lasting past [`LETTER_DAYS`], issued in the future, repeating a
-    /// key or naming no key is dropped as the file is read, and every row comes back in lower-case hex.
+    /// The 2026-12 security review, B9: a row lasting past [`LETTER_DAYS`], repeating a key or naming no key is
+    /// dropped as the file is read, and every row comes back in lower-case hex.
     #[test]
     fn a_row_past_thirty_days_is_dropped_on_read() {
         let dir = std::env::temp_dir().join(format!("axenstax-letters-canon-{}", std::process::id()));
@@ -341,7 +349,6 @@ mod tests {
                 upper,
                 row(CAROL, now - 5, now + 2 * DAY_SECS),
                 row(DAN, now - 10, now - 10 + 400 * DAY_SECS),
-                row([5; 32], now + 10 * DAY_SECS, now + 11 * DAY_SECS),
                 Letter { persona: "not a key".into(), name: String::new(), issued_at: now, expires_at: now + 1 },
             ],
         };
@@ -351,6 +358,30 @@ mod tests {
         assert_eq!(back.letters[0].persona, hex::encode(CAROL), "kept once, in lower case");
         assert!(!back.holds(&DAN, now), "a 400-day letter is not live after read");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The final security review, L7: a letter written while the clock ran ahead, read after it was put right,
+    /// still admits its holder. Its issue time is clamped to now and it lapses no later than [`LETTER_DAYS`]
+    /// from now.
+    #[test]
+    fn a_letter_issued_in_the_future_is_clamped_to_now() {
+        let now = 1_000_000_000;
+        let ahead = now + 10 * DAY_SECS;
+        let mut l = Letters {
+            version: 1,
+            letters: vec![Letter {
+                persona: hex::encode(CAROL),
+                name: "Carol".into(),
+                issued_at: ahead,
+                expires_at: ahead + LETTER_DAYS * DAY_SECS,
+            }],
+        };
+        l.canonicalise(now);
+        assert_eq!(l.letters.len(), 1, "the row is kept");
+        assert_eq!(l.letters[0].issued_at, now, "issued now");
+        assert_eq!(l.letters[0].expires_at, now + LETTER_DAYS * DAY_SECS, "and no longer than its days from now");
+        assert!(l.holds(&CAROL, now), "the holder is let in");
+        assert!(!l.holds(&CAROL, now + LETTER_DAYS * DAY_SECS + 1), "and the letter still lapses");
     }
 
     #[test]

@@ -139,10 +139,11 @@ standing under the arch instead, and you need a cart to ride back.
 
 When you're visiting a friend and their arch points at someone who is also **your own**
 Kin or Kith friend, that lamp is green for you. Ride through and your game asks
-"Ride on to <name>?": press **Ride on** to go on to that friend's world, or **Stay** to
-stay where you are. Nothing happens until you press Ride on. If you leave the question
-for 20 seconds it goes away, and after a Stay (or a question left unanswered) you are
-not asked again for a minute. Their arch must point back at the world you came from.
+"Ride on to <name>?": press **Ride on** (A on a controller) to go on to that friend's world,
+or **Stay** (B) to stay where you are. Nothing happens until you press Ride on. If you leave
+the question for 20 seconds it goes away. After a Stay you can ride that arch again in 10
+seconds; after a question left unanswered, in a minute. Ride it sooner and you see "Ride
+again in a moment." Another arch can ask you straight away. Their arch must point back at the world you came from.
 You arrive in a cart, as always. To come home, ride back the way you came: through their arch to the
 friend you came from, then through that friend's arch that points at you.
 

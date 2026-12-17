@@ -760,7 +760,10 @@ joined seat is never the host or a local seat, its contact tier is its tier in t
 server), and a design this world keeps behind a plaque (`plan_keep`, by design hash) is not from outside, so a copy taken here
 always builds. Refused as `UploadRefusal::RefusedMark` ("This world doesn't take that Plan."), no new wire code. A drawing
 left in a Library (`Leave`, `shelf_leave::ask_for_proof`) is a Plan from outside too and is judged the same way (owner
-decision, 2026-12), so on a dedicated server's default (`host`) joiners leave nothing on its shelves.
+decision, 2026-12), so on a dedicated server's default (`host`) joiners leave nothing on its shelves. On a server with no
+host seat (a dedicated server) the refusal carries the existing `detail` byte `plan_upload_wire::OUTSIDE_CLOSED` (1), and
+the joiner is told "The person who runs this server hasn't opened it to Plans from outside." (the final security review,
+L8; `UploadRefusal::words_with`); an older client reads the detail as nothing and shows the plain words. No wire change.
 
 **refused-marks.txt (D12, T6).** `refused_marks.rs`, in the world's folder (`<worlds>/<world>/refused-marks.txt`). One mark a
 line, as its **two words** (any case and spacing; only a pair a mark can show counts) or its **64 hex characters**; blank
@@ -819,8 +822,10 @@ persona B it names, when B is J's own Kin or Kith contact.
   the line and its current contacts (fix round 1): a line retargeted or a standing revoked since the last packet 83 is
   what the ride says (`gate_travel::far_ride`). J's client: a ride told `LitForYou` is the way home (D8, unchanged); otherwise the check above,
   then (fix round 2 of the 2026-12 security review, R1-M3, C5) the question "Ride on to <name>?" with **Ride on** and
-  **Stay**, at most one at a time, gone after 20 s unanswered, none for 60 s after a Stay or an unanswered one
-  (`gate_travel::FarRideAsk`); nothing leaves without the press, so a host learns nothing from a guessed tag. On
+  **Stay**, at most one at a time, gone after 20 s unanswered, none at that arch for 60 s after an unanswered one or a
+  press, or 10 s after a Stay (`gate_travel::FarRideAsk`; the final security review, L5: the quiet time is the arch's, a
+  ride told in it toasts "Ride again in a moment.", and a controller answers, A Ride on, B Stay); nothing leaves
+  without the press, so a host learns nothing from a guessed tag. On
   Ride on the check runs again (still joined to A, the tag still matching B), then the ordinary joined leave and the contact join to B with `via_gate` and the new trailing
   `JoinRequestPacket.arriving_from = Some(A)` (A the verified host persona being left). The `Transit` is
   `{ persona, sign_in_generation, far_host, home_world: Option, came_from: Option }`: a joiner's has no home world and
@@ -989,8 +994,11 @@ bullets above differ, this wins.
   verifies who a rider is at every join (kind 21236), so a letter is checked by persona. A letter lasts 30 days;
   writing one again renews it; **Tear up** removes the row. Revoking is local and immediate. Rows are matched by
   decoded key everywhere (admission, writing again, tearing up), and a read keeps only what the game would have
-  written: each persona once, as lower-case hex, issued no later than a day from now, lasting at most 30 days
-  (the 2026-12 security review, B9: a hand-edited upper-case row was "torn up" and still admitted).
+  written: each persona once, as lower-case hex, lasting at most 30 days (the 2026-12 security review, B9: a
+  hand-edited upper-case row was "torn up" and still admitted). A row issued later than now (this computer's
+  clock went back since it was written) is not dropped: it is read as issued now, and expires no later than
+  30 days from now (the final security review, L7: it used to be dropped, so a clock correction tore up
+  letters).
 - **Where a letter counts.** (1) The online door: `online_admission::admit` accepts a holder as
   `AdmitReason::ByLetter`, after the household's approval check an invite gets (`invite_may_admit`), with no
   bearer; the holder goes on the session allowlist and nowhere in the book. The file is read again at every offer

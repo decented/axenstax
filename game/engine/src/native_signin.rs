@@ -63,7 +63,13 @@ enum SignInEvent {
     },
     /// The household refused this persona (nothing was written).
     NeedsApproval { generation: u64, request: crate::admin::Request },
+    /// A signer said no to the QR while the wait goes on (remembered, not final: anyone who sees the
+    /// pairing's key can send a refusal, so a genuine scan still pairs). The final security review, L10.
+    SaidNo { generation: u64 },
 }
+
+/// Shown under the QR once a signer has said no while the wait goes on ([`signer_said_no`]).
+pub const SIGNER_SAID_NO: &str = "A signer said no. Scan again to try again.";
 
 struct Manager {
     status: SignInStatus,
@@ -77,6 +83,8 @@ struct Manager {
     /// The current attempt is the startup confirmation of a cached identity (a
     /// restore), not a pairing: closing the dialog leaves it waiting.
     restoring: bool,
+    /// The attempt (by generation) whose QR a signer said no to while the wait goes on.
+    said_no: Option<u64>,
 }
 
 static MANAGER: Mutex<Manager> = Mutex::new(Manager {
@@ -84,6 +92,7 @@ static MANAGER: Mutex<Manager> = Mutex::new(Manager {
     rx: None,
     generation: 0,
     restoring: false,
+    said_no: None,
 });
 
 /// How often a worker blocked in the handshake re-checks whether it has been
@@ -93,6 +102,11 @@ const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 /// The current sign-in status (clone — cheap, drives the dialog).
 pub fn status() -> SignInStatus {
     MANAGER.lock().map(|m| m.status.clone()).unwrap_or(SignInStatus::Idle)
+}
+
+/// Whether a signer has said no to the current attempt's QR while it still waits ([`SIGNER_SAID_NO`]).
+pub fn signer_said_no() -> bool {
+    MANAGER.lock().is_ok_and(|m| m.said_no == Some(m.generation) && matches!(m.status, SignInStatus::AwaitingScan { .. }))
 }
 
 /// Reset to idle (the dialog closed / cancelled / "Try again"). Bumps the
@@ -285,6 +299,12 @@ pub fn poll() {
         let (generation, result) = match ev {
             SignInEvent::Done { generation, result } => (generation, Ok(result)),
             SignInEvent::NeedsApproval { generation, request } => (generation, Err(request)),
+            SignInEvent::SaidNo { generation } => {
+                if generation == current {
+                    m.said_no = Some(generation);
+                }
+                continue;
+            }
         };
         if generation != current {
             // From an attempt that was cancelled or replaced — never let it
@@ -421,9 +441,18 @@ fn spawn_worker(session: BunkerSession, initial: SignInStatus) {
             // triggers the phone approval prompt (the live step). Raced against
             // cancellation; the session is shut down AFTER the select so the
             // borrow held by the handshake future has ended.
+            // The final security review, L10: a refusal seen meanwhile is said under the QR while the wait goes on.
+            let said_no = async {
+                while !session.signer_said_no() {
+                    tokio::time::sleep(CANCEL_POLL).await;
+                }
+                let _ = tx.send(SignInEvent::SaidNo { generation });
+                std::future::pending::<()>().await
+            };
             let handshake = tokio::select! {
                 r = session.user_public_key() => Some(r),
                 () = superseded(generation) => None,
+                () = said_no => None,
             };
             let pubkey = match handshake {
                 None => {
@@ -671,6 +700,27 @@ mod tests {
             "stale result must not touch the current attempt: {:?}",
             status()
         );
+        reset();
+    }
+
+    /// The final security review, L10: a signer's "no" while the QR still waits is said under it, for that
+    /// attempt only; a stale attempt's word changes nothing, and a new attempt starts without it.
+    #[test]
+    fn a_signers_no_is_said_while_the_qr_still_waits() {
+        let _g = manager_lock();
+        let (old, old_tx) = begin_attempt(SignInStatus::AwaitingScan { uri: "nostrconnect://a".into() }).unwrap();
+        assert!(!signer_said_no());
+        let (generation, tx) = begin_attempt(SignInStatus::AwaitingScan { uri: "nostrconnect://b".into() }).unwrap();
+        let _ = old_tx.send(SignInEvent::SaidNo { generation: old });
+        let _ = tx.send(SignInEvent::SaidNo { generation: old });
+        poll();
+        assert!(!signer_said_no(), "a stale attempt's word changes nothing");
+        let _ = tx.send(SignInEvent::SaidNo { generation });
+        poll();
+        assert!(signer_said_no(), "said while the wait goes on");
+        assert!(matches!(status(), SignInStatus::AwaitingScan { .. }), "and the QR stays up: {:?}", status());
+        let _ = begin_attempt(SignInStatus::AwaitingScan { uri: "nostrconnect://c".into() }).unwrap();
+        assert!(!signer_said_no(), "a new attempt starts without it");
         reset();
     }
 
