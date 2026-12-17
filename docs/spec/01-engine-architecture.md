@@ -1368,7 +1368,7 @@ the sidecar carries it), or a Plan anywhere in its window.
 Restore's canonical-bytes comparison re-encodes through `canonical_form`
 (`Capture::Existing`), which is not gated: an image an older build wrote with a
 Plan in a joined seat still restores and re-encodes byte for byte (the first
-version gated that too and turned such images into a restore fault; Codex diff
+version gated that too and turned such images into a restore fault; independent diff
 review, 2026-12-03). An accepted, un-acknowledged pack Deposit would otherwise be
 captured twice (cargo plus the raw bag). No schema change. `restore_from_checkpoint`
 still has no production caller, and restored seats are still not parked (a body

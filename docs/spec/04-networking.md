@@ -3953,7 +3953,7 @@ custody (see the CLAUDE.md known-debt entry for what stays open).
   again before reading its digest). Before, the flush sent `SetAutoRefill`
   mid-flight and the server released the seat; the first fix settled at the
   outgoing flush, which runs after the tick, so a placement in the retirement
-  tick still used the old value (Codex diff review, 2026-12-03). Strict's own press-before-config race stays
+  tick still used the old value (independent diff review, 2026-12-03). Strict's own press-before-config race stays
   with C3d.
 - **Known gap (owner call O1, accepted):** the reverse overflow. If the client
   fits a grant that the server's copy overflows, the client keeps it and the
@@ -4077,7 +4077,7 @@ chunks }`, then `Chunk { seq, index, bytes }`, or `None { seq, why }` (`NoBody`:
 hash, washed again; no mark, no marker, never a Master), bincode-encoded then raw-deflated. Every chunk but the last
 is exactly `CHUNK` (16 384) bytes; `len <= MAX_BODY` (1 MiB, both deflated and inflated) and `chunks <= MAX_CHUNKS`
 (64) are checked by the client before anything is allocated. The encoded size is bounded before the encoding is
-built (`plan_wash::encoded_len`, Codex review fix 6): a kept body within 1 MiB can have a canonical copy past it
+built (`plan_wash::encoded_len`, review fix 6): a kept body within 1 MiB can have a canonical copy past it
 (rebuilt lineage names can be longer), and that read is `TooLarge`.
 
 **The server's read** (`handle_plan_body_request`). A read number not above the connection's last is dropped
@@ -4099,7 +4099,7 @@ new source); anything else stops it `Changed`. A new life ends a send or offer w
 it without a word. Chunks go at most `SEAT_CHUNKS_PER_TICK` (4) a seat and `HOST_CHUNKS_PER_TICK` (8) a host, and a
 send not finished within `SEND_DEADLINE_TICKS` (600, 30 s) stops `TimedOut`.
 
-**Backpressure: the credit window** (Codex review fix 1, owner decision 2026-12-04; cumulative acks, fix round 2).
+**Backpressure: the credit window** (review fix 1, owner decision 2026-12-04; cumulative acks, fix round 2).
 Each seat counts the chunk payload bytes sent and not yet acked, and sends the next chunk only while that count
 plus the chunk stays within `PLAN_WINDOW_BYTES` (two chunks, 32 KiB). The 32 KiB is **chunk payload credit**: heads
 and refusals are not counted in it; they are small extra frames (under 100 bytes each, one head per read and at most
@@ -4128,7 +4128,7 @@ so a client acking ahead can let more Plan chunks into it than the window, and a
 over by a Plan frame as by any other frame. A `HostHandle::queued_bytes` accessor there is later hardening and an
 owner call, since it needs a commit to that repository. A refusal that does
 not fit is held, one per seat, and only for the seat's **current** read: an older read's refusal never replaces it
-(Codex review fix 3). Each WebSocket frame holds its own charge on the queue count and gives it back when it is
+(review fix 3). Each WebSocket frame holds its own charge on the queue count and gives it back when it is
 dropped, wherever (taken by the writer, refused by a closed queue, or left in the queue when the writer fails), so a
 send racing a failing writer leaves no charge behind (fix 4 and the fix round). No transport's disconnect behaviour changed.
 
