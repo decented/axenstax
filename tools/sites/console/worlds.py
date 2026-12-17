@@ -60,7 +60,9 @@ _ID_RE = re.compile(r"^[A-Za-z0-9 ._-]{1,64}$")
 # bytes). Mirrors the engine's import-bomb posture; refuse rather than fill disk.
 _MAX_PUBLISH_BYTES = 256 * 1024 * 1024
 # Raw (compressed) upload ceiling — the .axeworld is gzipped, so raw ≤ decompressed.
-MAX_PUBLISH_UPLOAD_BYTES = 128 * 1024 * 1024
+# The engine's own bound on a world's save (`handover::checkpoint::WORLD_DATA_BYTES`,
+# 64 MiB; 2026-12 security review, D2).
+MAX_PUBLISH_UPLOAD_BYTES = 64 * 1024 * 1024
 # Per-exhibit-image cap (mirrors the engine's pack-time limit) — applied on export
 # so a rogue oversized file under exhibits/ can't be streamed out.
 _MAX_EXHIBIT_IMAGE_BYTES = 12 * 1024 * 1024
@@ -134,8 +136,19 @@ def record_world(entry: dict) -> dict:
     return stored
 
 
+# Folder names on the worlds volume that are not worlds (2026-12 security review,
+# D14): the engine's profile (AXENSTAX_DATA_DIR is the same volume), the identity
+# dir and the console's own state. And the names this console and the entrypoint
+# give a world's other copies, so one world's id can never name another's backup.
+_RESERVED_IDS = {"profile", ".identity", "console-web"}
+_RESERVED_SUFFIXES = (".bak", ".published", ".incoming", ".superseded")
+
+
 def is_valid_world_id(world_id: str) -> bool:
-    """A served-world id must be a safe flat folder name (no traversal).
+    """A served-world id must be a safe flat folder name (no traversal), and not
+    the name of a folder on the volume that is not a world (D14): nothing starting
+    with `.`, not `profile` or `console-web`, and no `.bak`/`.published`/`.incoming`/
+    `.superseded` copy or `.archived-<time>` folder.
 
     Beyond the charset, the id has to be a *single real* path component. The
     charset allows `.`, so `"."` and `".."` slip through the regex — and pathlib
@@ -147,7 +160,19 @@ def is_valid_world_id(world_id: str) -> bool:
     wid = world_id or ""
     if not _ID_RE.match(wid) or ".." in wid:
         return False
+    low = wid.lower()
+    if wid.startswith(".") or low in _RESERVED_IDS or low.endswith(_RESERVED_SUFFIXES) \
+            or ".archived-" in low:
+        return False
     return Path(wid).parts == (wid,)
+
+
+def is_served_world(world_id: str) -> bool:
+    """True if `world_id` is one this server serves: in the manifest, or the
+    engine's own slot (`AXENSTAX_WORLD`). Publish and export act on nothing else."""
+    if world_id == studio.world_name():
+        return True
+    return any(w.get("id") == world_id for w in list_worlds())
 
 
 def world_slot_dir(world_id: str) -> Path:
@@ -338,7 +363,10 @@ def _extract_axeworld_members(blob: bytes) -> dict[str, bytes]:
         raise ValueError(f"not a valid .axeworld archive: {e}") from e
     with tf:
         for m in tf.getmembers():
-            if not m.isfile():
+            # Plain files only. tarfile counts a GNU sparse member (type `S`) as a
+            # file, and reading one expands its holes: a 1.5 KB archive can present
+            # gigabytes (2026-12 security review, B1). The engine writes none.
+            if m.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or m.issparse():
                 continue
             name = m.name
             # Traversal guard (belt-and-braces over the allowlist below).
@@ -366,8 +394,9 @@ def _extract_axeworld_members(blob: bytes) -> dict[str, bytes]:
             if f is None:
                 continue
             # Cap on the bytes ACTUALLY read, not the header-declared size — a
-            # crafted header could understate `m.size` to slip past the cap.
-            data = f.read()
+            # crafted header could understate `m.size` to slip past the cap — and
+            # never read more than one byte past what is left of it.
+            data = f.read(_MAX_PUBLISH_BYTES - total + 1)
             # Magic-byte sniff on exhibits, same as studio.save_image — an
             # extension alone is trivially spoofed (rename x.html to x.png).
             if exhibit_leaf is not None and not studio._looks_like_image(data):

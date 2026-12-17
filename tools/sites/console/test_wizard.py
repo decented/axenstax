@@ -553,7 +553,8 @@ def test_export_and_indented_lines_are_kept_and_skips_are_named():
           "an address write keeps them")
 
 
-def run_entrypoint(worlds, compose_host="", stubborn_engine=None, stop_secs=None, engine=None):
+def run_entrypoint(worlds, compose_host="", stubborn_engine=None, stop_secs=None, engine=None,
+                   extra_env=None):
     """Run the real entrypoint with stand-ins for Caddy and the engine: the engine
     records the address it was started with, and both just sit there. Exported shell
     functions, not scripts: a temp dir may well be mounted noexec."""
@@ -575,6 +576,7 @@ def run_entrypoint(worlds, compose_host="", stubborn_engine=None, stop_secs=None
             f'while :; do sleep 0.2; done; }}')
     if engine is not None:
         env["BASH_FUNC_axenstax-engine%%"] = engine
+    env.update(extra_env or {})
     entrypoint = Path(__file__).parents[2] / "dedicated-server" / "entrypoint.sh"
     proc = subprocess.Popen(["bash", str(entrypoint)], env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
@@ -634,6 +636,43 @@ def test_the_entrypoint_keeps_an_address_from_compose():
         check(wait_for(started), "an address named in compose needs no waiting")
         check(read_when_written(started) == "from.compose,from.wizard",
               "and the wizard's adds to it rather than dropping it")
+    finally:
+        stop_entrypoint(proc)
+
+
+def test_the_dashboard_owns_the_server_card_switch():
+    """2026-12 security review, D3: a wizard opt-in pinned AXENSTAX_ANNOUNCE=1 in
+    server.env, which won over the dashboard's switch at every boot, so turning the
+    card off there changed nothing."""
+    print("test_the_dashboard_owns_the_server_card_switch")
+    worlds = fresh_env()
+    wizard = reimport()
+    import identity
+    wizard.apply({"server_type": "survival", "announce": True, "public_host": "play.example.org"})
+    env_path = identity.identity_dir() / "server.env"
+    check("AXENSTAX_ANNOUNCE" not in env_path.read_text(), "the wizard no longer pins announce in server.env")
+    check(identity.settings()["announce"] is True, "the opt-in is in console.json, which the engine re-reads")
+    # A server.env an older console wrote: the next write drops the pin.
+    env_path.write_text(env_path.read_text() + "AXENSTAX_ANNOUNCE=1\n")
+    wizard.set_public_host("play.example.org")
+    check("AXENSTAX_ANNOUNCE" not in env_path.read_text(), "a pin an older console wrote is dropped")
+    # And the entrypoint ignores one still on disk, keeping only an explicit compose value.
+    env_path.write_text(env_path.read_text() + "AXENSTAX_ANNOUNCE=1\n")
+    seen = Path(tempfile.mkdtemp(prefix="wiz-entry-")) / "announce"
+    engine = f'() {{ echo "${{AXENSTAX_ANNOUNCE-unset}} $RUST_LOG" > "{seen}"; exec sleep 60; }}'
+    proc, _ = run_entrypoint(worlds, engine=engine)
+    try:
+        check(wait_for(seen) and read_when_written(seen).split()[0] == "unset",
+              "a server.env pin does not reach the engine")
+        check("axenstax_engine::ws_transport=error" in read_when_written(seen),
+              "and the WebSocket listener logs no player addresses (D7)")
+    finally:
+        stop_entrypoint(proc)
+    seen.unlink(missing_ok=True)
+    proc, _ = run_entrypoint(worlds, engine=engine, extra_env={"AXENSTAX_ANNOUNCE": "1"})
+    try:
+        check(wait_for(seen) and read_when_written(seen).split()[0] == "1",
+              "an explicit compose AXENSTAX_ANNOUNCE still forces it on")
     finally:
         stop_entrypoint(proc)
 
@@ -736,6 +775,7 @@ def main():
               test_export_and_indented_lines_are_kept_and_skips_are_named,
               test_the_entrypoint_waits_for_an_address_instead_of_looping,
               test_the_entrypoint_keeps_an_address_from_compose,
+              test_the_dashboard_owns_the_server_card_switch,
               test_a_restart_does_not_wait_forever_for_a_stuck_engine,
               test_a_published_world_is_not_saved_over_by_the_server_it_replaces):
         t()

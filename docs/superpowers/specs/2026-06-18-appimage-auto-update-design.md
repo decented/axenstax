@@ -1,5 +1,15 @@
 # AppImage auto-update — design spec
 
+> **RETIRED 2026-12 (security review, D21).** The zsync channel this spec built was
+> unsigned: AppImageUpdate took whatever `docs.axenstax.org/download/axenstax-engine-latest-x86_64.AppImage.zsync`
+> pointed at, with no signature and no rollback mark, unlike the in-app updater (a signed
+> kind-30063 release event plus a high-water mark). No current release used it (releases since 0.4.0
+> ship a `.deb`, the Windows installer and the APK). The CI re-stamp step, the local build
+> script's re-stamp, the `*.zsync`/`-latest-` collection and the docs site's bare
+> `/download/<file>` route are removed; an old AppImage's updater now gets a 404. To bring
+> AppImage self-update back, sign the AppImage (`appimagetool --sign`) and document that
+> the channel is checked only by that signature. The text below is history.
+
 **Date:** 2026-06-18 · **Status:** IMPLEMENTED 2026-06-24 — CI re-stamp + publish + docs
 route all wired; first live publish is **v0.2.1** (parity with the deployed WASM/PWA build).
 **Context:** owner dropped `.deb`, kept **AppImage as the one Linux artifact**, and wants it

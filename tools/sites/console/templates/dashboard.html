@@ -349,6 +349,9 @@
       </form>
 
       <h3>Session history <span class="muted">(operator-private — npub + times only)</span></h3>
+      {% if telemetry.erasure_pending %}
+      <p class="muted">Erasure requested: it is final once the game server has applied it to the history it keeps in memory.</p>
+      {% endif %}
       <p>Total: {{ telemetry.total_sessions }} · Unique today: {{ telemetry.unique_today }} · Peak today: {{ telemetry.peak_today }}</p>
       <table class="sessions">
         <thead><tr><th>npub</th><th>connected</th><th>left</th><th></th></tr></thead>

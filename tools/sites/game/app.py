@@ -15,6 +15,7 @@ the default. Identity, cloud saves and multiplayer live in the native download.
 import asyncio
 import base64
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -211,7 +212,11 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 # --- Minecraft skin import proxy (spec §8.4 / §11) ---
 # Hard rules: no logging of name/uuid/ip, no disk storage, in-memory cache only
-# (TTL 300 s), Mojang-only upstream, 4 s/call + 10 s chain timeout, 10 req/IP/60 s.
+# (TTL 300 s), Mojang-only upstream, 4 s/call + 10 s chain timeout, 10 req/IP/60 s
+# (an IPv6 client counts by its /64, which one subscriber usually holds whole), and at
+# most _MC_UPSTREAM_PER_MIN lookups a minute reach Mojang from this server in all, so
+# no one client can get the server's address throttled for everyone (2026-12 security
+# review, D20).
 _MC_SKIN_CACHE: dict[str, dict] = {}          # key -> {uuid, name, slim, png, cached_at}
 _MC_SKIN_CACHE_TTL = 300.0
 _MC_SKIN_CACHE_MAX = 512  # max total entries (name keys + uuid: aliases combined)
@@ -224,8 +229,12 @@ _MC_CHAIN_DEADLINE = 10.0
 _MC_HOST_NAME = "https://api.mojang.com"
 _MC_HOST_SESSION = "https://sessionserver.mojang.com"
 _MC_HOST_TEXTURE = "textures.minecraft.net"
-_MC_USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{1,16}$")
-_MC_UUID_RE = re.compile(r"^[0-9a-fA-F]{32}$")
+# fullmatch, not match: with match, `$` also accepts a trailing newline ("abc\n"),
+# which then broke the upstream URL and answered 500 (D20).
+_MC_USERNAME_RE = re.compile(r"[A-Za-z0-9_]{1,16}")
+_MC_UUID_RE = re.compile(r"[0-9a-fA-F]{32}")
+_MC_UPSTREAM_PER_MIN = 60
+_MC_UPSTREAM_BUCKET = {"tokens": float(_MC_UPSTREAM_PER_MIN), "at": 0.0}
 # Trusted reverse-proxy peer address.  Behind nginx the app listens on loopback
 # so EVERY request arrives from 127.0.0.1; we trust XFF only from that peer.
 # NOTE: nginx must set `proxy_set_header X-Forwarded-For $remote_addr;` (or
@@ -246,6 +255,34 @@ def _mc_real_ip(request: Request) -> str:
         if xff:
             return xff
     return peer or "unknown"
+
+
+def _mc_rate_key(ip: str) -> str:
+    """The rate-limit bucket for an address: the address itself for IPv4, its /64 for
+    IPv6. Kept in memory only, never logged."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if addr.version == 6:
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
+
+
+def _mc_upstream_allow(now: float | None = None) -> bool:
+    """Take one lookup from the server-wide budget (a token bucket refilling at
+    _MC_UPSTREAM_PER_MIN a minute). False when it is empty."""
+    now = time.monotonic() if now is None else now
+    b = _MC_UPSTREAM_BUCKET
+    b["tokens"] = min(float(_MC_UPSTREAM_PER_MIN),
+                      b["tokens"] + (now - b["at"]) * _MC_UPSTREAM_PER_MIN / 60.0)
+    b["at"] = now
+    if b["tokens"] < 1.0:
+        return False
+    b["tokens"] -= 1.0
+    return True
 
 
 def _mc_rate_allow(ip: str) -> bool:
@@ -353,17 +390,17 @@ async def mc_skin(request: Request, name: str | None = None, uuid: str | None = 
     """Server-side relay to Mojang for the web skin importer (browsers can't call
     Mojang — no CORS). UUID-first: refresh passes ?uuid= to skip the rate-limited
     name endpoint. No logging, no storage, in-memory cache only (spec §11)."""
-    ip = _mc_real_ip(request)
+    ip = _mc_rate_key(_mc_real_ip(request))
     if not _mc_rate_allow(ip):
         return JSONResponse({"error": "rate_limited"}, status_code=429)
 
     # Validate inputs (never echo them back).
     if uuid is not None:
-        if not _MC_UUID_RE.match(uuid):
+        if not _MC_UUID_RE.fullmatch(uuid):
             return JSONResponse({"error": "bad_name"}, status_code=400)
         cache_key = "uuid:" + uuid.lower()
     elif name is not None:
-        if not _MC_USERNAME_RE.match(name):
+        if not _MC_USERNAME_RE.fullmatch(name):
             return JSONResponse({"error": "bad_name"}, status_code=400)
         cache_key = name.lower()
     else:
@@ -381,6 +418,9 @@ async def mc_skin(request: Request, name: str | None = None, uuid: str | None = 
                 "Cache-Control": "no-store",
             },
         )
+
+    if not _mc_upstream_allow():
+        return JSONResponse({"error": "rate_limited"}, status_code=429)
 
     deadline = time.monotonic() + _MC_CHAIN_DEADLINE
     try:

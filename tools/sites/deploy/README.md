@@ -196,20 +196,21 @@ public URLs.
 
 ## If the deploy fails at "Configure SSH"
 
-Both `deploy.yml` and `publish-installers.yml` seed `known_hosts` via
-`tools/sites/deploy/ci-ssh-keyscan.sh DEPLOY_HOST` instead of a bare
-`ssh-keyscan`. The box's sshd occasionally accepts the TCP connection but
-sits silent for a few seconds (HTTPS on the same box stays fine throughout),
-and a bare `ssh-keyscan` gives up after its 5s default with no retry and a
-swallowed stderr — the Actions log shows nothing but "Process completed with
-exit code 1". The script retries (6 attempts, 20s apart, `-T 10` per
-attempt) and, on failure, prints a diagnosis distinguishing "TCP
-refused/unreachable" (box/network down — check the Hetzner console) from
-"TCP accepted but no SSH banner" (sshd itself isn't answering — check `ssh`
-to the box directly, or its console, then restart sshd if needed). It also
-prints the exact `gh run rerun <run id> --failed` to use once the box is
-answering again. Attempts/delay are overridable via `KEYSCAN_ATTEMPTS` /
-`KEYSCAN_DELAY` env vars for local testing.
+Both `deploy.yml` and `publish-installers.yml` pin the box's SSH host key with
+`tools/sites/deploy/ci-ssh-known-host.sh DEPLOY_HOST`. The key comes from the
+repository variable (or secret) **`DEPLOY_HOST_KEY`**: one or more lines, each a full
+known_hosts line or just `keytype base64` (the script adds the host name). Nothing is
+scanned at deploy time any more: a scanned key trusts whatever answers first, so an
+on-path attacker could take the upload and make a deploy look successful (2026-12
+security review, D10). The step stops with a clear error, and deploys nothing, when
+`DEPLOY_HOST_KEY` is missing, is not a key, or names another host.
+
+To set it, read the key on the box (`cat /etc/ssh/ssh_host_ed25519_key.pub`) or from a
+machine that already trusts it (`ssh-keygen -F <host>`), and save it as the
+`DEPLOY_HOST_KEY` variable. When the box's host key changes, update the variable; until
+then the deploy refuses to connect (ssh's "host key verification failed"), which is the
+point. If the box itself is down, the rsync step fails on connect: check the Hetzner
+console, then `gh run rerun <run id> --failed`.
 
 ## Gotchas (these cost real time)
 

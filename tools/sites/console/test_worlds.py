@@ -480,6 +480,93 @@ def test_dot_world_id_cannot_touch_the_volume():
     check(identity.identity_dir().exists(), "identity dir untouched")
 
 
+def test_non_world_folders_are_not_world_ids():
+    """2026-12 security review, D14: the volume holds the engine's profile, the
+    identity dir and the console's state beside the worlds."""
+    print("test_non_world_folders_are_not_world_ids")
+    worlds = fresh_env()
+    for wid in (".identity", "profile", "Profile", "console-web", "x.bak", "x.published",
+                "x.incoming", "x.superseded", "server-world.archived-20261201-101010", ".hidden"):
+        check(not worlds.is_valid_world_id(wid), f"{wid!r} is not a world id")
+    for wid in ("server-world", "My World 2", "a.b"):
+        check(worlds.is_valid_world_id(wid), f"{wid!r} still is")
+    import identity
+    import io
+    import tarfile
+    profile = identity.identity_dir().parent / "profile"
+    profile.mkdir(parents=True)
+    (profile / "settings.json").write_text("keep")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data in (("world_meta.json", b"{}"), ("world.dat", b"x")):
+            ti = tarfile.TarInfo(name)
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+    ok, err = worlds.install_published_world("profile", buf.getvalue())
+    check(not ok and err == "bad-world-id", "a publish to 'profile' is refused")
+    check((profile / "settings.json").read_text() == "keep", "and the profile is untouched")
+    check(worlds.is_served_world("server-world"), "the engine's own slot is served")
+    check(not worlds.is_served_world("elsewhere"), "a world not in the manifest is not")
+    worlds.record_world({"id": "elsewhere"})
+    check(worlds.is_served_world("elsewhere"), "until it is recorded")
+
+
+def _sparse_member(name: str, real_size: int) -> bytes:
+    """One GNU sparse (type 'S') tar header: size 0, a single hole of `real_size`
+    bytes written the way B1 describes (offset=N, numbytes ASCII "0")."""
+    h = bytearray(512)
+
+    def put(off, length, text):
+        b = text.encode("ascii")
+        h[off:off + len(b)] = b
+
+    put(0, 100, name)
+    put(100, 8, "0000644\0")
+    put(108, 8, "0000000\0")
+    put(116, 8, "0000000\0")
+    put(124, 12, "00000000000\0")      # size 0
+    put(136, 12, "00000000000\0")      # mtime
+    h[156] = ord("S")
+    put(257, 8, "ustar  \0")            # GNU magic
+    put(386, 12, f"{real_size:011o}\0")  # sparse[0].offset
+    put(398, 12, "00000000000\0")      # sparse[0].numbytes = "0" in ASCII
+    put(483, 12, f"{real_size:011o}\0")  # realsize
+    h[148:156] = b"        "
+    put(148, 8, f"{sum(h):06o}\0 ")
+    return bytes(h)
+
+
+def test_a_sparse_member_is_not_expanded():
+    """2026-12 security review, B1: tarfile treats a GNU sparse member as a file and
+    expands its holes on read, so a tiny archive presented gigabytes."""
+    print("test_a_sparse_member_is_not_expanded")
+    worlds = fresh_env()
+    import gzip
+    import io
+    import tarfile
+    big = 1024 * 1024 * 1024  # 1 GiB of holes
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tf:
+        for name, data in (("world_meta.json", b"{}"), ("world.dat", b"x")):
+            ti = tarfile.TarInfo(name)
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
+    plain = raw.getvalue().rstrip(b"\0")
+    plain = plain + b"\0" * (-len(plain) % 512)
+    blob = gzip.compress(plain + _sparse_member("chunks/0_0_0.chunk", big) + b"\0" * 1024)
+    check(len(blob) < 4096, f"the archive is tiny ({len(blob)} bytes)")
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
+        m = [x for x in tf.getmembers() if x.name.startswith("chunks/")]
+        check(m and m[0].issparse() and m[0].isfile(),
+              "tarfile reads it as a sparse member that counts as a file")
+    import time
+    t0 = time.monotonic()
+    members = worlds._extract_axeworld_members(blob)
+    check(time.monotonic() - t0 < 2, "it is not expanded (returns at once)")
+    check("chunks/0_0_0.chunk" not in members, "the sparse member is skipped")
+    check(set(members) == {"world_meta.json", "world.dat"}, "the plain members still come through")
+
+
 def main():
     sys.path.insert(0, str(Path(__file__).parent))
     for t in (test_empty_manifest_is_safe, test_record_and_get,
@@ -494,7 +581,9 @@ def main():
               test_install_is_durable_before_the_old_world_goes,
               test_a_publish_waits_for_the_entrypoint_that_takes_it,
               test_a_failed_install_leaves_the_old_world,
-              test_dot_world_id_cannot_touch_the_volume):
+              test_dot_world_id_cannot_touch_the_volume,
+              test_non_world_folders_are_not_world_ids,
+              test_a_sparse_member_is_not_expanded):
         t()
     print()
     if _fails:

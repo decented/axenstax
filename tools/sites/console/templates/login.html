@@ -24,6 +24,16 @@
       <p class="npub" title="the only key that can manage this server">{{ operator_npub }}</p>
       <button id="signin" class="btn">Sign in with Signet</button>
       <p id="status" class="status" role="status"></p>
+      {% if sign_in_origins %}
+      <details class="muted">
+        <summary>Sign-in refused with "origin-mismatch"?</summary>
+        <p>This console accepts a sign-in only at these addresses:</p>
+        <ul>{% for o in sign_in_origins %}<li><code>{{ o }}</code></li>{% endfor %}</ul>
+        <p>Open it at one of them, or add the address in your browser's bar to
+          <code>CONSOLE_PUBLIC_ORIGIN</code> for the console in <code>docker-compose.yml</code>
+          (for example <code>https://192.168.1.20:8443</code>) and restart it.</p>
+      </details>
+      {% endif %}
     {% endif %}
   </main>
   <script src="static/noble-curves.js"></script>

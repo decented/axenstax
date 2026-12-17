@@ -53,10 +53,12 @@ def clear_mc_state():
     tests don't bleed state into each other."""
     appmod._MC_SKIN_CACHE.clear()
     appmod._MC_SKIN_RATE.clear()
+    appmod._MC_UPSTREAM_BUCKET.update(tokens=float(appmod._MC_UPSTREAM_PER_MIN), at=time.monotonic())
     yield
     # Clean up after too (belt-and-suspenders).
     appmod._MC_SKIN_CACHE.clear()
     appmod._MC_SKIN_RATE.clear()
+    appmod._MC_UPSTREAM_BUCKET.update(tokens=float(appmod._MC_UPSTREAM_PER_MIN), at=time.monotonic())
 
 
 # ---------------------------------------------------------------------------
@@ -538,3 +540,48 @@ def test_no_xff_falls_back_to_peer():
     assert derived == "192.168.1.5", (
         f"Expected peer IP when not behind trusted proxy, got {derived!r}"
     )
+
+
+# ---------------------------------------------------------------------------
+# 2026-12 security review, D20
+# ---------------------------------------------------------------------------
+
+
+@respx.mock
+def test_a_trailing_newline_is_a_bad_name_not_a_500():
+    upstream = respx.get(url__startswith="https://api.mojang.com").respond(status_code=404)
+    for q in ("name=abc%0A", "name=abc%0Adef", "uuid=" + "a" * 32 + "%0A"):
+        r = client.get(f"/mc-skin?{q}")
+        assert r.status_code == 400, q
+        assert r.json()["error"] == "bad_name"
+    assert not upstream.called
+
+
+@respx.mock
+def test_an_ipv6_client_is_limited_by_its_64():
+    respx.get(url__startswith="https://api.mojang.com").respond(status_code=404)
+    behind_proxy = TestClient(appmod.app, client=(appmod._MC_TRUSTED_PROXY, 40000))
+    codes = [
+        behind_proxy.get("/mc-skin?name=Notch",
+                         headers={"X-Forwarded-For": f"2001:db8:1:2::{i + 1:x}"}).status_code
+        for i in range(appmod._MC_SKIN_RATE_MAX + 1)
+    ]
+    assert codes[:-1] == [404] * appmod._MC_SKIN_RATE_MAX
+    assert codes[-1] == 429, "the 11th address in the same /64 is limited"
+    other = behind_proxy.get("/mc-skin?name=Notch", headers={"X-Forwarded-For": "2001:db8:1:3::1"})
+    assert other.status_code == 404, "another /64 has its own bucket"
+    assert appmod._mc_rate_key("203.0.113.9") == "203.0.113.9"
+    assert appmod._mc_rate_key("::ffff:203.0.113.9") == "203.0.113.9"
+
+
+@respx.mock
+def test_the_server_wide_budget_stops_upstream_calls():
+    upstream = respx.get(url__startswith="https://api.mojang.com").respond(status_code=404)
+    appmod._MC_UPSTREAM_BUCKET.update(tokens=0.0, at=time.monotonic())
+    r = client.get("/mc-skin?name=Notch")
+    assert r.status_code == 429 and r.json()["error"] == "rate_limited"
+    assert not upstream.called, "an empty budget answers without calling Mojang"
+    # It refills: a minute later the budget is whole again.
+    now = time.monotonic()
+    appmod._MC_UPSTREAM_BUCKET.update(tokens=0.0, at=now - 61)
+    assert appmod._mc_upstream_allow(now)

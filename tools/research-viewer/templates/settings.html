@@ -11,9 +11,12 @@
     </select>
 
     <label for="api_key">API Key</label>
-    <input type="password" name="api_key" id="api_key" value="{{ settings.api_key }}"
-           placeholder="Enter your API key...">
-    <p class="hint">If left empty, the server will use the GROQ_API_KEY environment variable.</p>
+    <input type="password" name="api_key" id="api_key" value="" autocomplete="off"
+           placeholder="{{ 'A key is saved. Type a new one to replace it.' if settings.key_is_set else 'Enter your API key...' }}">
+    {% if settings.key_is_set %}
+    <label><input type="checkbox" name="clear_key" value="1"> Remove the saved key</label>
+    {% endif %}
+    <p class="hint">Leave it empty to keep the saved key. With no saved key, the server uses the GROQ_API_KEY environment variable.</p>
 
     <button type="submit">Save</button>
 </form>

@@ -15,6 +15,7 @@ confirm in its dashboard. Flip auto-confirm on once you trust the flow.
 Lives on claim.axenstax.com in production. See README.md.
 """
 
+import ipaddress
 import logging
 import os
 import re
@@ -80,6 +81,58 @@ async def _add_security_headers(request, call_next):
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
+# --- Code-guess limit (2026-12 security review, D19) ---
+# A code is 8 symbols over 32 (40 bits), so guessing is slow, but nothing stopped a
+# client trying as fast as it liked. Each client (an IPv4 address, or an IPv6 /64)
+# gets GUESS_MAX failed code checks a minute; after that every code check from it is
+# refused (429) until the minute is up. In memory only, never logged or written.
+GUESS_MAX = 10
+GUESS_WINDOW = 60.0
+_guesses: dict[str, tuple[int, float]] = {}
+
+
+def _client_key(request: Request) -> str:
+    """uvicorn has already put the real address here from Caddy's X-Forwarded-For
+    (it trusts that header from 127.0.0.1 only)."""
+    host = request.client.host if request.client else "unknown"
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if addr.version == 6:
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
+
+
+def _guesses_left(key: str, now: float | None = None) -> bool:
+    now = time.monotonic() if now is None else now
+    count, start = _guesses.get(key, (0, now))
+    if now - start >= GUESS_WINDOW:
+        _guesses.pop(key, None)
+        return True
+    return count < GUESS_MAX
+
+
+def _count_failed_guess(key: str, now: float | None = None) -> None:
+    now = time.monotonic() if now is None else now
+    count, start = _guesses.get(key, (0, now))
+    if now - start >= GUESS_WINDOW:
+        count, start = 0, now
+    _guesses[key] = (count + 1, start)
+    if len(_guesses) > 4096:
+        for k, (_c, s) in list(_guesses.items()):
+            if now - s >= GUESS_WINDOW:
+                _guesses.pop(k, None)
+
+
+def _too_many(request):
+    return _msg(request, "Slow down a little",
+                "Too many codes tried just now. Please wait a minute and try again.",
+                tone="warn", status_code=429)
+
+
 # --- Variant cache (avoid an N+1 Printful round-trip on every page view) ---
 _cache: dict = {"at": 0.0, "data": None}
 
@@ -117,7 +170,13 @@ async def claim_form(request: Request, code: str = ""):
     if not variants:
         return _msg(request, "Just a moment",
                     "We can't reach the print service right now. Please try again in a minute.")
-    if code and codes.status(code) == "used":
+    who = _client_key(request)
+    if code and not _guesses_left(who):
+        return _too_many(request)
+    state = codes.status(code) if code else None
+    if state in ("used", "unknown"):
+        _count_failed_guess(who)
+    if state == "used":
         return _msg(request, "Already claimed",
                     "This code has already been used to place an order. If that wasn't you, get in touch.",
                     tone="warn")
@@ -173,7 +232,11 @@ async def submit_claim(
         )
 
     # --- reserve the code (atomic, single-use) BEFORE creating the order ---
+    who = _client_key(request)
+    if not _guesses_left(who):
+        return _too_many(request)
     if not codes.reserve(code):
+        _count_failed_guess(who)
         return _msg(request, "That code didn't work",
                     "It's either not a valid code or it's already been used. Double-check it, "
                     "or grab us at the stand.", tone="warn", status_code=400)

@@ -381,6 +381,14 @@ def _read_env(*, for_update: bool = False) -> dict:
     return out
 
 
+# Settings the console manages live (console.json) and must never also be pinned
+# in server.env, where they would win over the dashboard at every boot.
+# AXENSTAX_ANNOUNCE: a wizard opt-in written here kept the Server Card announcing
+# after the operator turned it off in the dashboard (2026-12 security review, D3).
+# Dropped from any file an older console wrote, the next time this one writes it.
+_LIVE_ONLY_ENV = ("AXENSTAX_ANNOUNCE",)
+
+
 def _write_env(pairs: dict) -> None:
     """Write shell-quoted `KEY=value` lines the entrypoint sources. shlex.quote keeps
     a name like  Axe'n'Stax Server  from breaking the shell parse."""
@@ -389,8 +397,15 @@ def _write_env(pairs: dict) -> None:
         "# These AXENSTAX_* values override the compose defaults at engine boot.",
     ]
     for k, v in pairs.items():
+        if k in _LIVE_ONLY_ENV:
+            continue
         lines.append(f"{k}={shlex.quote(str(v))}")
     identity._write_atomic(server_env_path(), "\n".join(lines) + "\n")
+
+
+def public_hosts() -> list[str]:
+    """The address entries players use, as the wizard recorded them (may be empty)."""
+    return [e for e in _read_env().get("AXENSTAX_PUBLIC_HOST", "").split(",") if e.strip()]
 
 
 def set_public_host(v) -> dict:
@@ -502,7 +517,6 @@ def apply(choices: dict) -> dict:
         # step with it. With no answer, the setting stays as it was.)
         **({"AXENSTAX_ALLOW_GUESTS": "0" if require_signin else "1"} if choosing_access
            else {k: v for k, v in prior_env.items() if k == "AXENSTAX_ALLOW_GUESTS"}),
-        "AXENSTAX_ANNOUNCE": "1" if announce else "0",
         "AXENSTAX_WORLD_TYPE": world_type,
         "AXENSTAX_GROUND": ground,
         "AXENSTAX_WATER_DEPTH": str(water_depth),

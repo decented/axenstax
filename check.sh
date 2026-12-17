@@ -114,7 +114,19 @@ else
     failures=$((failures + 1))
 fi
 
-section "site unit tests (console, game, marketing)"
+section "config lints (security fixes kept in config)"
+# tools/config_lints.py pins fixes that live in Caddyfiles, workflows, Dockerfiles
+# and requirement files (proxy body caps, the pinned deploy host key, dependency
+# pins, the retired zsync channel). Bare python3, standard library only.
+if command -v python3 >/dev/null 2>&1 && python3 tools/config_lints.py; then
+    ok "config lints hold"
+    verified+=("config lints")
+else
+    fail "config lints failed (see above)"
+    failures=$((failures + 1))
+fi
+
+section "site unit tests (console, game, marketing, claim)"
 # Every site's own tests, each in that site's own venv (tools/sites/<site>/.venv,
 # the one start.sh builds): the sites pin different FastAPI/Starlette versions, so
 # one shared venv would test a combination nobody deploys. docs is NOT here — its
@@ -125,7 +137,7 @@ section "site unit tests (console, game, marketing)"
 # surprise pip install over the network); run the printed line once.
 #
 # Two runner styles, and they are NOT interchangeable:
-#   pytest  — game, marketing: plain `assert` tests.
+#   pytest  — game, marketing, claim: plain `assert` tests.
 #   script  — console: stdlib scripts whose check() counts failures and sets the
 #             exit status from main(). Under pytest every function would "pass"
 #             whatever it found, so they are run as scripts and the exit code
@@ -137,6 +149,7 @@ site_tests=(
     "console|script|secp256k1|-r requirements.txt"
     "game|pytest|pytest respx httpx fastapi|-r requirements.txt -r requirements-dev.txt"
     "marketing|pytest|pytest httpx fastapi|-r requirements.txt -r requirements-dev.txt"
+    "claim|pytest|pytest httpx fastapi requests|-r requirements.txt -r requirements-dev.txt"
 )
 
 # A linked git worktree has no .venv of its own (they are gitignored), so fall

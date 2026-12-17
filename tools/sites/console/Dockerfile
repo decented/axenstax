@@ -9,7 +9,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Every package pinned with its hashes (2026-12 security review, D17).
+RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 COPY . .
 
 # Served under /admin behind Caddy (handle_path strips the prefix); the app sets
