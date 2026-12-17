@@ -1528,6 +1528,14 @@ limit is only stored). The railway limit is read since S12a (`join_rules.rs`) an
 
 ---
 
+### 9.8 Decoder fuzzing (2026-12, "fuzz the decoders")
+
+`game/engine/src/test_integration/decoder_fuzz.rs` is a deterministic mutation fuzzer (seeded xorshift, no new crates) over the decoders that read bytes from another machine or from disk. Seeds are valid encodings from the engine's own encoders (or zero and noise buffers where a value is heavy to build); mutations are bit flips, byte overwrites, every prefix of a short seed, splices, inserts, deletes and huge values (`u32::MAX`, `1 << 40`, ...) written where a length or count may live. Each call runs under `catch_unwind`; a test-only counting allocator fails a call that makes one allocation past its cap (64 MiB, tighter or looser per target), and a watchdog aborts a call that has not returned in 30 s. A failure prints the target, seed, iteration and the input in hex.
+
+Covered: the packet payloads read by `protocol::safe_deserialize` (24 types) and `deserialize_header`; `decompress_chunk`, `chunk_record::decode`, `Chunk::from_wire_bytes`; the `.axeplan` file (`plan_file::decode_named`, v1 and v2); `world.dat` (`save::read_world_save_reporting`), `.axeworld` archives (`world_archive::unpack_world`) and `.axeprofile` bundles; `nbt::parse`, `.schem` import, replays, skins and images, wardrobe blobs; the pack, quest and action wires, `joiner_save`, `keep_pipe`, STUN replies and the handover certificate, manifest and live-wire frames; and the text readers (`letters.json`, `home_lines.json`, `admin.json` with `grants.json`, rendezvous offer and answer JSON, Nostr frames, the Signet contacts projection and vault envelope, invites and connect strings).
+
+`cargo test --lib decoder_fuzz` is the quick run (20,000 iterations per target, a few seconds). The long hunt is `AXENSTAX_FUZZ_ITERS=800000 [AXENSTAX_FUZZ_SEED=n] cargo test --lib decoder_fuzz::long -- --ignored --nocapture` (iterations per target; slow targets run a twentieth of that). First finding: `replay::decode_replay` reserved up to 512 MiB for a 23-byte file whose lz4 header lied; it now refuses a claim larger than its bytes can hold (no format change; regression case in the module).
+
 ## 10. Moderation and Abuse
 
 ### 10.1 Automated Chat Filtering
