@@ -1121,7 +1121,7 @@ pub(crate) fn capture_lent_for_test(
 mod offer_tests {
     use super::*;
 
-    /// The 2026-12 security review (fable-E1 1): a host cannot put a stream of offer windows on the screen by
+    /// The 2026-12 security review (E1 1): a host cannot put a stream of offer windows on the screen by
     /// offering and cancelling; a new offer within a minute of the last unanswered close is declined unseen.
     #[test]
     fn a_new_offer_soon_after_a_closed_one_is_declined_unseen() {

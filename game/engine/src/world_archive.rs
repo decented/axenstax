@@ -858,7 +858,7 @@ pub(crate) mod tests {
             save.waypoints.iter().map(|w| (w.id, w.pos, w.kind)).collect::<Vec<_>>(), "the markers themselves stay");
     }
 
-    /// The 2026-12 security review (fable-E1 2): a "the game's" mark from a file stays only on words this build
+    /// The 2026-12 security review (E1 2): a "the game's" mark from a file stays only on words this build
     /// writes itself (a handover receive keeps it the same way), and a scenario comes in only as this build ships
     /// it, since its names are drawn on the challenge board.
     #[test]

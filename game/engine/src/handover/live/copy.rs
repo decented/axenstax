@@ -277,7 +277,7 @@ pub fn recipient_activated(world: &Offered) -> String {
 mod tests {
     use super::*;
 
-    /// The 2026-12 security review (fable-E1 1): the offered world's name is the sender's text. It is drawn on
+    /// The 2026-12 security review (E1 1): the offered world's name is the sender's text. It is drawn on
     /// one line, cleaned, and not at all on a screen whose typed chat is off.
     #[test]
     fn an_offered_worlds_name_is_one_clean_line_and_hidden_when_chat_is_off() {

@@ -2278,7 +2278,7 @@ fn a_received_never_item_stack_lands_scrubbed() {
     assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the receipt binds the scrubbed world.dat");
 }
 
-/// The 2026-12 security review (fable-E1 2, B2 path 4): a sender cannot vouch for a sign. A checkpoint whose
+/// The 2026-12 security review (E1 2, B2 path 4): a sender cannot vouch for a sign. A checkpoint whose
 /// `world.dat` marks a sign with any words as the game's lands with that mark gone (so a reader whose chat is off
 /// does not see them), as a file import keeps it: only words this build writes itself keep it. A scenario whose
 /// names are the sender's lands without it. The receipt binds the washed `world.dat` on resume.
