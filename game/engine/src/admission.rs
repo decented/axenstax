@@ -196,6 +196,17 @@ pub mod pre_auth {
         SourceFull,
     }
 
+    impl Refusal {
+        /// What the player is told (the final security review, L11): one line, at most a WebSocket close
+        /// frame's 123 bytes.
+        pub fn words(self) -> &'static str {
+            match self {
+                Refusal::PoolFull => "Too many players are joining this server at once. Try again in a minute.",
+                Refusal::SourceFull => "Too many players are joining from your network at once. Try again in a minute.",
+            }
+        }
+    }
+
     impl std::fmt::Display for Refusal {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             match self {

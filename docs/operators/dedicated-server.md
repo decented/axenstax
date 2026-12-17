@@ -467,6 +467,15 @@ address").
 - **Not the full simulation yet.** The dedicated server currently does not tick
   pistons, hoppers, kegs, dispensers or crops, and inventory and combat are not yet
   server-authoritative. See `tools/dedicated-server/README.md`.
+- **At most four joins waiting from one address.** A connection counts against a pool
+  of 32 joins in progress (four from one IPv4 address or IPv6 /64) until its player has
+  finished joining; past that it is turned away (a WebSocket player is told "Too many
+  players are joining from your network at once. Try again in a minute."). The server
+  sees a proxy's clients by the `X-Forwarded-For` it sends only when the proxy reaches
+  it from loopback, so run any reverse proxy of your own on loopback (as the image's
+  Caddy does, inside the same container) or with host networking. A proxy in another
+  container, or Docker's userland proxy for IPv6 clients of port 6767, makes every
+  client look like one address.
 - This is a single self-hostable world server. AxeNStax runs no hosted fleet for
   anyone (the old Spec 07 Agones design is retired).
 

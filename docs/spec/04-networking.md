@@ -5513,7 +5513,15 @@ connection ever made appended a permanent `ServerPlayer` + transport. A server f
   or dodge the per-address cap. (Where a container runtime hides client addresses behind one
   private address, all clients share that address's 4 pending places.) The
   QUIC accept loop validates a source address with a Retry before it holds anything, so a forged
-  Initial holds nothing. The 60 s pre-join limit (the player's signer) is unchanged.
+  Initial holds nothing. The 60 s pre-join limit (the player's signer) is unchanged. **A WebSocket
+  connection the pool turns away is told why (fix round 3, L11):** the server finishes its upgrade and
+  closes it with a close frame (code 1013, try again later) whose reason is the words: "Too many players
+  are joining this server at once. Try again in a minute." (pool full) or "Too many players are joining
+  from your network at once. Try again in a minute." (its address's four places taken;
+  `admission::pre_auth::Refusal::words`). At most 8 are being told at once, each for at most 5 s; past
+  that a refused connection is dropped unanswered. The native client hands a close frame's reason to the
+  game as the server's refusal, so the join screen shows it. Nothing changes over QUIC. Operators: run any reverse proxy on loopback or with host networking,
+  so the server sees each player's own address (`docs/operators/dedicated-server.md`).
 - **Bridge inbound bound (2026-12 security review, A7):** each QUIC and WebSocket bridge charges
   what it hands the game thread (as the inbound queue charges it) and closes a connection that
   would take it past `MAX_BRIDGE_INBOUND_BYTES` (twice `MAX_INBOUND_BYTES`), so a flood during a
