@@ -31,6 +31,28 @@ fn zero<T: DeserializeOwned>() -> T {
 
 type Mutate = fn(&mut WorldSave);
 
+/// A construction site a world could hold: since the 2026-12 security review an anchor whose Plan could not
+/// have been started (a zeroed one) is dropped as the save is read.
+fn sound_anchor() -> crate::save::SavedConstructionAnchor {
+    let at = (0, 64, 0);
+    crate::save::SavedConstructionAnchor {
+        x: at.0,
+        y: at.1,
+        z: at.2,
+        data: crate::plan::ConstructionAnchorData {
+            plan: crate::plan::PlanData::debug_3x3_stone(),
+            rotations: 0,
+            anchor: at,
+            placed_index: 0,
+            locked_materials: vec![],
+            is_creative_build: true,
+            pace_divider: 1,
+            pace_counter: 0,
+            builder_credit: None,
+        },
+    }
+}
+
 /// One field of the save. A table is given a row in the baseline, so that it can
 /// also be emptied; a value is only ever changed.
 struct Field {
@@ -44,12 +66,16 @@ struct Field {
 }
 
 macro_rules! save_fields {
-    (tables: [$($table:ident),* $(,)?], values: [$($value:ident: |$s:ident| $change:expr),* $(,)?] $(,)?) => {
+    (
+        tables: [$($table:ident),* $(,)?],
+        made: [$($made:ident: $row:expr),* $(,)?],
+        values: [$($value:ident: |$s:ident| $change:expr),* $(,)?] $(,)?
+    ) => {
         /// Never called. It has no `..`, so a new field of `WorldSave` fails to
         /// compile here until the list below gives it a row.
         #[allow(dead_code, unused_variables)]
         fn every_field_has_a_row(save: WorldSave) {
-            let WorldSave { $($table,)* $($value,)* } = save;
+            let WorldSave { $($table,)* $($made,)* $($value,)* } = save;
         }
 
         fn save_fields() -> Vec<Field> {
@@ -59,6 +85,12 @@ macro_rules! save_fields {
                     populate: Some(|s| s.$table.push(zero())),
                     absent: Some(|s| s.$table.clear()),
                     changed: |s| s.$table.push(zero()),
+                },)*
+                $(Field {
+                    name: stringify!($made),
+                    populate: Some(|s| s.$made.push($row)),
+                    absent: Some(|s| s.$made.clear()),
+                    changed: |s| s.$made.push($row),
                 },)*
                 $(Field {
                     name: stringify!($value),
@@ -74,13 +106,14 @@ macro_rules! save_fields {
 save_fields! {
     tables: [
         inventory, players, campfires, furnaces, vendors, drying_racks, hives, chests, tip_jars,
-        plots, market_hubs, auctions, latent_prints, construction_anchors, architect_plaques,
+        plots, market_hubs, auctions, latent_prints, architect_plaques,
         village_anchors, populated_villages, village_bells, village_treasuries, active_raids,
         raid_kills, brigand_hideouts, bounties, face_overlays, face_blueprints,
         face_blueprint_blanks, carts, graves, waypoints, block_meta, power_devices, signs,
         item_frames, locked_slots, hostile_acts, rigs, exhibits, composters, saved_mobs,
         dispensers, rig_clips,
     ],
+    made: [construction_anchors: sound_anchor()],
     values: [
         seed: |s| s.seed ^= 1,
         player_x: |s| s.player_x += 1.0,

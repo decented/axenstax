@@ -139,6 +139,7 @@ impl PictureBudget {
     }
 
     /// The most pixels each picture is drawn at.
+    #[cfg(test)]
     pub fn share(&self) -> u64 {
         self.share
     }
