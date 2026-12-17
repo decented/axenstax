@@ -1591,3 +1591,54 @@ fn an_anchor_whose_plan_is_not_sound_is_dropped_at_intake() {
     save::cap_entry_rows(&mut many);
     assert_eq!(many.construction_anchors.len() * 32 * 32 * 32, save::MAX_ANCHOR_CELLS, "the first eight are kept");
 }
+
+/// The 2026-12 security review: a `world.dat` of empty chest slots (one byte each in the file, ~150 bytes each
+/// in memory) is refused once its decode passes the allocation budget, on open and on import, instead of
+/// decoding to gigabytes. The budget is lowered on this thread so the test builds megabytes, not a gigabyte.
+#[test]
+fn a_world_of_empty_chest_slots_is_refused_within_the_decode_budget() {
+    let chest = |slots: usize| save::SavedChest {
+        x: 0, y: 64, z: 0,
+        data: crate::chest::ChestData { slots: vec![None; slots], tier: crate::chest::ChestTier::Wood },
+    };
+    save::set_world_decode_resident_for_test(16 * 1024 * 1024);
+    let mut ordinary = crate::world_archive::tests::minimal_world_save(1);
+    ordinary.chests = vec![chest(27); 100];
+    let bytes = crate::save_format::encode_world_save(&ordinary).unwrap();
+    assert!(save::read_world_save(&bytes).is_ok(), "control: an ordinary world decodes within the budget");
+
+    let mut flooded = crate::world_archive::tests::minimal_world_save(1);
+    flooded.chests = vec![chest(200_000)];
+    let bytes = crate::save_format::encode_world_save(&flooded).unwrap();
+    assert!(bytes.len() < 1024 * 1024, "the file itself is small: {}", bytes.len());
+    assert!(save::read_world_save(&bytes).is_err(), "past the budget, the decode stops");
+    let blob = crate::world_archive::pack_world(&save::WorldMeta::new("flood"), &flooded, &World::new(), &[]).unwrap();
+    assert!(crate::world_archive::unpack_world_for_import(&blob, &mut World::new()).is_err(), "and the import refuses it");
+    save::set_world_decode_resident_for_test(save::WORLD_DECODE_RESIDENT);
+}
+
+/// The 2026-12 security review: a container with more slots than the game makes is cut to its size as the
+/// save is read, so no live container carries a slot index past one byte into the window wire.
+#[test]
+fn a_container_with_more_slots_than_the_game_makes_is_cut() {
+    let mut s = crate::world_archive::tests::minimal_world_save(1);
+    s.chests = vec![save::SavedChest {
+        x: 0, y: 64, z: 0,
+        data: crate::chest::ChestData { slots: vec![None; 300], tier: crate::chest::ChestTier::Iron },
+    }];
+    s.dispensers = vec![save::SavedDispenser {
+        x: 1, y: 64, z: 0,
+        data: crate::dispenser::DispenserData {
+            chest: crate::chest::ChestData { slots: vec![None; 50], tier: crate::chest::ChestTier::Wood },
+            on: false,
+        },
+    }];
+    s.graves = vec![save::SavedGrave {
+        x: 2, y: 64, z: 0,
+        data: crate::grave::GraveData { slots: vec![None; 400], created_tick: 0 },
+    }];
+    let back = save::read_world_save(&crate::save_format::encode_world_save(&s).unwrap()).unwrap();
+    assert_eq!(back.chests[0].data.slots.len(), crate::chest::ChestTier::Iron.slots());
+    assert_eq!(back.dispensers[0].data.chest.slots.len(), crate::dispenser::DISPENSER_SLOTS);
+    assert_eq!(back.graves[0].data.slots.len(), crate::grave::GRAVE_SLOTS);
+}
