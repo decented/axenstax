@@ -142,7 +142,7 @@ pub(crate) fn refusal_words(why: crate::plan_upload_wire::UploadRefusal, detail:
         UploadRefusal::SignIn => view::SIGN_IN_TO_LEAVE,
         UploadRefusal::NoUploads => view::LEAVE_WHERE_ALWAYS_ON,
         UploadRefusal::OutOfReach => crate::plan_copy::CopyRefusal::OutOfReach.words(),
-        why => why.words(),
+        why => why.words_with(detail),
     }
 }
 

@@ -760,7 +760,10 @@ joined seat is never the host or a local seat, its contact tier is its tier in t
 server), and a design this world keeps behind a plaque (`plan_keep`, by design hash) is not from outside, so a copy taken here
 always builds. Refused as `UploadRefusal::RefusedMark` ("This world doesn't take that Plan."), no new wire code. A drawing
 left in a Library (`Leave`, `shelf_leave::ask_for_proof`) is a Plan from outside too and is judged the same way (owner
-decision, 2026-12), so on a dedicated server's default (`host`) joiners leave nothing on its shelves.
+decision, 2026-12), so on a dedicated server's default (`host`) joiners leave nothing on its shelves. On a server with no
+host seat (a dedicated server) the refusal carries the existing `detail` byte `plan_upload_wire::OUTSIDE_CLOSED` (1), and
+the joiner is told "The person who runs this server hasn't opened it to Plans from outside." (the final security review,
+L8; `UploadRefusal::words_with`); an older client reads the detail as nothing and shows the plain words. No wire change.
 
 **refused-marks.txt (D12, T6).** `refused_marks.rs`, in the world's folder (`<worlds>/<world>/refused-marks.txt`). One mark a
 line, as its **two words** (any case and spacing; only a pair a mark can show counts) or its **64 hex characters**; blank

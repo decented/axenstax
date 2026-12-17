@@ -824,6 +824,33 @@ fn stop_only_accepts_the_starters_current_chest_and_exact_job() {
     assert_eq!(hs.server.world.chest_at(chest.into()).unwrap().occupied(), 0);
 }
 
+/// The final security review, L8: on a dedicated server (no host seat) the plans-from-outside refusal says that the
+/// server's operator has not opened it to Plans from outside; a home host's refusal keeps the plain words. An older
+/// client reads the detail as nothing.
+#[test]
+fn a_dedicated_servers_closed_plans_from_outside_says_who_decides() {
+    use crate::plan_upload_wire::{OUTSIDE_CLOSED, OUTSIDE_CLOSED_WORDS};
+    use crate::plans_from_outside::PlansFromOutside;
+    let (_g, mut hs, u, a) = ready_rig("b-outside-words");
+    hs.server.plans_from_outside = PlansFromOutside::Host;
+    let plan = crate::plan::PlanData::debug_3x3_stone();
+    let admitted = crate::plan_file::Admitted { plan, mark: None, ancestors: Vec::new() };
+    // The rig has no host seat: a dedicated server.
+    assert_eq!(hs.num_local_players, 0);
+    assert_eq!(
+        hs.judge_build(u.j.slot, a, 0, 0, &admitted).err(),
+        Some((UploadRefusal::RefusedMark, OUTSIDE_CLOSED)),
+        "a dedicated server"
+    );
+    // A home host (a seat on the host's own computer) gives no detail.
+    hs.num_local_players = 1;
+    assert_eq!(hs.outside_detail(), 0, "a home host");
+    hs.num_local_players = 0;
+    assert_eq!(UploadRefusal::RefusedMark.words_with(OUTSIDE_CLOSED), OUTSIDE_CLOSED_WORDS);
+    assert_eq!(UploadRefusal::RefusedMark.words_with(0), UploadRefusal::RefusedMark.words());
+    assert!(OUTSIDE_CLOSED_WORDS.contains("Plans from outside"));
+}
+
 /// 2026-12 security review (A4): a joiner's Build of a design from outside is judged against the host's
 /// `plans_from_outside`. Under `host` (a dedicated server's default) or `members` (a joiner on a dedicated server
 /// is nobody's contact) it is refused; under `anyone` it is quoted; and a design this world keeps behind a plaque

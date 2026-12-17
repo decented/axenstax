@@ -69,9 +69,10 @@ impl HostedServer {
         }
         // 2026-12 security review (A4): the host's `plans_from_outside` (decision 11). A design this world
         // already keeps behind a plaque is not from outside (a copy taken here); any other needs the policy's yes.
-        // Refused with the words a refused mark gets ("This world doesn't take that Plan."): no new wire code.
+        // Refused with the words a refused mark gets ("This world doesn't take that Plan."): no new wire code. On a
+        // dedicated server the detail says its operator has not opened it to Plans from outside (final review, L8).
         if !self.server.plans_from_outside.admits(self.outside_who(i)) && !self.design_kept_here(&admitted.plan) {
-            return none(UploadRefusal::RefusedMark);
+            return Err((UploadRefusal::RefusedMark, self.outside_detail()));
         }
         // Step 2: the edit rule's reach, the anchor bounded first.
         if rot > 3 || hotbar_slot > 8 {
@@ -133,6 +134,12 @@ impl HostedServer {
             crate::plan::quote_rows(&crate::places::paid_cells_for(world, plan, a, rot, PlacementRule::Flat))
         };
         Ok((rows, creative))
+    }
+
+    /// The detail of a refusal by `plans_from_outside`: on a dedicated server (no host seat), that its operator
+    /// has not opened it to Plans from outside ([`crate::plan_upload_wire::OUTSIDE_CLOSED`]); elsewhere none.
+    pub(super) fn outside_detail(&self) -> u8 {
+        if self.num_local_players == 0 { crate::plan_upload_wire::OUTSIDE_CLOSED } else { 0 }
     }
 
     /// A4 — joined slot `i` as `plans_from_outside` sees it: never the host or a seat on its computer; its tier in
