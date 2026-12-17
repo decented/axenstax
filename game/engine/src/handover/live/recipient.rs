@@ -347,7 +347,7 @@ impl RecipientSession {
         // The 2026-12 security review: after its ack the recipient checks the host's relays for the
         // finished handover, and never contacts one on its own network; with no other relay it could
         // never finish, so nothing is handed over.
-        if root.relays().iter().all(|r| crate::handover::context::private_relay_host(r)) {
+        if crate::handover::context::only_private_relays(root.relays()) {
             return Err(Refusal(super::copy::PRIVATE_RELAYS_ONLY));
         }
         let authority = match continuation {

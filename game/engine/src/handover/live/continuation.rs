@@ -237,6 +237,11 @@ pub(crate) async fn lookup(
     if now > root.expiry() {
         return Err(Error::Invalid("expired original invitation"));
     }
+    // The 2026-12 security review: the source named these relays, so a lookup by the recipient (a joiner's
+    // invitation, and every host start of a received world) never contacts one on this device's network.
+    if crate::handover::context::only_private_relays(root.relays()) {
+        return Err(crate::handover::context::PRIVATE_RELAYS_ERROR);
+    }
     let mut budget = Budget::new();
     let mut prefix = Prefix::default();
     let mut latest: Option<VerifiedCommit> = None;
@@ -259,6 +264,9 @@ pub(crate) async fn lookup(
         let mut heard = false;
         for (index, relay) in root.relays().iter().enumerate() {
             budget.check()?;
+            if crate::handover::context::private_relay_host(relay) {
+                continue;
+            }
             // A stalled first relay cannot consume the later relays' share.
             // This never extends or replaces the whole-operation deadline.
             let remaining = budget

@@ -252,6 +252,40 @@ fn one_relay_over_its_candidate_share_is_skipped() {
     });
 }
 
+/// The 2026-12 security review: a recipient's continuation lookup (a joiner's invitation, and every host start
+/// of a received world) never contacts a relay the source named on this device's own network: one beside a
+/// public relay is skipped, and a set of only those fails at once, before any connection.
+#[test]
+fn a_continuation_lookup_never_contacts_a_private_relay() {
+    runtime().block_on(async {
+        let f = Fixture::new().await;
+        let listener = std::net::TcpListener::bind("127.0.0.2:0").expect("a listener on a private address");
+        listener.set_nonblocking(true).unwrap();
+        let private = format!("wss://127.0.0.2:{}", listener.local_addr().unwrap().port());
+        assert!(crate::handover::context::private_relay_host(&private));
+        let root = |relays: &[String]| {
+            RootContext::new(
+                f.actors[0].runtime.public_key().to_bytes(),
+                &f.actors[0].persona.public_key().to_bech32().unwrap(),
+                900,
+                relays,
+                100,
+            )
+            .unwrap()
+        };
+        let resolved = lookup(root(&[private.clone(), f.relay.url()]), Bearer::new([1; 16]), None, 100, &AtomicBool::new(false))
+            .await
+            .expect("the public relay's answer stands");
+        assert_eq!(resolved.authority().unwrap().epoch(), 0, "no successor");
+        let only = lookup(root(std::slice::from_ref(&private)), Bearer::new([1; 16]), None, 100, &AtomicBool::new(false)).await;
+        assert_eq!(only.unwrap_err(), crate::handover::context::PRIVATE_RELAYS_ERROR);
+        assert!(
+            matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "the private relay was contacted"
+        );
+    });
+}
+
 #[test]
 fn handover_original_invitation_prepared_only_cannot_route_and_known_commit_cannot_roll_back() {
     runtime().block_on(async {

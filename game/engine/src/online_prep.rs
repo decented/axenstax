@@ -575,7 +575,10 @@ pub(crate) async fn resolve_intent(
             )
             .await
             .map(Some)
-            .map_err(|_| {
+            .map_err(|e| {
+                if e == crate::handover::context::PRIVATE_RELAYS_ERROR {
+                    return crate::handover::live::copy::PRIVATE_RELAYS_CONTINUATION.to_string();
+                }
                 "The invitation's continuation couldn't be verified. Try the original link again."
                     .to_string()
             })
@@ -586,7 +589,10 @@ pub(crate) async fn resolve_intent(
             cancel,
         )
         .await
-        .map_err(|_| {
+        .map_err(|e| {
+            if e == crate::handover::context::PRIVATE_RELAYS_ERROR {
+                return crate::handover::live::copy::PRIVATE_RELAYS_CONTINUATION.to_string();
+            }
             "This world's original invitation authority couldn't be verified.".to_string()
         }),
         OnlineIntent::Join { invite: None, .. } => Ok(None),

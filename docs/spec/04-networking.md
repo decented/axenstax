@@ -7440,6 +7440,15 @@ checking:
   broadcast, multicast, `localhost`, `.local`, `.lan`, `.internal`, `.home.arpa`). A proposal whose relays
   are all such hosts is refused before consent ("The host's handover only uses relays on a private
   network ... Nothing was handed over."). A public name that resolves to a private address is not caught.
+  Fix round 3 (2026-12): the same rule (`context::only_private_relays`) holds for every recipient-side
+  lookup: `continuation::lookup` skips a private relay and fails at once with
+  `context::PRIVATE_RELAYS_ERROR` when every relay is private, so a joiner's invitation and every host
+  start of a received world (`continuation::installed_world`) never contact one ("This world's handover
+  can't be checked: its invitation's relays are on a private network."). The source refuses before the
+  proposal goes out (`SourceSession::begin`, `copy::PRIVATE_RELAYS_SOURCE`). An import already waiting
+  from an older build over only such relays gets no job (`Resumer::adopt_import` returns false, so it never
+  retries for ever) and its world-list line is "This handover can't be checked: its relays are on a
+  private network." with no Stop or Check again; the import stays as it is.
 
 **The recipient opens the handed-over world (CP18, DECIDED).** Once the
 import is Activated, `handover::live::promote::promote_activated_imports`

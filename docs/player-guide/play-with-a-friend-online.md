@@ -37,6 +37,14 @@ worlds.
 If you hand the world to someone else to host, that host starts with no record of who
 used a link, so on their machine the first person to use it is the one it lets in.
 
+Handing a world over needs at least one relay on the internet. The other player's game
+never checks a relay on a private network (one at home, on your wifi, or on an address
+such as `192.168.…` or `.local`) for a handover, so if every relay in your list is like
+that, the game tells you before anything is sent: add a relay on the internet in
+Settings → Online, then send a new invite. A world that was already waiting to arrive
+over such relays says "This handover can't be checked: its relays are on a private
+network." It stays where it is, unchanged.
+
 Want to invite someone else? Type `/online copy` for a new link once the first one
 has been used. Nobody new can use the old link, but the person it let in still can.
 

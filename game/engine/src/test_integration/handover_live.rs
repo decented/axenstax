@@ -770,6 +770,10 @@ mod session {
     /// CP17: `pair_n` with `plant` run on the world folder before the
     /// handover begins; the begin's refusal, if any.
     fn pair_planted(tag: &str, n: usize, plant: impl FnOnce(&std::path::Path)) -> Result<Pair, Refusal> {
+        pair_over(tag, n, plant, None)
+    }
+    /// [`pair_planted`], the invitation naming `relays` in place of the fixture relays.
+    fn pair_over(tag: &str, n: usize, plant: impl FnOnce(&std::path::Path), relays: Option<&[String]>) -> Result<Pair, Refusal> {
         let dir = Dir::new(tag);
         for d in ["imports", "markers", "scratch", "world"] {
             std::fs::create_dir_all(dir.0.join(d)).unwrap();
@@ -807,7 +811,10 @@ mod session {
         let (generation, key) = hs.handover_seat(slot).unwrap();
         let relay = crate::handover::relay_fixture::Relay::start();
         let extra: Vec<_> = (1..n).map(|_| crate::handover::relay_fixture::Relay::start()).collect();
-        let urls: Vec<String> = std::iter::once(relay.url()).chain(extra.iter().map(|r| r.url())).collect();
+        let urls: Vec<String> = match relays {
+            Some(relays) => relays.to_vec(),
+            None => std::iter::once(relay.url()).chain(extra.iter().map(|r| r.url())).collect(),
+        };
         let root =
             RootContext::new(keys(SOURCE_RUNTIME).public_key().to_bytes(), &npub(&keys(SOURCE_PERSONA)), now() + 3600, &urls, now()).unwrap();
         let lineage = root_lineage(&root);
@@ -2812,6 +2819,14 @@ mod session {
         let r = pair_planted("full-at-start", 1, |w| plant(w, crate::handover::durable::MarkerKind::Aborted, 64)).err();
         assert_eq!(r.map(|r| r.0), Some(crate::handover::live::copy::WORLD_RECORDS_FULL), "a full world began a handover");
         assert!(pair_planted("room-at-start", 1, |w| plant(w, crate::handover::durable::MarkerKind::Aborted, 63)).is_ok());
+    }
+    /// The 2026-12 security review: an invitation whose relays are all on a private network would be refused by
+    /// the recipient, so the host is told before any proposal goes out.
+    #[test]
+    fn handover_an_invitation_over_private_relays_is_refused_before_the_proposal() {
+        let private = ["wss://192.168.1.20".to_string(), "wss://relay.home.arpa".to_string()];
+        let r = pair_over("private-relays", 1, |_| {}, Some(&private)).err();
+        assert_eq!(r.map(|r| r.0), Some(crate::handover::live::copy::PRIVATE_RELAYS_SOURCE), "a proposal went out");
     }
     #[test]
     fn handover_a_world_with_64_abort_records_refuses_before_disclosure() {
