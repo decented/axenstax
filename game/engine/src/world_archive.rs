@@ -530,7 +530,7 @@ fn unpack_world_inner(
             // blobs are byte-identical to local saves, so this protects
             // cloud-restored worlds from the same old-version data loss.
             save = Some(crate::save::read_world_save(&data).map_err(|e| {
-                if e.is_newer_version() {
+                if e.is_newer_version() || matches!(e, crate::save_format::WorldSaveError::TooBigToOpen) {
                     e.to_string()
                 } else {
                     format!("world.dat is damaged ({e})")

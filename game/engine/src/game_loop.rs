@@ -2852,6 +2852,13 @@ impl super::GameState {
             self.exhibit_art_slot.borrow_mut().drain(..).collect();
         let mut new_aspect = false;
         for (tex_id, w, h, rgba) in drained {
+            // An empty row is a picture past the world's decode budget: the missing-picture look, at the
+            // artist's size (no aspect learned).
+            if (w, h) == (0, 0) && rgba.is_empty() {
+                let (w, h, rgba) = crate::exhibit::missing_picture();
+                self.renderer.upload_painting_image(tex_id, w, h, rgba);
+                continue;
+            }
             self.renderer.upload_painting_image(tex_id, w, h, &rgba);
             if h > 0 {
                 let a = w as f32 / h as f32;
@@ -2951,7 +2958,13 @@ impl super::GameState {
                     }
                     self.renderer.upload_painting_image(tex_id, w, h, &rgba);
                 }
-                Err(err) => log::warn!("exhibit: decode {} failed: {err}", e.image_ref),
+                // The 2026-12 security review: past the world's decode budget the exhibit hangs the missing-picture
+                // look at the artist's size (the budget logged it once), never a blank frame.
+                Err(crate::exhibit::PictureSkip::PastBudget) => {
+                    let (w, h, rgba) = crate::exhibit::missing_picture();
+                    self.renderer.upload_painting_image(tex_id, w, h, rgba);
+                }
+                Err(crate::exhibit::PictureSkip::Bad(err)) => log::warn!("exhibit: decode {} failed: {err}", e.image_ref),
             }
         }
     }
@@ -2984,6 +2997,9 @@ impl super::GameState {
                     Ok((w, h, rgba)) => {
                         self.exhibit_art_slot.borrow_mut().push((tex_id, w, h, rgba));
                     }
+                    Err(crate::exhibit::PictureSkip::PastBudget) => {
+                        self.exhibit_art_slot.borrow_mut().push((tex_id, 0, 0, Vec::new()));
+                    }
                     Err(err) => {
                         log::warn!("exhibit: decode {} (bundled) failed: {err:?}", e.image_ref)
                     }
@@ -3011,6 +3027,9 @@ impl super::GameState {
                         match decoded {
                             Ok((w, h, rgba)) => {
                                 slot.borrow_mut().push((tex_id, w, h, rgba));
+                            }
+                            Err(crate::exhibit::PictureSkip::PastBudget) => {
+                                slot.borrow_mut().push((tex_id, 0, 0, Vec::new()));
                             }
                             Err(err) => log::warn!("exhibit: decode {image_ref} failed: {err:?}"),
                         }

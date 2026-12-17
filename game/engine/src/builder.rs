@@ -764,6 +764,14 @@ pub fn process_builder_commissions(
             current_tick,
             online,
         );
+        // The 2026-12 security review: a Builder at the site waits while the world's sites together have no room
+        // for this Plan (`plan::sites_have_room`), until one finishes; the commissioner can still cancel it.
+        if matches!(action, CommissionTickAction::StartBuilding)
+            && world.construction_anchors.get(&anchor_key).is_none()
+            && !crate::plan::sites_have_room(world, commission.plan.cells.len())
+        {
+            action = CommissionTickAction::None;
+        }
         if (matches!(commission.status, CommissionStatus::Building { .. })
             || matches!(action, CommissionTickAction::StartBuilding))
             && site_is_foreign(world)

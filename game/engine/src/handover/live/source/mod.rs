@@ -265,6 +265,11 @@ impl SourceSession {
         if *cfg.bearer.expose() == [0; 16] {
             return Err(Refusal(super::copy::NO_LIVE_INVITE));
         }
+        // The 2026-12 security review: the recipient never contacts a relay on its own network for a
+        // handover, so it would refuse this proposal; the host is told before it goes out.
+        if crate::handover::context::only_private_relays(cfg.root.relays()) {
+            return Err(Refusal(super::copy::PRIVATE_RELAYS_SOURCE));
+        }
         if let Some(directory) = &cfg.world_dir
             && let Some(info) = super::retained::read(directory).map_err(|_| Refusal(super::copy::AUTHORITY_UNREADABLE))?
         {

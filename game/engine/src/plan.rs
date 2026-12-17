@@ -1673,6 +1673,29 @@ pub enum BuildStartError {
     KeepFull,
     /// Tier 3 S6a (decision 5) — the design is not keepable by itself, whatever the room; nothing was taken.
     DesignTooLong,
+    /// The 2026-12 security review: the world's construction sites would together pass
+    /// `save::MAX_ANCHOR_CELLS` ([`sites_have_room`]); nothing was taken.
+    SitesFull,
+}
+
+/// What a start refused with [`BuildStartError::SitesFull`] tells the player.
+pub const SITES_FULL: &str = "This world has as many builds going as it can hold. Let one finish first.";
+
+/// Whether `world`'s construction sites have room for a build of `cells` more Plan cells: together they never
+/// pass `save::MAX_ANCHOR_CELLS`, the most the restore keeps (the 2026-12 security review). Every start asks
+/// it before anything is taken: a local or Work start (`start_build_for`), a joined auto-build and a Builder's
+/// commission.
+pub fn sites_have_room(world: &World, cells: usize) -> bool {
+    let held: usize = world.construction_anchors.values().map(|d| d.plan.cells.len()).sum();
+    held.saturating_add(cells) <= crate::save::MAX_ANCHOR_CELLS
+}
+
+/// Put down, at its anchor, the paid materials of every site the restore set aside (`World::site_spills`):
+/// the machine sweep, on every path, on the first tick the world is live.
+pub fn drain_site_spills(world: &mut World, ecs: &mut hecs::World) {
+    for (anchor, lock) in std::mem::take(&mut world.site_spills) {
+        spill_leftovers(ecs, anchor, lock);
+    }
 }
 
 impl From<crate::plan_keep::KeepRefusal> for BuildStartError {
@@ -1685,11 +1708,13 @@ impl From<crate::plan_keep::KeepRefusal> for BuildStartError {
 }
 
 impl BuildStartError {
-    /// The keep's words for an admission refusal (`plan_keep::KeepRefusal::words`); `None` for any other.
+    /// The keep's words for an admission refusal (`plan_keep::KeepRefusal::words`), and [`SITES_FULL`] for a
+    /// world with no room for another site; `None` for any other.
     pub fn keep_words(&self) -> Option<&'static str> {
         match self {
             BuildStartError::KeepFull => Some(crate::plan_keep::KeepRefusal::KeepFull.words()),
             BuildStartError::DesignTooLong => Some(crate::plan_keep::KeepRefusal::DesignTooLong.words()),
+            BuildStartError::SitesFull => Some(SITES_FULL),
             _ => None,
         }
     }
@@ -1859,6 +1884,9 @@ pub fn start_build_for(
     let check = validate_placement_for(world, registry, &plan, anchor, rotations, player_positions, rule);
     if check != PlacementCheck::Valid {
         return Err(BuildStartError::Placement(check));
+    }
+    if !sites_have_room(world, plan.cells.len()) {
+        return Err(BuildStartError::SitesFull);
     }
     // Lock materials before placing the anchor — if locking fails the
     // anchor block doesn't get placed.

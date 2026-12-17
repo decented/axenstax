@@ -1707,6 +1707,14 @@ mod tests {
         relay: &crate::handover::relay_fixture::Relay,
         tag: &str,
     ) -> (crate::handover::durable::tests::TestDir, std::path::PathBuf, MarkerStore, Id, Event) {
+        waiting_import_over(&[relay.url()], tag)
+    }
+
+    /// [`waiting_import`] over `relays`.
+    fn waiting_import_over(
+        relays: &[String],
+        tag: &str,
+    ) -> (crate::handover::durable::tests::TestDir, std::path::PathBuf, MarkerStore, Id, Event) {
         use nostr::{Timestamp, ToBech32};
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let (root, c, ready, pe, ce, p) = rt.block_on(async {
@@ -1716,7 +1724,7 @@ mod tests {
                 a.public_key().to_bytes(),
                 &a.public_key().to_bech32().unwrap(),
                 900,
-                &[relay.url()],
+                relays,
                 100,
             )
             .unwrap();
@@ -1780,6 +1788,26 @@ mod tests {
     /// import. The receipt and bearer stay, nothing is quarantined, the line offers "Check again", and a
     /// Committed found by that check activates the import. A park also survives a restart, where the
     /// first attempt is still made (and finds a Committed published while the game was closed).
+    /// The 2026-12 security review: an import already waiting (from an older build) whose relays are all on a
+    /// private network is never checked, so no job retries it for ever, and its line says so plainly with no
+    /// Stop or Check again (it used to say the game checks once each time it starts).
+    #[test]
+    fn handover_a_waiting_import_over_private_relays_says_it_cant_be_checked() {
+        use crate::handover::live::resumer::{AwaitingLine, Backoff, Resumer, awaiting_statuses};
+        let ledger = crate::handover::ledger::Ledger::install();
+        let (_base, imports, store, t, _ce) =
+            waiting_import_over(&["wss://192.168.1.20".to_string(), "wss://relay.lan".to_string()], "axe_handover_private_relays");
+        let resumer = Resumer::new(Backoff { first: std::time::Duration::from_millis(50), ceiling: std::time::Duration::from_millis(200) });
+        assert_eq!(resumer.resume_imports(&imports, &ledger), 0, "a job was started that can check nothing");
+        assert!(!resumer.holds_import(t));
+        assert!(!resumer.check_again(&imports, t, &ledger), "Check again started a check of nothing");
+        assert_eq!(
+            awaiting_statuses(&imports.join("no-worlds"), &imports, &ledger),
+            vec![AwaitingLine::note(crate::handover::live::copy::PRIVATE_RELAYS_UNCHECKED)],
+        );
+        assert!(store.read(MarkerKind::Prepared, t).unwrap().is_some(), "the import keeps waiting, untouched");
+    }
+
     #[test]
     fn handover_a_committed_found_after_stop_checking_still_activates() {
         use crate::handover::live::resumer::{AwaitingLine, Backoff, LineAction, Resumer, awaiting_statuses};

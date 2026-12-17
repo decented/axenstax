@@ -2517,9 +2517,10 @@ pub fn write_world_folder(
     // caller. Implement no AEAD now (the recommended end-state per the contract);
     // until then `world.dat` stays plaintext bincode (+ the format-version footer).
     // Encoded and size-checked first (the save guard, Spec 02 §8.4): a world too
-    // big to reopen is refused before anything in its folder is touched.
+    // big to reopen is refused before anything in its folder is touched. The decode half runs once, in the
+    // writer below (`write_first_save` or `save_transaction::write`).
     let encoded = crate::save_format::encode_world_save(save)?;
-    crate::save_format::check_world_dat_size(&encoded)?;
+    crate::save_format::check_world_dat_len(&encoded)?;
     write_world_folder_encoded(name, meta, &encoded, world, AtCommit::KeepAutosave, &mut |_| Ok(()))
 }
 
@@ -2530,7 +2531,7 @@ pub fn write_world_folder(
 pub(crate) type BeforeCommit<'a> = dyn FnMut(&[u8]) -> Result<(), String> + 'a;
 
 /// [`write_world_folder`] from the `world.dat` bytes the caller has already
-/// encoded and passed through `save_format::check_world_dat_size` ([`save_world_at`]
+/// encoded and passed through `save_format::check_world_dat_len` ([`save_world_at`]
 /// checks them before its stale-chunk deletes), doing `at_commit` to the autosave
 /// the moment `world.dat` commits ([`world_dat_committed`]).
 #[cfg(not(target_arch = "wasm32"))]
@@ -2823,7 +2824,8 @@ pub(crate) fn check_world_save_size(
     authority_clock: Option<&crate::sim_clock::SavedClock>,
 ) -> Result<(), String> {
     let save = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
-    crate::save_format::check_world_dat_size(&crate::save_format::encode_world_save(&save)?)
+    // The length only: the save's own writer runs the decode half (`save_format::check_world_dat_size`).
+    crate::save_format::check_world_dat_len(&crate::save_format::encode_world_save(&save)?)
 }
 
 /// [`try_build_world_save`], `None` where it refuses.
@@ -2864,9 +2866,10 @@ fn save_world_at(
     refuse_world_write(&dir)?;
     let save = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
     // The save guard (Spec 02 §8.4), before anything on disk changes: the publish of a
-    // committed first save below and the stale-chunk deletes after it.
+    // committed first save below and the stale-chunk deletes after it. The decode half runs once, in the
+    // writer (`write_first_save` or `save_transaction::write`).
     let encoded = crate::save_format::encode_world_save(&save)?;
-    crate::save_format::check_world_dat_size(&encoded)?;
+    crate::save_format::check_world_dat_len(&encoded)?;
     crate::save_transaction::recover(&dir)?;
     finish_staged_first_save(&dir)?;
 
@@ -2939,9 +2942,23 @@ fn is_cap_refusal(e: &bincode::Error) -> bool {
 /// decode budget. The save guard asks this of the exact bytes a writer is about to commit.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn world_dat_too_big_to_open(encoded: &[u8]) -> bool {
+    #[cfg(test)]
+    SAVE_GUARD_DECODES.with(|n| n.set(n.get() + 1));
     let (payload, _) = crate::save_format::split_save_footer(encoded);
     let _ = deserialize_world_save_tolerant_reporting(payload);
     DECODE_CAPPED.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many save-guard decodes ran on this thread (tests: one per save, never on the game thread).
+    static SAVE_GUARD_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many save-guard decodes ([`world_dat_too_big_to_open`]) have run on this thread (tests).
+#[cfg(test)]
+pub(crate) fn save_guard_decodes() -> usize {
+    SAVE_GUARD_DECODES.with(std::cell::Cell::get)
 }
 
 /// What opening `encoded` (a whole current `world.dat`) charges to the decode budget, in bytes (tests).
@@ -3389,7 +3406,9 @@ pub fn read_world_save_reporting(data: &[u8]) -> Result<(WorldSave, bool), World
 
 /// The most Plan cells all of a world's construction sites may hold together (eight full 32 x 32 x 32 Plans).
 /// Every site's cells are ordered again each tick it builds, so a hand-made world with hundreds of large sites
-/// would stall its own ticks; a played world has a handful (E1 section 4).
+/// would stall its own ticks; a played world has a handful (E1 section 4). It is also the game's own maximum:
+/// every start refuses a build that would take the world past it (`plan::sites_have_room`), so the restore
+/// never sets aside a site this build wrote.
 pub const MAX_ANCHOR_CELLS: usize = 8 * 32 * 32 * 32;
 
 /// The most player rows a world keeps: the seats one computer has (split-screen is 1 to 4). Every
@@ -3410,8 +3429,8 @@ pub const MAX_SAVED_PETS: usize = 4096;
 /// the bound are dropped, and the game says so in its log.
 ///
 /// Also (E1 section 4) a construction anchor whose Plan is not sound is dropped, with nothing returned
-/// ([`crate::plan_wash::anchor_plan_is_sound`]), as is every anchor past [`MAX_ANCHOR_CELLS`] together.
-/// Returns whether anything was dropped.
+/// ([`crate::plan_wash::anchor_plan_is_sound`]). Sites past [`MAX_ANCHOR_CELLS`] together are set aside at the
+/// restore instead, their materials put down at their anchors. Returns whether anything was dropped.
 pub fn cap_entry_rows(save: &mut WorldSave) -> bool {
     let before = (
         save.players.len(),
@@ -3429,14 +3448,9 @@ pub fn cap_entry_rows(save: &mut WorldSave) -> bool {
     save.carts.truncate(MAX_SAVED_CARTS);
     save.saved_mobs.truncate(MAX_SAVED_PETS);
     let anchors = save.construction_anchors.len();
-    let mut cells = 0usize;
-    save.construction_anchors.retain(|a| {
-        if !crate::plan_wash::anchor_plan_is_sound(&a.data.plan, crate::plan_wash::blocks()) {
-            return false;
-        }
-        cells += a.data.plan.cells.len();
-        cells <= MAX_ANCHOR_CELLS
-    });
+    // Sites past `MAX_ANCHOR_CELLS` together are kept here and set aside at the restore, where their paid
+    // materials are put down at their anchors (`restore_world_save_state`), so an import or a handover keeps them.
+    save.construction_anchors.retain(|a| crate::plan_wash::anchor_plan_is_sound(&a.data.plan, crate::plan_wash::blocks()));
     if save.construction_anchors.len() < anchors {
         log::warn!(
             "world.dat holds {} construction site(s) whose Plan the game could not have started; they are dropped",
@@ -3989,9 +4003,26 @@ fn restore_world_save_state(world: &mut World, save: &WorldSave) {
     for rack in &save.drying_racks {
         world.drying_racks.insert((rack.x, rack.y, rack.z), rack.data.clone());
     }
-    // Spec 24 — restore in-progress build anchors + completed Plaques.
+    // Spec 24 — restore in-progress build anchors + completed Plaques. The 2026-12 security review: no more than
+    // `MAX_ANCHOR_CELLS` cells together, counting only the sites kept (the start refuses a build past it,
+    // `plan::sites_have_room`, so only a world written before that holds more); a site past it is not
+    // restored, and its paid materials spill at its anchor on the first tick (`World::site_spills`).
+    let mut cells = 0usize;
     for anchor in &save.construction_anchors {
-        world.construction_anchors.insert((anchor.x, anchor.y, anchor.z), anchor.data.clone());
+        let at = (anchor.x, anchor.y, anchor.z);
+        let n = anchor.data.plan.cells.len();
+        if cells.saturating_add(n) > MAX_ANCHOR_CELLS {
+            log::warn!(
+                "world.dat holds construction sites past {MAX_ANCHOR_CELLS} cells together; the site at {at:?} is not restored and its materials are put down there"
+            );
+            let lock: Vec<_> = anchor.data.locked_materials.iter().filter(|s| s.count > 0).cloned().collect();
+            if !lock.is_empty() {
+                world.site_spills.push((at, lock));
+            }
+            continue;
+        }
+        cells += n;
+        world.construction_anchors.insert(at, anchor.data.clone());
     }
     for plaque in &save.architect_plaques {
         world.architect_plaques.insert((plaque.x, plaque.y, plaque.z), plaque.chain.clone());
@@ -5736,10 +5767,12 @@ pub(crate) fn ready_autosave(
     let root = world_dir(name);
     refuse_write_over_newer_save(&root)?;
     // The one record builder, as the manual save and the web save use (S8a diff review, 4),
-    // encoded and size-checked (the save guard, Spec 02 §8.4) before anything is touched.
+    // encoded and size-checked (the save guard, Spec 02 §8.4) before anything is touched. The length only:
+    // the decode half runs in `save_transaction::write`, on the save thread for a background autosave
+    // (the 2026-12 security review), so it never holds the game thread.
     let save = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
     let encoded = crate::save_format::encode_world_save(&save)?;
-    crate::save_format::check_world_dat_size(&encoded)?;
+    crate::save_format::check_world_dat_len(&encoded)?;
     crate::joiner_stage::settle(&root, crate::joiner_stage::Commit::Either, note)?;
     refuse_world_write(&root)?;
     let mut meta = load_world_meta(name);

@@ -2922,6 +2922,19 @@ against the slice before allocating.
         encoding cap, and no more cells than its volume). Rows past a bound are dropped and logged; a dropped anchor
         returns nothing. Every Plan the game builds from passes (captures are at most 32 a side; files, schematics
         and copies are checked sound; the shipped Plans are tested).
+      - *Construction sites together (fix round 3, DECIDED).* All of a world's sites hold at most
+        `save::MAX_ANCHOR_CELLS` Plan cells together (262,144, eight full 32-cubed Plans), so a hand-made world with
+        hundreds of large sites cannot stall every tick (each building site's cells are ordered again each tick).
+        The bound is the game's own maximum: every start refuses a build that would pass it
+        (`plan::sites_have_room`), a local or Work start with `BuildStartError::SitesFull` ("This world has as many
+        builds going as it can hold. Let one finish first."), a joined auto-build with the existing `InAMoment`
+        note (no wire change), and a Builder at its site waits (its commissioner can still cancel). The read
+        (`cap_entry_rows`) keeps every sound site, so an import or a handover keeps them; the restore
+        (`restore_world_save_state`) counts only the sites it keeps, in the save's order, and sets aside a site past
+        the bound (only a world written before the start refused more holds one): it is not restored, and its paid
+        materials (`locked_materials`) go to the runtime-only `World::site_spills`, which the machine sweep puts
+        down at the anchor on the first tick the world is live, on every path (`plan::drain_site_spills`). Nothing
+        is lost; the site itself is gone after the next save.
       - *Containers and the decode budget.* `cap_entry_rows` also cuts every container to the slots the game makes
         for it (a chest, a cart's cargo and a `Steed2` pack to `ChestTier::slots`, at most 72; a dispenser to 9; a
         grave to `GRAVE_SLOTS`), so no live container carries a slot index past one byte into the window wire. Every
@@ -2952,13 +2965,28 @@ against the slice before allocating.
         the exact bytes a writer is about to commit (`save::world_dat_too_big_to_open`) and refuses one the opener
         would refuse ("This world is too big to save. It would need more memory to open than the game allows.
         Nothing was written"), so every `world.dat` the game writes under the 64 MiB guard also opens. Bytes that do
-        not decode at all are left to the size check (only a writer's test input is like that).
+        not decode at all are left to the size check (only a writer's test input is like that). **Fix round 3:** the
+        decode runs once per save, in the one writer that commits the bytes (`save_transaction::write`,
+        `write_first_save`, a fork's, a snapshot's); a preflight on the game or tick thread (`ready_autosave`, a
+        host's `check_world_save_size`, a server's `ready_save`, `save_world_at`, `write_world_folder`) checks the
+        length only (`save_format::check_world_dat_len`), so a background autosave decodes on its save thread. A
+        decode refusal found in the writer leaves at most a joiner stage for a `world.dat` that never committed,
+        which the next settle drops. A per-byte bound on the charge was not taken: one byte of an empty slot charges
+        about 416, and a zero-sized element charges with no bytes at all, so no useful size can skip the check.
+        Pinned by `save_guard::the_guard_decodes_once_per_save_and_never_in_a_preflight`.
+        Too big to open is never treated as damage by an opener either (fix round 3): `world_open::open_world` refuses
+        the world when its newer copy (`world.dat` or the crash-recovery autosave) is too big, rather than opening the
+        older one in its place (whose next save would overwrite the newer), and copies nothing aside; an archive
+        import says `TOO_BIG_TO_OPEN`, not "damaged"; `save_format::unopenable_message` keeps those words.
       - *Exhibit pictures (B4).* Exhibits showing one picture share one texture (`game_loop::renderable_exhibits`
         keys the id by the sanitised `image_ref`), each picture is decoded once through `image_bounds` (at most
         8192 a side and 320 MiB a decode since the second round, so any 8-bit picture within the side limit, a 48
         megapixel phone photo among them, decodes; and only PNG, JPEG, WebP and GIF, the formats the game, its
         studio and skin editors write: any other format is refused before a decoder sees it), drawn at no more than its share of a 64 Mi-pixel world budget
-        (`exhibit::PictureBudget`, 4096 x 4096 at most each), and decoding stops after 1 Gi pixels a world.
+        (`exhibit::PictureBudget`, 4096 x 4096 at most each), and decoding stops after 1 Gi pixels a world. A picture
+        past that hangs the game's missing-picture look (the renderer's grey stand-in, `exhibit::missing_picture`) at
+        the artist's size, and the log says so once a world entry (fix round 3). The web build's postcards and
+        texture packs decode through `image_bounds` too (`postcard::decode_png`, `texture_packs_web`).
       - *Handover tables (E1 section 3).* The handover receiver now runs `plan_tables::scrub_for_import` as an
         import does: no maker row arrives (a source host could otherwise name anyone as a design's maker or a mark's
         holder), and only marks that verify against their design hash. The source's own "Drawn here by" credit goes

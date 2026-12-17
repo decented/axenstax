@@ -675,6 +675,11 @@ pub struct World {
     /// writes the lock with the debits of the cells still standing added back (`plan::anchor_for_save`), so
     /// the next restore derives them again.
     pub presettled: std::collections::BTreeMap<(i32, i32, i32), crate::plan::PresettledCells>,
+    /// The 2026-12 security review: the paid materials of each construction site the restore could not keep
+    /// (past `save::MAX_ANCHOR_CELLS` together, a world written before the start refused more), by anchor.
+    /// Runtime only: the machine sweep spills them at the anchor on the first tick the world is live
+    /// (`plan::drain_site_spills`), on every path, so a dropped site's materials are never lost.
+    pub site_spills: Vec<((i32, i32, i32), Vec<crate::item::ItemStack>)>,
     /// Spec 24 — Architect's Plaques placed by completed builds.
     /// Keyed by plaque block position; value is the derivation chain
     /// for the build. Right-click the plaque opens an attribution
@@ -1101,6 +1106,7 @@ impl World {
             village_bells: Vec::new(),
             construction_anchors: AHashMap::new(),
             presettled: std::collections::BTreeMap::new(),
+            site_spills: Vec::new(),
             architect_plaques: AHashMap::new(),
             pending_legacy_meat_drops: Vec::new(),
             village_treasuries: AHashMap::new(),
@@ -2507,6 +2513,7 @@ impl World {
         self.village_bells.clear();
         self.construction_anchors.clear();
         self.presettled.clear();
+        self.site_spills.clear();
         self.architect_plaques.clear();
         self.village_treasuries.clear();
         self.active_raids.clear();

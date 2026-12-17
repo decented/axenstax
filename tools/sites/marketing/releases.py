@@ -253,8 +253,11 @@ class ReleaseCatalogue:
         self.dirty = False
         self.cache_path = cache_path
         self.apk_dir = apk_dir if apk_dir is not None else cache_path.parent / "apks"
-        # (sha256, size, mtime_ns, inode) of stored files whose bytes were hashed in this
-        # process. Requests only consult it; they never hash.
+        # (sha256, size, mtime_ns, inode) of stored files whose bytes were hashed, here or by
+        # an earlier run of this site (kept beside the release cache, so a restart or a deploy
+        # serves the verified file at once instead of answering 503 until it is hashed again:
+        # the 2026-12 security review). Requests only consult it; they never hash.
+        self.verified_path = cache_path.parent / "verified-apks.json"
         self._verified: set[tuple] = set()
         # Hashes that were current when the previous refresh finished (prune grace).
         self._recent: set[str] = set()
@@ -322,6 +325,42 @@ class ReleaseCatalogue:
             return
         if stat.S_ISREG(info.st_mode) and info.st_size == release["size_bytes"]:
             self._verified.add(self._key(release["sha256"], info))
+            self._save_verified()
+
+    def _load_verified(self) -> None:
+        """The verified record an earlier run kept. Each row is the exact identity of a file
+        whose bytes were hashed (sha256, size, mtime_ns, inode): a file changed or replaced
+        since then no longer matches, so it is hashed again before it is served."""
+        try:
+            if self.verified_path.stat().st_size > 64 * 1024:
+                return
+            rows = json.loads(self.verified_path.read_text())
+        except (OSError, ValueError, UnicodeError):
+            return
+        if not isinstance(rows, list):
+            return
+        for row in rows:
+            if (isinstance(row, list) and len(row) == 4 and isinstance(row[0], str) and HEX64.fullmatch(row[0])
+                    and all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in row[1:])):
+                self._verified.add(tuple(row))
+
+    def _save_verified(self) -> None:
+        """Keep the verified record for the files a game offers now or offered at the last refresh."""
+        keep = {g["sha256"] for g in self.current.values()} | self._recent
+        rows = sorted(list(key) for key in self._verified if key[0] in keep)
+        temporary = None
+        try:
+            self.verified_path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", dir=self.verified_path.parent, delete=False) as f:
+                temporary = f.name
+                json.dump(rows, f)
+                f.write("\n")
+            os.replace(temporary, self.verified_path)
+        except OSError:
+            log.warning("Could not keep the verified download record; it is checked again after a restart")
+        finally:
+            if temporary and os.path.exists(temporary):
+                os.unlink(temporary)
 
     async def verify_stored(self) -> None:
         """Hash each current release's stored file once (off the event loop). A symlink,
@@ -345,6 +384,7 @@ class ReleaseCatalogue:
                     good = False
             if good:
                 self._verified.add(key)
+                self._save_verified()
                 continue
             log.warning("Stored download for %s failed its check; replacing it", current["name"])
             try:
@@ -357,6 +397,7 @@ class ReleaseCatalogue:
         self.current[game["package"]] = dict(game, **{k: v for k, v in release.items() if k != "urls"}, url=url)
 
     def load(self) -> None:
+        self._load_verified()
         try:
             if self.cache_path.stat().st_size > MAX_EVENT_BYTES * len(self.games):
                 return

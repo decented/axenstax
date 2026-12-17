@@ -973,6 +973,12 @@ fn placeholder_image_rgba() -> &'static [u8] {
     })
 }
 
+/// The missing-picture look: [`PLACEHOLDER_IMAGE_SIDE`] square, [`placeholder_image_rgba`]. An exhibit whose
+/// picture was skipped for the world's decode budget hangs it (`exhibit::missing_picture`).
+pub(crate) fn missing_picture() -> (u32, u32, &'static [u8]) {
+    (PLACEHOLDER_IMAGE_SIDE, PLACEHOLDER_IMAGE_SIDE, placeholder_image_rgba())
+}
+
 /// The width/height to upload one painting/exhibit image at, clamped to the
 /// device's per-axis `max_dim` (`max_texture_dimension_2d`) and to
 /// `max_pixels` total — aspect-preserving on both clamps. Returns the

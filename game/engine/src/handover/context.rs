@@ -174,6 +174,16 @@ pub fn private_relay_host(value: &str) -> bool {
     name == "localhost" || [".localhost", ".local", ".lan", ".internal", ".home.arpa"].iter().any(|s| name.ends_with(s))
 }
 
+/// Whether every relay in `relays` is one [`private_relay_host`] refuses: a handover or continuation over
+/// them can never be checked by a recipient, so it is refused before it starts, and a waiting import over
+/// them says so rather than retrying.
+pub fn only_private_relays(relays: &[String]) -> bool {
+    relays.iter().all(|r| private_relay_host(r))
+}
+
+/// What [`crate::handover::live::continuation::lookup`] fails with when every relay is private.
+pub const PRIVATE_RELAYS_ERROR: crate::handover::Error = crate::handover::Error::Invalid("every relay is on a private network");
+
 fn private_v4(ip: std::net::Ipv4Addr) -> bool {
     let [a, b, ..] = ip.octets();
     ip.is_loopback()

@@ -190,6 +190,17 @@ pub fn waiting_after_ack(npub: &str) -> String {
 /// The 2026-12 security review: a proposal whose relays are all on a private network.
 pub const PRIVATE_RELAYS_ONLY: &str =
     "The host's handover only uses relays on a private network, which this game won't check for a handover. Nothing was handed over.";
+/// The 2026-12 security review: the world list's line for an import already waiting (from an older build)
+/// whose relays are all on a private network, which this game never contacts for a handover.
+pub const PRIVATE_RELAYS_UNCHECKED: &str = "This handover can't be checked: its relays are on a private network.";
+/// The 2026-12 security review: the host's warning, before a proposal goes out, when the invitation's relays
+/// are all on a private network. The other player's game would refuse it.
+pub const PRIVATE_RELAYS_SOURCE: &str =
+    "This world's invitation only uses relays on a private network, and the other player's game won't check those for a handover. Make a new invitation with a relay on the internet to hand this world over. Nothing was handed over.";
+/// The 2026-12 security review: hosting or joining by a handed-over world's invitation whose relays are all on
+/// a private network, which this game never contacts to check the handover.
+pub const PRIVATE_RELAYS_CONTINUATION: &str =
+    "This world's handover can't be checked: its invitation's relays are on a private network.";
 pub const HANDOVER_UNFINISHED: &str = "This handover didn't finish. The world stays with the sender.";
 pub const NOT_ACTIVATED: &str = "This world is still arriving from a handover, so it can't be opened or saved yet.";
 pub const AUTHORITY_UNREADABLE: &str = "This world's handover record can't be read, so it won't be opened or saved.";

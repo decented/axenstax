@@ -33,9 +33,9 @@ One container runs two things behind one HTTPS origin:
 > can also change or inject them for that player's session. Use it only on a network
 > you trust. With a real domain (`AXENSTAX_DOMAIN`, below) players join
 > `wss://<domain>/ws` over the certificate Caddy fetches; then remove the `6767`
-> line from `docker-compose.yml`. (The desktop app checks a `wss` certificate against
-> the public roots, so on a box with only the self-signed certificate it can't use
-> `wss` yet and the plain socket is the way in.)
+> line from `docker-compose.yml`. On a box with only the self-signed certificate,
+> players can still join encrypted by pinning it: `wss://BOX:8443/ws#cert=<sha256>`
+> (see "The self-signed certificate" below).
 
 > **Protocol version.** The published `latest` image predates protocol v64 (the
 > current `PROTOCOL_VERSION`). Build from source (`./build.sh`) until it is
@@ -422,8 +422,20 @@ remote, no shell — is a later owner-side step; the verify+apply path is in pla
 
 There's no public domain, so the front uses a self-signed cert. A browser shows a
 one-time warning on the stub page — click through (**Advanced → Proceed**). The
-desktop app does not accept a self-signed certificate for `wss`, so on such a box it
-joins over the plain `ws://BOX:6767` socket (see the security note above).
+desktop app checks a `wss` certificate against the public roots unless the address
+pins the server's own certificate, so on such a box players join encrypted with
+`wss://BOX:8443/ws#cert=<sha256>`, where `<sha256>` is the 64-hex SHA-256 of that
+certificate (DER):
+
+```bash
+openssl s_client -connect BOX:8443 </dev/null 2>/dev/null | openssl x509 -outform der | sha256sum
+```
+
+The app then takes that certificate and no other (a wrong or missing pin is refused).
+Give players the pin through a channel you trust. An `#op=npub…` pin, if you use one,
+goes **after** it, in this order: `wss://BOX:8443/ws#cert=<sha256>#op=npub1…`. The
+plain `ws://BOX:6767` socket still works, unencrypted (see the security note above).
+Details: `docs/operators/dedicated-server.md`.
 
 ## Logs
 

@@ -180,7 +180,9 @@ pub(crate) fn open_world(
             }
             Err(e) => e,
         };
-        if !has_dat {
+        // Too big to open is not damage (the 2026-12 security review): the older world.dat is never opened
+        // in its place, so nothing the newer copy holds is rolled back.
+        if !has_dat || crate::save_format::is_too_big_to_open(&autosave_err) {
             return Err(autosave_err);
         }
         log::error!("world '{name}': the autosave failed to load ({autosave_err}); opening the last save");
@@ -223,7 +225,9 @@ pub(crate) fn open_world(
             }
             Err(e) => e,
         };
-        if !use_autosave {
+        // Too big to open is not damage (the 2026-12 security review): the older autosave is never opened
+        // in its place, and the next save never overwrites the newer world.dat.
+        if !use_autosave || crate::save_format::is_too_big_to_open(&world_dat_err) {
             return Err(world_dat_err);
         }
         // world.dat is newer but won't load: the older autosave is the newest
@@ -1416,6 +1420,40 @@ mod tests {
         assert!(from.player_note().unwrap().contains(kept_as.as_str()));
         assert_eq!(fs::read(dir.join("world.dat")).unwrap(), b"\x01not a world save", "left in place");
         assert!(dir.join("autosave/world.dat").is_file(), "the autosave is kept");
+    }
+
+    /// A `world.dat` of `slots` empty chest slots: small on disk, past a lowered decode budget when opened.
+    fn flooded_world_dat(slots: usize) -> Vec<u8> {
+        let mut flooded = crate::world_archive::tests::minimal_world_save(1);
+        flooded.chests = vec![crate::save::SavedChest {
+            x: 0, y: 64, z: 0,
+            data: crate::chest::ChestData { slots: vec![None; slots], tier: crate::chest::ChestTier::Wood },
+        }];
+        crate::save_format::encode_world_save(&flooded).unwrap()
+    }
+
+    /// The 2026-12 security review: a newer copy too big to open is not damage. The world is refused with
+    /// the too-big words and nothing changes: the older copy is never opened in its place (its next save
+    /// would have overwritten the newer one), and nothing is copied or moved aside. Both ways round.
+    #[test]
+    fn a_newer_copy_too_big_to_open_is_refused_never_rolled_back() {
+        for newer in ["world.dat", "autosave/world.dat"] {
+            let _g = WorldsRootGuard::new("open_newer_too_big");
+            let dir = saved_world("w");
+            let mut a = World::new();
+            a.set_block(3, 64, 5, crate::block::STONE);
+            crate::save::autosave_world("w", &a, std::slice::from_ref(&slot()), 77, &[], &[], None, None).unwrap();
+            fs::write(dir.join(newer), flooded_world_dat(200_000)).unwrap();
+            let older = if newer == "world.dat" { "autosave/world.dat" } else { "world.dat" };
+            written_ago(&dir.join(older), 120);
+            written_ago(&dir.join(newer), 60);
+            let before = snapshot(&dir);
+            crate::save::set_world_decode_resident_for_test(16 * 1024 * 1024);
+            let err = open_world("w", &mut World::new(), AutosavePolicy::Prefer).unwrap_err();
+            crate::save::set_world_decode_resident_for_test(crate::save::WORLD_DECODE_RESIDENT);
+            assert_eq!(crate::save_format::unopenable_message(&err), crate::save_format::TOO_BIG_TO_OPEN, "{newer}: {err}");
+            assert_eq!(snapshot(&dir), before, "{newer}: nothing opened in its place, copied or moved aside");
+        }
     }
 
     /// ...and if that damaged `world.dat` can't be kept aside, or the older

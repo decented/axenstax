@@ -287,6 +287,9 @@ pub fn unopenable_message(reason: &str) -> String {
     if is_newer_world_error(reason) {
         return NEWER_WORLD_MESSAGE.to_string();
     }
+    if is_too_big_to_open(reason) {
+        return TOO_BIG_TO_OPEN.to_string();
+    }
     if reason.starts_with(UNOPENABLE_PREFIX) {
         return reason.to_string();
     }
@@ -312,6 +315,12 @@ pub enum WorldSaveError {
     /// Opening it would allocate more than one `world.dat` decode may (`save::WORLD_DECODE_RESIDENT`, the
     /// 2026-12 security review). Not damage: nothing is changed, and a build with a larger budget opens it.
     TooBigToOpen,
+}
+
+/// Whether `reason` (a `String` error from an opener) is [`WorldSaveError::TooBigToOpen`]: not damage, so
+/// no opener falls back to an older copy or calls it damaged.
+pub fn is_too_big_to_open(reason: &str) -> bool {
+    reason.contains(TOO_BIG_TO_OPEN)
 }
 
 /// What the lobby says for [`WorldSaveError::TooBigToOpen`].
@@ -410,20 +419,35 @@ pub(crate) fn world_dat_cap() -> usize {
 }
 
 /// The save guard (Spec 02 §8.4, the save guard): `encoded` is the exact `world.dat` a writer is
-/// about to commit. Past [`world_dat_cap`] the save is refused, and every writer
-/// calls this BEFORE it deletes or writes a chunk, stages a sidecar or replaces a
-/// file, so a refused save leaves the last save as it was. Without it a writer saved
-/// a file its own opener then refused (a dedicated server, a host, a handover).
+/// about to commit. Past [`world_dat_cap`], or past what the opener's decode budget allows, the save is
+/// refused, and every writer calls this BEFORE it deletes or writes a chunk, stages a sidecar or replaces a
+/// file, so a refused save leaves the last save as it was. Without it a writer saved a file its own opener
+/// then refused (a dedicated server, a host, a handover).
+///
+/// The decode half runs once per save, in the one writer that commits the bytes (the 2026-12 security
+/// review): `save_transaction::write`, `save::write_first_save`, a fork's and a snapshot's own write. A
+/// preflight on the game or tick thread ([`check_world_dat_len`]) checks the length only, so an autosave's
+/// decode runs on its save thread.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn check_world_dat_size(encoded: &[u8]) -> Result<(), String> {
+    check_world_dat_len(encoded)?;
+    // The 2026-12 security review: the opener also bounds what a decode allocates, so the game never
+    // writes a world it would then refuse to open. Only that refusal counts here (bytes that don't
+    // decode at all are a writer's own test input, never a save).
+    if crate::save::world_dat_too_big_to_open(encoded) {
+        return Err(format!("{TOO_BIG_TO_SAVE}. It would need more memory to open than the game allows. Nothing was written"));
+    }
+    Ok(())
+}
+
+/// The save guard's length half: past [`world_dat_cap`] the save is refused. A preflight runs this before
+/// it settles or stages anything; the writer it hands the bytes to runs the whole [`check_world_dat_size`]
+/// before it commits them. A decode refusal found there leaves only a joiner stage for a `world.dat` that
+/// never committed, which the next settle drops (`joiner_stage::settle`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn check_world_dat_len(encoded: &[u8]) -> Result<(), String> {
     let cap = world_dat_cap();
     if encoded.len() <= cap {
-        // The 2026-12 security review: the opener also bounds what a decode allocates, so the game never
-        // writes a world it would then refuse to open. Only that refusal counts here (bytes that don't
-        // decode at all are a writer's own test input, never a save).
-        if crate::save::world_dat_too_big_to_open(encoded) {
-            return Err(format!("{TOO_BIG_TO_SAVE}. It would need more memory to open than the game allows. Nothing was written"));
-        }
         return Ok(());
     }
     // A single byte over must never read as "64.0 MiB over 64.0 MiB".

@@ -522,6 +522,31 @@ def test_a_file_changed_after_it_was_verified_stops_being_served(tmp_path):
     assert cat.local_apk(package) is None
 
 
+def test_a_restart_serves_the_verified_file_at_once_and_a_changed_one_never(tmp_path):
+    """The 2026-12 security review: the verified record outlives a restart (a deploy), so the
+    download answers at once instead of 503 until the file is hashed again; a file changed
+    while the site was down no longer matches the record and is not served."""
+    cat, package, sha, body = bundled_catalogue(tmp_path)
+    refresh_with_bytes(cat, body)
+    assert cat.open_apk(package)[1] == len(body)
+    restarted, _, _, _ = bundled_catalogue(tmp_path)
+    with patch.object(releases, "_sha256_file", side_effect=AssertionError("hashed before serving")):
+        restarted.load()
+        handle, size = restarted.open_apk(package)
+        with handle:
+            assert handle.read() == body and size == len(body)
+    stored = cat.apk_dir / f"{sha}.apk"
+    stored.write_bytes(b"Y" * len(body))
+    os.utime(stored, ns=(1, 1))
+    changed, _, _, _ = bundled_catalogue(tmp_path)
+    changed.load()
+    assert changed.open_apk(package) is None
+    (cat.verified_path).write_text("not json")
+    garbled, _, _, _ = bundled_catalogue(tmp_path)
+    garbled.load()
+    assert garbled.open_apk(package) is None
+
+
 def test_verification_hashes_each_file_once_per_process(tmp_path):
     cat, package, sha, body = bundled_catalogue(tmp_path)
     refresh_with_bytes(cat, body)

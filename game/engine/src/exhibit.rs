@@ -129,13 +129,31 @@ pub const DECODE_PIXEL_BUDGET: u64 = 1024 * 1024 * 1024;
 pub struct PictureBudget {
     share: u64,
     decode_left: u64,
+    /// Whether the log already says pictures were skipped for the budget (one line a world entry).
+    told: bool,
+}
+
+/// Why [`PictureBudget::decode`] gave no picture.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PictureSkip {
+    /// The world's decode budget is spent: the exhibit shows the game's missing-picture look
+    /// ([`missing_picture`]) rather than nothing (the 2026-12 security review).
+    PastBudget,
+    /// Not a picture, or past the decode bounds.
+    Bad(String),
+}
+
+/// The game's missing-picture look (the renderer's grey stand-in for a picture it can't draw): its side, and
+/// its RGBA. An exhibit whose picture the world's budget skipped hangs this, at the artist's own size.
+pub fn missing_picture() -> (u32, u32, &'static [u8]) {
+    crate::renderer::missing_picture()
 }
 
 impl PictureBudget {
     /// The budget for a world showing `pictures` distinct pictures.
     pub fn new(pictures: usize) -> Self {
         let share = (ART_PIXEL_BUDGET / pictures.max(1) as u64).clamp(MIN_PICTURE_PIXELS, MAX_PICTURE_PIXELS);
-        Self { share, decode_left: DECODE_PIXEL_BUDGET }
+        Self { share, decode_left: DECODE_PIXEL_BUDGET, told: false }
     }
 
     /// The most pixels each picture is drawn at.
@@ -145,15 +163,18 @@ impl PictureBudget {
     }
 
     /// Decode one picture to RGBA, at most [`Self::share`] pixels. `Err` when it is not a picture, is past
-    /// the decode bounds, or the world's decode budget is spent.
-    pub fn decode(&mut self, bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
-        let (w, h) = crate::image_bounds::dimensions(bytes)?;
+    /// the decode bounds, or the world's decode budget is spent ([`PictureSkip::PastBudget`], logged once).
+    pub fn decode(&mut self, bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), PictureSkip> {
+        let (w, h) = crate::image_bounds::dimensions(bytes).map_err(PictureSkip::Bad)?;
         let pixels = u64::from(w) * u64::from(h);
         if pixels > self.decode_left {
-            return Err("past this world's picture budget".into());
+            if !std::mem::replace(&mut self.told, true) {
+                log::warn!("exhibit: this world's pictures pass the decode budget; the rest show as missing pictures");
+            }
+            return Err(PictureSkip::PastBudget);
         }
         self.decode_left -= pixels;
-        let img = crate::image_bounds::decode(bytes)?;
+        let img = crate::image_bounds::decode(bytes).map_err(PictureSkip::Bad)?;
         let (fw, fh) = fit_pixels(img.width(), img.height(), self.share);
         let img = if (fw, fh) == (img.width(), img.height()) { img } else { img.thumbnail_exact(fw, fh) };
         let rgba = img.to_rgba8();
@@ -357,8 +378,14 @@ mod tests {
         let (w, h, rgba) = budget.decode(&png).expect("decodes");
         assert!(u64::from(w) * u64::from(h) <= budget.share(), "{w}x{h}");
         assert_eq!(rgba.len(), (w * h * 4) as usize);
-        let mut spent = PictureBudget { share: 64, decode_left: 2048 * 2048 - 1 };
-        assert!(spent.decode(&png).is_err(), "past the decode budget, nothing is decoded");
+        let mut spent = PictureBudget { share: 64, decode_left: 2048 * 2048 - 1, told: false };
+        assert_eq!(spent.decode(&png), Err(PictureSkip::PastBudget), "past the decode budget, nothing is decoded");
+        assert!(spent.told, "and the log says so");
+        assert_eq!(spent.decode(&png), Err(PictureSkip::PastBudget));
+        assert!(matches!(spent.decode(b"not a picture"), Err(PictureSkip::Bad(_))));
+        // The 2026-12 security review: a skipped picture hangs the game's missing-picture look, a valid square.
+        let (side, rgba) = { let (w, h, px) = missing_picture(); assert_eq!(w, h); (w, px) };
+        assert_eq!(rgba.len(), (side * side * 4) as usize);
     }
 
 

@@ -157,6 +157,7 @@ def test_d1_origin_is_configured_not_taken_from_host():
     status, data, _, cookies = signin("https://evil.example", host="evil.example")
     check(status == 403 and b"origin-mismatch" in data,
           f"an event for the attacker's page, posted with its Host, is refused: {status} {data[:80]}")
+    check(b"CONSOLE_PUBLIC_ORIGIN" in data, f"the refusal names the setting to change: {data[:200]}")
     check(not cookies, "and no cookie is set")
     status, data, _, cookies = signin("https://box.example:8443", host="evil.example")
     check(status == 200 and cookies, f"the configured origin signs in whatever the Host: {status}")

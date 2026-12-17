@@ -396,6 +396,12 @@ impl Resumer {
                 log::warn!("handover: an import's receipt under {} isn't in this install's ledger; it is not resumed", world_dir.display());
                 return false;
             }
+            // The 2026-12 security review: no relay this game contacts for a handover, so a job would retry
+            // for ever and check nothing; the world list says so instead (`awaiting_statuses`).
+            Ok(Some(a)) if crate::handover::context::only_private_relays(a.root().relays()) => {
+                log::warn!("handover: an import under {} names only relays on a private network; it is not checked", world_dir.display());
+                return false;
+            }
             Ok(Some(_)) => {}
             Ok(None) => return false,
             Err(e) => {
@@ -558,6 +564,11 @@ pub fn awaiting_statuses(worlds_root: &Path, imports: &Path, ledger: &Ledger) ->
             let awaiting = AwaitingCommit::read(&store, t).ok()??;
             if !ledger.lists(&awaiting.ledger_entry()) {
                 return Some(AwaitingLine::note(super::copy::UNLISTED_IMPORT));
+            }
+            // The 2026-12 security review: an import that waited from an older build over relays on a private
+            // network is never checked, so its line says that, with no Stop or Check again.
+            if crate::handover::context::only_private_relays(awaiting.root().relays()) {
+                return Some(AwaitingLine::note(super::copy::PRIVATE_RELAYS_UNCHECKED));
             }
             let npub = awaiting.source_npub()?;
             Some(if std::fs::symlink_metadata(park_file(imports, t)).is_ok() {
