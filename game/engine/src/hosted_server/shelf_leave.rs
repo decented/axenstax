@@ -56,6 +56,11 @@ impl HostedServer {
         if self.refuses_drawing(&admitted) {
             return self.upload_none(i, seq, UploadRefusal::RefusedMark, 0);
         }
+        // 2026-12 security review (A4): a drawing left in a Library is a Plan brought in from outside, so the server's
+        // plans-from-outside policy decides, as for a joiner's auto-build (a design this world already keeps is not from outside).
+        if !self.server.plans_from_outside.admits(self.outside_who(i)) && !self.design_kept_here(&admitted.plan) {
+            return self.upload_none(i, seq, UploadRefusal::RefusedMark, 0);
+        }
         if !library_shelf::limits::mark_has_room(&self.server.world, &admitted) {
             return self.shelf_says(i, seq, ShelfRefusal::MarksFull);
         }

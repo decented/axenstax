@@ -137,7 +137,7 @@ impl HostedServer {
 
     /// A4 — joined slot `i` as `plans_from_outside` sees it: never the host or a seat on its computer; its tier in
     /// the host's book when this server has a host seat (a home host's seat 0), else none (a dedicated server).
-    fn outside_who(&self, i: usize) -> crate::plans_from_outside::Who {
+    pub(super) fn outside_who(&self, i: usize) -> crate::plans_from_outside::Who {
         let contact = (self.num_local_players > 0)
             .then(|| self.server.players.get(i).and_then(|sp| sp.verified_pubkey))
             .flatten()
@@ -147,7 +147,7 @@ impl HostedServer {
 
     /// A4 — whether this world keeps `plan`'s design behind a plaque (so a copy of it was taken here, not brought in).
     /// Reads the kept bodies, as `plan_keep::counted_as` does; asked only for a Build the policy would refuse.
-    fn design_kept_here(&self, plan: &crate::plan::PlanData) -> bool {
+    pub(super) fn design_kept_here(&self, plan: &crate::plan::PlanData) -> bool {
         let keep = &self.server.world.plan_keep;
         if !keep.keeps() {
             return false;

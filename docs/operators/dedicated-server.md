@@ -382,8 +382,9 @@ from outside your world, and you can refuse marks. Both are your choice about yo
 **Plans from outside.** `AXENSTAX_PLANS_FROM_OUTSIDE` / `--plans-from-outside` takes `host`, `members` or `anyone`.
 On a dedicated server (and on a Keep) the default is **`host`**: only the host's own seat may bring a Plan in. A home
 host's game defaults to `anyone` and changes it on the hosting panel. It governs admission only: opening a Plan file and
-drawing from a folio, and a joiner's auto-build of a Plan this world does not already keep behind a plaque (a copy taken
-here always builds). It never governs saving a Plan out. The start-up log shows the choice (`plans in   : host may bring Plans in from outside`).
+drawing from a folio, a joiner's auto-build of a Plan this world does not already keep behind a plaque (a copy taken
+here always builds), and a joiner leaving a drawing in a Library (so under the default `host`, joiners can copy from a
+Library but leave nothing on it). It never governs saving a Plan out. The start-up log shows the choice (`plans in   : host may bring Plans in from outside`).
 
 **Refused marks.** The file is `<worlds>/<world>/refused-marks.txt`: in the Docker setup `/worlds/server-world/refused-marks.txt`
 (the `AXENSTAX_WORLD` folder under the volume).

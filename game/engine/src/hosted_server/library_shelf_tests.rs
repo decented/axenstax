@@ -400,6 +400,26 @@ fn a_joined_maker_leaves_a_drawing_and_takes_it_down_and_the_copies_stay() {
     assert_eq!(s.leave(&plan, &home), maker::LEFT, "the maker may leave it again");
 }
 
+/// 2026-12 security review (A4): a drawing left in a Library is a Plan from outside. Under `host` or `members` (a joiner
+/// on a dedicated server is neither) it is refused and nothing reaches the shelf; under `anyone` it is left.
+#[test]
+fn a_drawing_left_in_a_library_asks_the_plans_from_outside_policy() {
+    use crate::plans_from_outside::PlansFromOutside;
+    let mut s = Seat::maker("outside");
+    let (plan, home) = s.draw(block::OAK_PLANKS);
+    let refused = maker::refusal_words(crate::plan_upload_wire::UploadRefusal::RefusedMark, 0);
+    for policy in [PlansFromOutside::Host, PlansFromOutside::Members] {
+        s.j.hs.server.plans_from_outside = policy;
+        s.open();
+        assert_eq!(s.leave(&plan, &home), refused, "{policy:?}");
+        assert!(s.designs().is_empty() && s.saved_designs().is_empty(), "{policy:?}: nothing on the shelf");
+    }
+    s.j.hs.server.plans_from_outside = PlansFromOutside::Anyone;
+    s.open();
+    assert_eq!(s.leave(&plan, &home), maker::LEFT);
+    assert_eq!(s.designs(), vec![design_hash(&plan)]);
+}
+
 /// A signature answers the one challenge it was made for. An old one, another maker's, and one for nothing keep no row,
 /// no body and no mark's row; each uses its challenge up.
 #[test]
