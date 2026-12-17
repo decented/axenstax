@@ -2526,7 +2526,7 @@ mod session {
         assert!(authority::open_guard(&unzipped.join("Gift")).is_err(), "the planted world opened");
         assert_eq!(
             crate::handover::live::resumer::awaiting_statuses(&unzipped, &dir.0.join("no-imports"), src_install()),
-            vec![copy::unlisted_world("Gift")],
+            vec![crate::handover::live::resumer::AwaitingLine::note(copy::unlisted_world("Gift"))],
             "the planted record has no status line"
         );
         assert!(
@@ -2565,7 +2565,7 @@ mod session {
         assert!(crate::handover::live::authority::open_guard(&p.dir.0.join("world")).is_ok(), "the source lost its world");
         assert_eq!(Resumer::new(FAST).resume_imports(&p.dir.0.join("imports"), dst_install()), 0, "a resumer adopted the quarantined import");
         assert!(
-            awaiting_statuses(&p.dir.0.join("no-worlds"), &p.dir.0.join("imports"), dst_install()).contains(&copy::HANDOVER_UNFINISHED.to_owned()),
+            awaiting_statuses(&p.dir.0.join("no-worlds"), &p.dir.0.join("imports"), dst_install()).contains(&crate::handover::live::resumer::AwaitingLine::note(copy::HANDOVER_UNFINISHED)),
             "the quarantined import has no status line"
         );
     }
@@ -2709,7 +2709,7 @@ mod session {
         assert!(!has_record(&dir, "activated", t));
         assert_eq!(Resumer::new(FAST).resume_imports(&dir.0.join("imports"), dst_install()), 0, "a quarantined import was resumed");
         assert!(
-            awaiting_statuses(&dir.0.join("no-worlds"), &dir.0.join("imports"), dst_install()).contains(&copy::HANDOVER_UNFINISHED.to_owned()),
+            awaiting_statuses(&dir.0.join("no-worlds"), &dir.0.join("imports"), dst_install()).contains(&crate::handover::live::resumer::AwaitingLine::note(copy::HANDOVER_UNFINISHED)),
             "the quarantined import has no status line"
         );
         drop(dst);

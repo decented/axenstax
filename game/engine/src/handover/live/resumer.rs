@@ -114,8 +114,31 @@ struct Shared {
     /// list shows them): a readback that found both a valid Committed and a
     /// valid Aborted for one transfer (Committed wins).
     notices: Mutex<Vec<String>>,
+    /// The 2026-12 security review: held while an import's wait ends (Activated, quarantined by the
+    /// source's Aborted, or given up), so a player's "Stop waiting" and a Committed found at that moment
+    /// never both land.
+    ending: Mutex<()>,
     #[cfg(test)]
     log: Mutex<Vec<Attempt>>,
+}
+
+/// The 2026-12 security review: how long an import waits for its source's Committed before it gives up
+/// by itself (quarantined, kept on disk, never opened), counted from when its Prepared receipt was
+/// written on this machine. The backoff between attempts is unchanged.
+pub const GIVE_UP_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// One line of the world list's handover notes. `stop` names an import still waiting for its source,
+/// which the player may stop waiting for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AwaitingLine {
+    pub text: String,
+    pub stop: Option<Id>,
+}
+
+impl AwaitingLine {
+    pub fn note(text: impl Into<String>) -> Self {
+        Self { text: text.into(), stop: None }
+    }
 }
 /// CP13b (D2): what ended an import's wait.
 enum ImportEnd {
@@ -144,6 +167,7 @@ impl Resumer {
             jobs: Mutex::new(BTreeSet::new()),
             wake: (Mutex::new(0), Condvar::new()),
             notices: Mutex::new(Vec::new()),
+            ending: Mutex::new(()),
             #[cfg(test)]
             log: Mutex::new(Vec::new()),
         }))
@@ -156,6 +180,27 @@ impl Resumer {
     pub fn global() -> &'static Resumer {
         static GLOBAL: OnceLock<Resumer> = OnceLock::new();
         GLOBAL.get_or_init(|| Resumer::new(Backoff::PRODUCTION))
+    }
+    /// The 2026-12 security review: the player's "Stop waiting" on the world list. The import still
+    /// waiting for `transfer`'s Committed under `imports` is given up now (`AwaitingCommit::give_up`:
+    /// quarantined, its receipt removed, the folder kept and never opened), and a job waiting on it here
+    /// ends at its next wake. Nothing waiting for it: nothing to do.
+    pub fn stop_waiting(&self, imports: &Path, transfer: Id) -> crate::handover::Result<()> {
+        let Some((working, _)) = import_receipts(imports).into_iter().find(|(_, t)| *t == transfer) else { return Ok(()) };
+        let Some(_lock) = super::world_lock::unless_elsewhere(&working, "stopping the wait") else {
+            return Err(crate::handover::Error::State("the import is in use by another copy of the game"));
+        };
+        {
+            let _end = self.0.ending.lock().unwrap_or_else(|e| e.into_inner());
+            let store = existing_store(&working)?;
+            let Some(mut awaiting) = AwaitingCommit::read(&store, transfer)? else { return Ok(()) };
+            awaiting.give_up(&store)?;
+        }
+        log::info!("handover: the player stopped waiting for an import; it is quarantined");
+        let (generation, cv) = &self.0.wake;
+        *generation.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        cv.notify_all();
+        Ok(())
     }
     /// Whether this resumer is publishing `transfer` now.
     pub fn holds(&self, transfer: Id) -> bool {
@@ -454,32 +499,32 @@ pub(crate) fn import_records(imports: &Path, prefix: &str) -> Vec<(PathBuf, Id)>
 /// CP13: an import whose receipt `ledger` doesn't list shows the
 /// "not made on this device" line instead, as does every retired world
 /// under `worlds_root` whose record isn't listed.
-pub fn awaiting_statuses(worlds_root: &Path, imports: &Path, ledger: &Ledger) -> Vec<String> {
-    let mut lines: Vec<String> = import_receipts(imports)
+pub fn awaiting_statuses(worlds_root: &Path, imports: &Path, ledger: &Ledger) -> Vec<AwaitingLine> {
+    let mut lines: Vec<AwaitingLine> = import_receipts(imports)
         .into_iter()
         .filter_map(|(working, t)| {
             let store = read_store(&working).ok()?;
             let awaiting = AwaitingCommit::read(&store, t).ok()??;
             if !ledger.lists(&awaiting.ledger_entry()) {
-                return Some(super::copy::UNLISTED_IMPORT.to_owned());
+                return Some(AwaitingLine::note(super::copy::UNLISTED_IMPORT));
             }
-            Some(super::copy::awaiting_handover(&awaiting.source_npub()?))
+            Some(AwaitingLine { text: super::copy::awaiting_handover(&awaiting.source_npub()?), stop: Some(t) })
         })
         .collect();
     // CP13 (D2): a quarantined import is never opened.
-    lines.extend(import_records(imports, "quarantined-").into_iter().map(|_| super::copy::HANDOVER_UNFINISHED.to_owned()));
+    lines.extend(import_records(imports, "quarantined-").into_iter().map(|_| AwaitingLine::note(super::copy::HANDOVER_UNFINISHED)));
     // CP15 (CP13b review LOW-6): a damaged abort record is skipped by the
     // scan; the lobby says a note was ignored (the world is unaffected).
     for world in handover_worlds(worlds_root) {
         if read_store(&world).is_ok_and(|s| RetiredCommit::unreadable_aborts(&s) > 0) {
-            lines.push(super::copy::UNLISTED_ABORT.to_owned());
+            lines.push(AwaitingLine::note(super::copy::UNLISTED_ABORT));
         }
     }
     for (world, retired) in retired_worlds_with(worlds_root, read_store) {
         if !ledger.lists(&retired.ledger_entry()) && retired.is_abort() {
-            lines.push(super::copy::UNLISTED_ABORT.to_owned());
+            lines.push(AwaitingLine::note(super::copy::UNLISTED_ABORT));
         } else if !ledger.lists(&retired.ledger_entry()) {
-            lines.push(super::copy::unlisted_world(&world.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+            lines.push(AwaitingLine::note(super::copy::unlisted_world(&world.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())));
         }
     }
     lines
@@ -636,11 +681,32 @@ fn run_import(shared: Arc<Shared>, world: PathBuf, transfer: Id) {
             }
         };
         let Some((mut awaiting, store)) = awaiting else { break };
-        let outcome = attempt_import(&shared, &awaiting, failures).and_then(|end| match end {
-            ImportEnd::Committed(proof, stored) => awaiting.activate(&store, &proof, &stored).map(|_| true),
-            // CP13b (D2): the source's published Aborted: quarantine, the
-            // receipt (and its bearer) removed, the wait dropped.
-            ImportEnd::Aborted(proof) => awaiting.end_aborted(&store, &proof).map(|()| false),
+        // The 2026-12 security review: a week after the receipt was written here, the wait gives up by
+        // itself (a source silent since PreparedAck would otherwise be polled for ever).
+        let since = match store.written_at(MarkerKind::Prepared, transfer) {
+            Ok(Some(t)) => t,
+            _ => (shared.clock)(),
+        };
+        if (shared.clock)() >= since.saturating_add(GIVE_UP_SECS) {
+            let _end = shared.ending.lock().unwrap_or_else(|e| e.into_inner());
+            match awaiting.give_up(&store) {
+                Ok(()) => log::warn!("handover: no Committed after {} days; the import is quarantined", GIVE_UP_SECS / 86_400),
+                Err(e) => log::warn!("handover: an import past its wait couldn't be quarantined ({e}); it is tried again at the next start"),
+            }
+            break;
+        }
+        let outcome = attempt_import(&shared, &awaiting, failures).and_then(|end| {
+            let _end = shared.ending.lock().unwrap_or_else(|e| e.into_inner());
+            // The player stopped waiting while this attempt ran: that stands.
+            if store.exists(MarkerKind::Quarantined, transfer)? {
+                return Ok(false);
+            }
+            match end {
+                ImportEnd::Committed(proof, stored) => awaiting.activate(&store, &proof, &stored).map(|_| true),
+                // CP13b (D2): the source's published Aborted: quarantine, the
+                // receipt (and its bearer) removed, the wait dropped.
+                ImportEnd::Aborted(proof) => awaiting.end_aborted(&store, &proof).map(|()| false),
+            }
         });
         match outcome {
             Ok(true) => {
@@ -648,7 +714,7 @@ fn run_import(shared: Arc<Shared>, world: PathBuf, transfer: Id) {
                 break;
             }
             Ok(false) => {
-                log::info!("handover: the sender's Aborted found and read back; the import is quarantined");
+                log::info!("handover: the import is quarantined (the sender's Aborted was read back, or the player stopped waiting)");
                 break;
             }
             Err(e) => {

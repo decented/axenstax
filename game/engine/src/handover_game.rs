@@ -134,18 +134,32 @@ fn recipient_env() -> Result<RecipientEnv, String> {
 /// CP11: the world list's status lines for imports still awaiting their
 /// Committed (read-only: never creates `<data>/handover/imports`). CP13:
 /// plus one line for each handover record the install's ledger doesn't list.
-pub(crate) fn awaiting_import_statuses() -> Vec<String> {
+pub(crate) fn awaiting_import_statuses() -> Vec<crate::handover::live::resumer::AwaitingLine> {
+    use crate::handover::live::resumer::AwaitingLine;
     let mut lines = crate::handover::live::resumer::awaiting_statuses(
         &crate::save::worlds_root(),
         &crate::data_dir::data_root().join("handover").join("imports"),
         &crate::handover::ledger::Ledger::install(),
     );
     // CP13b (D2): e.g. "This world may now exist in two places."
-    lines.extend(crate::handover::live::resumer::Resumer::global().notices());
+    lines.extend(crate::handover::live::resumer::Resumer::global().notices().into_iter().map(AwaitingLine::note));
     // CP18: an Activated import the last promotion couldn't move in.
-    lines.extend(PROMOTE_LINES.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
+    lines.extend(PROMOTE_LINES.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().map(AwaitingLine::note));
     lines
 }
+
+/// The 2026-12 security review: the world list's "Stop waiting" on an import still waiting for its
+/// sender (`Resumer::stop_waiting`). `Err` is the line to show.
+pub(crate) fn stop_waiting(transfer: crate::handover::Id) -> Result<(), String> {
+    crate::handover::live::resumer::Resumer::global()
+        .stop_waiting(&crate::data_dir::data_root().join("handover").join("imports"), transfer)
+        .map_err(|e| {
+            log::warn!("handover: stopping the wait failed: {e}");
+            STOP_WAITING_FAILED.to_owned()
+        })
+}
+
+pub(crate) const STOP_WAITING_FAILED: &str = "Could not stop waiting for this world. Try again, or close the other copy of the game.";
 
 /// CP18: the last promotion's lines (`promote_activated_imports`).
 static PROMOTE_LINES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());

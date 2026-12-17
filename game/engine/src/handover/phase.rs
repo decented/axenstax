@@ -1463,6 +1463,13 @@ impl AwaitingCommit {
     pub fn activate(&mut self, store: &MarkerStore, proof: &VerifiedCommit, stored: &StoredProof) -> Result<bool> {
         self.receiver.activate(store, proof, stored)
     }
+    /// The 2026-12 security review: the wait ends without the source's word, because the player stopped it
+    /// or it ran past `resumer::GIVE_UP_SECS`. As for a verified Aborted: the durable quarantine record,
+    /// then the receipt (and its bearer) is removed. The import stays on disk, never opened.
+    pub fn give_up(&mut self, store: &MarkerStore) -> Result<()> {
+        self.receiver.quarantine(store)?;
+        store.remove(MarkerKind::Prepared, self.transfer())
+    }
 }
 
 #[cfg(test)]
@@ -1701,6 +1708,124 @@ mod tests {
         });
     }
 
+    /// An import waiting for its Committed (Prepared receipt written now), with the Committed it would get
+    /// (not on the relay), for the 2026-12 security review's give-up tests.
+    fn waiting_import(
+        relay: &crate::handover::relay_fixture::Relay,
+        tag: &str,
+    ) -> (crate::handover::durable::tests::TestDir, std::path::PathBuf, MarkerStore, Id, Event) {
+        use nostr::{Timestamp, ToBech32};
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (root, c, ready, pe, ce, p) = rt.block_on(async {
+            let a = Keys::generate();
+            let b = Keys::generate();
+            let root = crate::handover::context::RootContext::new(
+                a.public_key().to_bytes(),
+                &a.public_key().to_bech32().unwrap(),
+                900,
+                &[relay.url()],
+                100,
+            )
+            .unwrap();
+            let (_, mut c) = crate::handover::certificate::tests::fixture();
+            c.context = root.digest();
+            c.root_runtime = root.runtime();
+            c.root_persona = root.persona();
+            c.source_runtime = root.runtime();
+            c.source_persona = root.persona();
+            c.successor_runtime = b.public_key().to_bytes();
+            c.successor_persona = b.public_key().to_bytes();
+            let aa = crate::runtime_identity::mint_player_attestation(&a, &a.public_key(), Timestamp::from(100), 1).await.unwrap();
+            let ab = crate::runtime_identity::mint_player_attestation(&b, &b.public_key(), Timestamp::from(100), 1).await.unwrap();
+            let ready = crypto::sign_ready(&b, &c, [8; 16]).await.unwrap();
+            let (p, _, ce, pe) = pair(&a, &b, &aa, &ab, &c, &root).await;
+            (root, c, ready, pe, ce, p)
+        });
+        let base = crate::handover::durable::tests::TestDir::random(tag);
+        let imports = base.join("imports");
+        let working = imports.join(format!("handover-w-{}", hex::encode(c.transfer))).join("working");
+        std::fs::create_dir_all(&working).unwrap();
+        let store = crate::handover::live::authority::store(&working).unwrap();
+        let mut receiver = Receiver::checkpoint_ready(&store, &c, &ready, [8; 16], &root, 100).unwrap();
+        let bearer = crate::handover::live::bearer::Bearer::new([1; 16]);
+        receiver.prepared(&store, &crate::handover::ledger::Ledger::install(), &p, PreparedReceipt { event: &pe, root: &root, bearer: &bearer }).unwrap();
+        (base, imports, store, c.transfer, ce)
+    }
+
+    /// Until `done`, or fail with `what` after 30 s.
+    fn within_30s(what: &str, done: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// The 2026-12 security review: a sender silent since PreparedAck is not waited for for ever. A week
+    /// after the receipt was written here the wait gives up by itself: quarantined (kept, never opened),
+    /// its receipt gone, the job ended, and the world list says it didn't finish.
+    #[test]
+    fn handover_an_import_gives_up_waiting_after_a_week() {
+        use crate::handover::live::resumer::{AwaitingLine, Backoff, Resumer, GIVE_UP_SECS, awaiting_statuses};
+        let relay = crate::handover::relay_fixture::Relay::start();
+        let (_base, imports, store, t, _ce) = waiting_import(&relay, "axe_handover_give_up");
+        let ledger = crate::handover::ledger::Ledger::install();
+        fn a_week_on() -> u64 {
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + GIVE_UP_SECS + 60
+        }
+        let fast = Backoff { first: std::time::Duration::from_millis(50), ceiling: std::time::Duration::from_millis(200) };
+        let resumer = Resumer::with_clock(fast, a_week_on);
+        assert_eq!(resumer.resume_imports(&imports, &ledger), 1);
+        within_30s("a week-old wait never gave up", || store.read(MarkerKind::Quarantined, t).unwrap().is_some());
+        within_30s("the job kept running", || !resumer.holds_import(t));
+        assert!(store.read(MarkerKind::Prepared, t).unwrap().is_none(), "the receipt (and its bearer) stayed");
+        assert_eq!(
+            awaiting_statuses(&imports.join("no-worlds"), &imports, &ledger),
+            vec![AwaitingLine::note(crate::handover::live::copy::HANDOVER_UNFINISHED)]
+        );
+        // Control: a day on, the same import still waits.
+        let relay = crate::handover::relay_fixture::Relay::start();
+        let (_base, imports, store, t, _ce) = waiting_import(&relay, "axe_handover_give_up_ctl");
+        fn a_day_on() -> u64 {
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 86_400
+        }
+        let resumer = Resumer::with_clock(fast, a_day_on);
+        assert_eq!(resumer.resume_imports(&imports, &ledger), 1);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert!(resumer.holds_import(t) && store.read(MarkerKind::Quarantined, t).unwrap().is_none(), "a day-old wait gave up");
+        resumer.stop_waiting(&imports, t).unwrap();
+    }
+
+    /// The 2026-12 security review: the world list's "Stop waiting" ends a wait the player no longer wants.
+    /// The waiting line carries the transfer; stopping quarantines the import (kept, never opened), removes
+    /// the receipt, ends the job, and a Committed published afterwards does not activate it.
+    #[test]
+    fn handover_stop_waiting_ends_an_imports_wait() {
+        use crate::handover::live::resumer::{AwaitingLine, Backoff, Resumer, awaiting_statuses};
+        let relay = crate::handover::relay_fixture::Relay::start();
+        let (_base, imports, store, t, ce) = waiting_import(&relay, "axe_handover_stop_waiting");
+        let ledger = crate::handover::ledger::Ledger::install();
+        let lines = awaiting_statuses(&imports.join("no-worlds"), &imports, &ledger);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].stop, Some(t), "the waiting line offers no way to stop");
+        let resumer = Resumer::new(Backoff { first: std::time::Duration::from_millis(50), ceiling: std::time::Duration::from_millis(200) });
+        assert_eq!(resumer.resume_imports(&imports, &ledger), 1);
+        resumer.stop_waiting(&imports, t).unwrap();
+        assert!(store.read(MarkerKind::Quarantined, t).unwrap().is_some(), "stopping didn't quarantine the import");
+        assert!(store.read(MarkerKind::Prepared, t).unwrap().is_none(), "the receipt (and its bearer) stayed");
+        within_30s("the job kept running after Stop waiting", || !resumer.holds_import(t));
+        assert_eq!(
+            awaiting_statuses(&imports.join("no-worlds"), &imports, &ledger),
+            vec![AwaitingLine::note(crate::handover::live::copy::HANDOVER_UNFINISHED)]
+        );
+        relay.insert(ce);
+        assert_eq!(resumer.resume_imports(&imports, &ledger), 0, "a stopped import was resumed");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(store.read(MarkerKind::Activated, t).unwrap().is_none(), "a stopped import activated");
+        // Stopping again is a no-op.
+        resumer.stop_waiting(&imports, t).unwrap();
+    }
+
     /// CP11 (coordinator, expiry): a recipient resumed after the root and
     /// both attestations expired still activates. Everything here was minted
     /// at t = 100 (root expiry 900, attestations valid one day), so today's
@@ -1756,7 +1881,10 @@ mod tests {
         );
         assert_eq!(
             awaiting_statuses(&imports.join("no-worlds"), &imports, &crate::handover::ledger::Ledger::install()),
-            vec![format!("Waiting for {source_npub} to finish handing this world over")],
+            vec![crate::handover::live::resumer::AwaitingLine {
+                text: format!("Waiting for {source_npub} to finish handing this world over"),
+                stop: Some(c.transfer),
+            }],
             "the world list doesn't show the awaiting import"
         );
         let resumer = Resumer::new(Backoff { first: std::time::Duration::from_millis(50), ceiling: std::time::Duration::from_millis(200) });
