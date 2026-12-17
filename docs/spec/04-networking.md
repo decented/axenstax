@@ -453,6 +453,39 @@ frame) and keeps the others' answers. Join by operator npub
 (`server_resolve_native`) gives each relay 3 s to connect and 5 s per query,
 keeps at most 32 events a query, and ends the whole resolve by 10 s.
 
+**Join by operator npub never holds the frame (2026-12 security review C7).**
+Until then the press waited on the lookup's channel on the game thread, so the
+window froze for up to 10 s. Now (`game_loop/npub_join.rs`, native only) the
+press starts the lookup on a worker thread with its own one-thread runtime, and
+the game polls its channel once a frame (`GameState::poll_npub_join`, next to
+`poll_fray`). Meanwhile the lobby shows a "Connecting…" window
+(`MenuDialog::Connecting`): "Looking for <name>'s server…", where `<name>` is
+what the player's own book calls the operator (`plan_name::reader_name`, else a
+short npub; never the relay's server name), "This can take a few seconds." and
+Cancel. Cancel, Escape and a controller's Back close it and leave the player on
+the lobby page they pressed Join on. One attempt at a time: a new press replaces
+the old attempt. The window carries its attempt's id, and an attempt whose
+window is gone (or shows another attempt) is dropped unread; dropping it drops
+the channel's receiver, so a cancelled or replaced lookup's late answer has
+nowhere to land and can never start a join. Besides the lookup's own 10 s, an
+attempt whose worker never answers ends at `ATTEMPT_CAP` (12 s) with "Couldn't
+join <address>: the server couldn't be found in time." When the lookup answers,
+everything after it is the old path in the old order: the first endpoint, the
+join's arm asked again (D-R16), the dial under the sign-in generation the press
+was checked under (D-R13, D-R18), the visit's arm set on the client, My Servers
+written only on the verified `JoinAccept`; the world is then entered as a join
+on the lobby's next frame, as a Fray join is (`pending_online_world`). A failed
+lookup or a refusal shows the same `join_failure_notice` line as before. The
+dial itself never blocked (`ws_transport::connect_ws` connects on its own
+thread), but it had no bound: a server that accepted TCP and never finished
+the TLS or WebSocket upgrade held the join until the loading screen's 90 s
+`JOIN_ACCEPT_TIMEOUT_SECS`. The client's connect, TLS and upgrade now share
+`WS_HANDSHAKE_TIMEOUT` (10 s, the server's own bound on an upgrade); past it the
+transport closes and the loading screen says it could not reach the host. This
+bound covers every native `ws://` / `wss://` join, not only joins by npub. The
+loading screen's 90 s wait for `JoinAccept` (which covers a signer approving on
+a phone) is unchanged.
+
 **Admission.** Contacts at Kin or Kith are admitted. A 16-byte invite bearer lets
 one person into this hosted world until it expires: the first persona admitted with
 it owns it, may present it again until `expires_at` so a dropped connection doesn't

@@ -690,15 +690,18 @@ fn support_only_disagreement_with_identical_collision_moves_nothing_server_lands
 #[test]
 fn every_connection_replacement_goes_through_the_fresh_connection_helper() {
     let src = include_str!("game_loop.rs");
-    let lines: Vec<&str> = src.lines().collect();
-    let installs: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.contains("self.remote_client = Some(")).map(|(i, _)| i).collect();
-    assert!(installs.len() >= 3, "the join paths: {installs:?}");
-    for &i in &installs {
-        assert!(
-            lines[i.saturating_sub(3)..i].iter().any(|l| l.trim() == "self.fresh_connection_rope_state();"),
-            "game_loop.rs line {}: a client installed without fresh_connection_rope_state",
-            i + 1
-        );
+    // The join by npub lands its client from its own module (security review C7).
+    for (file, text, least) in [("game_loop.rs", src, 3), ("game_loop/npub_join.rs", include_str!("game_loop/npub_join.rs"), 1)] {
+        let lines: Vec<&str> = text.lines().collect();
+        let installs: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.contains("self.remote_client = Some(")).map(|(i, _)| i).collect();
+        assert!(installs.len() >= least, "{file}, the join paths: {installs:?}");
+        for &i in &installs {
+            assert!(
+                lines[i.saturating_sub(3)..i].iter().any(|l| l.trim() == "self.fresh_connection_rope_state();"),
+                "{file} line {}: a client installed without fresh_connection_rope_state",
+                i + 1
+            );
+        }
     }
     let body = src.split("pub(crate) fn fresh_connection_rope_state(&mut self) {").nth(1).expect("the method");
     let body = &body[..body.find("\n    }").expect("its end")];

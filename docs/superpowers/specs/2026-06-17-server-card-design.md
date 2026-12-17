@@ -338,7 +338,8 @@ are the refinements (full detail + per-task log in the build charter
 - **A-8 — Native join-by-npub is wired; three owner-boundary follow-ups deferred:** the
   **web** join handler (the sync wasm handler needs an async restructure — Direct join
   works on web today), the native resolve **UI-block** (≤5s; an async "Connecting…" screen
-  is the fix), and **record_join on Direct joins** (no card → no server name).
+  is the fix; done 2026-12, `game_loop/npub_join.rs`, Spec 04 §1.9), and **record_join on
+  Direct joins** (no card → no server name).
 - **A-9 — "Server full" textual reject reason deferred.** The cap is enforced through the
   `admission::decide` seam *before* the WS upgrade (a silent drop — no channel for a reason
   there). Enforcement is unchanged; surfacing the reason needs an accept-loop restructure.

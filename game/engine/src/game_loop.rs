@@ -19,6 +19,9 @@ use crate::sim_lend::SimSystem;
 
 mod pad;
 mod steps_tools;
+/// A join by a server operator's npub, off the frame ("Connecting…", 2026-12 security review C7).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod npub_join;
 
 /// Exhibits — texture-id base. The Nth authored exhibit's image uploads under
 /// `EXHIBIT_TEX_BASE + N`.
@@ -297,57 +300,6 @@ fn release_mapping(mapping: Option<crate::nat::upnp::PortMapping>) {
 #[cfg(not(target_arch = "wasm32"))]
 fn guest_join_commit(checked: u64, send: &mut dyn FnMut()) -> Result<(), String> {
     crate::signet::native_signer::commit_if_current("guest join", checked, |_| send()).map_err(|c| c.line().to_string())
-}
-
-/// Resolve an `axenstax://<npub>` connect-string to a live endpoint and dial it
-/// (Spec A task 7). OWNER BOUNDARY: the relay lookup needs a live relay. Resolution
-/// runs on a worker thread with its own runtime (matching `native_join_sign_driver`),
-/// but the caller blocks on the result — so the UI pauses during a join-by-npub, for at
-/// most `server_resolve_native::RESOLVE_CAP` (10 s, every relay and both lookups; a relay
-/// that never finishes its handshake gives up after 3 s). An async "Connecting…" screen
-/// is a follow-up.
-/// The server is recorded in the local My Servers list once its join proof checks.
-/// `player_relays` is the player's "Your relays" list — discovery reads only
-/// those (never a hidden fallback).
-///
-/// Tier 3 S10a review fix D-R16: the relay lookup can take seconds, so the join's arm (checked
-/// under sign-in generation `checked`) is asked again once it has resolved, before anything is
-/// dialled ([`join_resolved_server`]).
-#[cfg(not(target_arch = "wasm32"))]
-fn resolve_and_join_by_npub(
-    operator_npub: &str,
-    player_relays: &[String],
-    arm: crate::join_rules::Arm,
-    checked: u64,
-) -> Result<crate::remote_client::RemoteClient, String> {
-    let np = operator_npub.to_string();
-    let relays = player_relays.to_vec();
-    join_resolved_server(
-        operator_npub,
-        move || {
-            let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let res = (|| -> Result<crate::server_resolve::ResolvedServer, String> {
-                    let rt = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .map_err(|e| e.to_string())?;
-                    rt.block_on(crate::server_resolve_native::resolve_by_npub(&np, &relays))
-                })();
-                let _ = tx.send(res);
-            });
-            rx.recv().map_err(|_| "resolve thread died".to_string())?
-        },
-        || match crate::join_rules::visit_refused(Some(arm), checked, false, &crate::join_rules::Here::now()) {
-            Some(why) => Err(why.to_string()),
-            None => Ok(()),
-        },
-        |endpoint, operator| connect_websocket_native(endpoint, operator, checked),
-    )
-    .map(|(mut client, pending)| {
-        client.my_server_on_verify = Some(pending);
-        client
-    })
 }
 
 /// A dedicated-server join by operator npub: `resolve` finds the server on the relays, then
@@ -10285,6 +10237,9 @@ impl super::GameState {
         // flight, every frame and in every mode (a join starts in the lobby).
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_fray();
+        // A join by a server operator's npub looking for its server (the Connecting window).
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_npub_join();
         // My Keeps: save a return pass a Keep sent, and a Keep joined by invite once seated.
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_keeps();
@@ -11949,16 +11904,23 @@ impl super::GameState {
                         Ok(crate::server_identity::connect::ConnectInfo::Direct {
                             url,
                             operator_npub,
-                        }) => connect_websocket_native(&url, operator_npub, checked),
-                        // Resolve the operator npub to a live endpoint via
-                        // relays, then dial + remember it (Spec A task 7).
+                        }) => Some(connect_websocket_native(&url, operator_npub, checked)),
+                        // Resolve the operator npub to a live endpoint via the relays, off the
+                        // frame: "Connecting…" shows until the lookup answers, then the join
+                        // goes on as before (`npub_join`, Spec A task 7, security review C7).
                         Ok(crate::server_identity::connect::ConnectInfo::Resolve {
                             operator_npub,
-                        }) => resolve_and_join_by_npub(&operator_npub, &self.graphics.online_relays, arm, checked),
-                        Err(e) => Err(e),
+                        }) => {
+                            let ctx = npub_join::Ctx { operator_npub, address: address.clone(), arm, checked };
+                            menu_state.notice = None;
+                            menu_state.dialog = npub_join::begin(&mut self.npub_join, ctx, &self.graphics.online_relays);
+                            None
+                        }
+                        Err(e) => Some(Err(e)),
                     };
                     match connect_result {
-                        Ok(mut client) => {
+                        None => {}
+                        Some(Ok(mut client)) => {
                             log::info!("Connected to {address}, joining game...");
                             // The world keeps the way in it was let in by (review fix D-R3), and
                             // the sign-in it was checked under (D-R13).
@@ -11972,7 +11934,7 @@ impl super::GameState {
                             load_world = Some("remote_game".to_string());
                             joined_by_press = true;
                         }
-                        Err(e) => {
+                        Some(Err(e)) => {
                             log::error!("Failed to connect: {e}");
                             // T2-10: back at the lobby, say why nothing happened.
                             menu_state.notice =

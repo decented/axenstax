@@ -530,7 +530,16 @@ pub fn spawn_ws_accept_thread(
 /// (the SHA-256 of its DER), for a box whose TLS front has a self-signed certificate: that certificate and
 /// no other is taken, whatever names or issuer it carries. Without a pin a `wss://` address is checked
 /// against the public roots as before. A pin on a `ws://` address is refused (there is no certificate).
+///
+/// The TCP connect, TLS and WebSocket upgrade together get [`WS_HANDSHAKE_TIMEOUT`] (the server's own bound on
+/// an upgrade; the 2026-12 security review, C7): a server that accepts and never answers closes the transport,
+/// so the loading screen says it could not reach the host instead of waiting out its own clock.
 pub fn connect_ws(url: &str) -> Result<WebSocketClientTransport, String> {
+    connect_ws_within(url, WS_HANDSHAKE_TIMEOUT)
+}
+
+/// [`connect_ws`] with the handshake bound given (tests shorten it).
+fn connect_ws_within(url: &str, handshake: Duration) -> Result<WebSocketClientTransport, String> {
     let ws_host = crate::signet::ws_host::ws_url_host(url)
         .map_err(|e| format!("Can't join '{url}': {e}"))?;
     let (dial, pin) = split_cert_pin(url)?;
@@ -548,10 +557,15 @@ pub fn connect_ws(url: &str) -> Result<WebSocketClientTransport, String> {
                 .expect("tokio runtime for ws client");
 
             rt.block_on(async move {
-                let (ws, _resp) = match tokio_tungstenite::connect_async_tls_with_config(&url, None, false, connector).await {
-                    Ok(x) => x,
-                    Err(e) => {
+                let dial = tokio_tungstenite::connect_async_tls_with_config(&url, None, false, connector);
+                let (ws, _resp) = match tokio::time::timeout(handshake, dial).await {
+                    Ok(Ok(x)) => x,
+                    Ok(Err(e)) => {
                         log::error!("WebSocket connect to {url} failed: {e}");
+                        return;
+                    }
+                    Err(_) => {
+                        log::error!("WebSocket connect to {url} gave up: no answer within {handshake:?}");
                         return;
                     }
                 };
@@ -1094,6 +1108,26 @@ mod tests {
         assert!(!reached(format!("wss://127.0.0.1:{port}/ws")), "no pin: a self-signed certificate is refused");
         assert!(super::connect_ws(&format!("ws://127.0.0.1:{port}/ws#cert={pin}")).is_err(), "a pin needs wss");
         assert!(super::connect_ws(&format!("wss://127.0.0.1:{port}/ws#cert=abc")).is_err(), "a short pin is refused");
+    }
+
+    /// The 2026-12 security review, C7: a server that accepts the connection and never answers the upgrade
+    /// closes the client's transport once the handshake bound passes (the loading screen then says it could not
+    /// reach the host), and not before.
+    #[test]
+    fn a_server_that_never_answers_the_upgrade_closes_the_client_in_time() {
+        use crate::transport::ClientTransport;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Accept and hold the socket open, saying nothing.
+        let held = std::thread::spawn(move || listener.accept().map(|(stream, _)| stream));
+        let bound = Duration::from_millis(300);
+        let started = std::time::Instant::now();
+        let client = super::connect_ws_within(&format!("ws://127.0.0.1:{port}/ws"), bound).expect("dialled");
+        let _socket = held.join().unwrap().expect("the connection was accepted");
+        assert!(wait_until(|| client.is_closed()), "the stalled handshake never gave up");
+        assert!(started.elapsed() >= bound, "gave up after {:?}, before the bound", started.elapsed());
+        assert!(client.try_recv_from_server().is_none());
+        assert_eq!(super::WS_HANDSHAKE_TIMEOUT, Duration::from_secs(10), "the client's bound is the server's");
     }
 
     /// A server-side transport on loopback with the given liveness times, and the raw client socket.
