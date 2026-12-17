@@ -989,8 +989,11 @@ bullets above differ, this wins.
   verifies who a rider is at every join (kind 21236), so a letter is checked by persona. A letter lasts 30 days;
   writing one again renews it; **Tear up** removes the row. Revoking is local and immediate. Rows are matched by
   decoded key everywhere (admission, writing again, tearing up), and a read keeps only what the game would have
-  written: each persona once, as lower-case hex, issued no later than a day from now, lasting at most 30 days
-  (the 2026-12 security review, B9: a hand-edited upper-case row was "torn up" and still admitted).
+  written: each persona once, as lower-case hex, lasting at most 30 days (the 2026-12 security review, B9: a
+  hand-edited upper-case row was "torn up" and still admitted). A row issued later than now (this computer's
+  clock went back since it was written) is not dropped: it is read as issued now, and expires no later than
+  30 days from now (the final security review, L7: it used to be dropped, so a clock correction tore up
+  letters).
 - **Where a letter counts.** (1) The online door: `online_admission::admit` accepts a holder as
   `AdmitReason::ByLetter`, after the household's approval check an invite gets (`invite_may_admit`), with no
   bearer; the holder goes on the session allowlist and nowhere in the book. The file is read again at every offer
