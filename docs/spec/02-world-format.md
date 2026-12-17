@@ -3767,6 +3767,18 @@ against the slice before allocating.
     (`world_open::clear_stale_autosave`) only after its selected-player writes land,
     so an entry the guard refuses there keeps it.
 
+    **Why a native save failed, by cause** (As built, 2026-12-17). A refused or failed
+    save is shown through the same toast as the size refusal
+    (`world_exit::save_failed_toast`), worded by `save_failure::Cause::of`, which reads
+    the writer's own reason (it carries the operating system's text). Five classes:
+    disk full (ENOSPC, a quota, or the free-space check below), permission denied
+    (read-only folder or filesystem), a joiner record refused, the save journal or a
+    deletion failing (`save transaction ...`, a pending recovery), and anything else.
+    Each of the first four is one plain sentence that also says the world is still open,
+    the last save is safe and one thing to try; "anything else" keeps `Couldn't save:
+    <reason>. Your last save is safe.` The size refusal is told apart first and keeps its
+    own wording. No error code or path appears in the toast; the log keeps the full reason.
+
     **Warning and recovery.** A successful local save at 90% or more of
     the reader's limit shows the remaining space and recommends saving
     after small changes. It shows bytes below one MiB and rounds larger

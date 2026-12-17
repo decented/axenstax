@@ -266,6 +266,10 @@ pub(crate) fn save_failed_toast(why: &str) -> String {
     if cfg!(target_arch = "wasm32") {
         return format!("Couldn't save: {}. Your world is still open. Use Save to retry.", why.trim_end_matches('.'));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(plain) = crate::save_failure::Cause::of(why).plain() {
+        return plain.to_string();
+    }
     format!("Couldn't save: {why}. Your last save is safe.")
 }
 
