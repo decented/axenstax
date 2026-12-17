@@ -32,7 +32,11 @@
 //! Prepared, then an independent readback (the proof); then the durable
 //! Activated record (with the bearer, H3). Same backoff, never gives up;
 //! only the quarantine record (the source's authenticated pre-retirement
-//! Abort) ends the wait.
+//! Abort) ends the wait. The 2026-12 security review: after a week's worth
+//! of attempts in one run the wait slows to hourly, and the player may stop
+//! the checking (`stop_checking`) and ask for one check (`check_again`);
+//! a stopped import is still checked once at each start. Neither ends the
+//! wait, so a Committed found later still activates the import.
 use crate::handover::{
     Id,
     durable::{MarkerKind, MarkerStore},
@@ -114,32 +118,68 @@ struct Shared {
     /// list shows them): a readback that found both a valid Committed and a
     /// valid Aborted for one transfer (Committed wins).
     notices: Mutex<Vec<String>>,
-    /// The 2026-12 security review: held while an import's wait ends (Activated, quarantined by the
-    /// source's Aborted, or given up), so a player's "Stop waiting" and a Committed found at that moment
-    /// never both land.
-    ending: Mutex<()>,
+    /// The 2026-12 security review: an import's job slows to `slow_delay` between attempts once it has
+    /// made `slow_after` attempts in this run (`SLOW_AFTER_ATTEMPTS`, `SLOW_DELAY` in production).
+    slow_after: u32,
+    slow_delay: Duration,
     #[cfg(test)]
     log: Mutex<Vec<Attempt>>,
 }
 
-/// The 2026-12 security review: how long an import waits for its source's Committed before it gives up
-/// by itself (quarantined, kept on disk, never opened), counted from when its Prepared receipt was
-/// written on this machine. The backoff between attempts is unchanged.
-pub const GIVE_UP_SECS: u64 = 7 * 24 * 60 * 60;
+/// The 2026-12 security review: after this many attempts made while the game runs (about a week of
+/// attempts at the backoff's 300 s ceiling), an import's wait slows to one attempt an hour. It never
+/// gives up: the source may already have retired its copy, so only its authenticated Aborted ends the
+/// wait. Counted afresh at every start, so every start begins with an attempt at the usual cadence.
+pub const SLOW_AFTER_ATTEMPTS: u32 = 7 * 24 * 12;
+/// The wait between attempts once slowed.
+pub const SLOW_DELAY: Duration = Duration::from_secs(60 * 60);
 
-/// One line of the world list's handover notes. `stop` names an import still waiting for its source,
-/// which the player may stop waiting for.
+/// What the world list offers beside an import still waiting for its source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineAction {
+    /// The game checks the source's relays on its backoff: the player may stop it checking.
+    StopChecking(Id),
+    /// The player stopped the checking: one bounded check now (it also checks once at each start).
+    CheckAgain(Id),
+}
+
+/// One line of the world list's handover notes, with what it offers for an import still waiting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AwaitingLine {
     pub text: String,
-    pub stop: Option<Id>,
+    pub action: Option<LineAction>,
 }
 
 impl AwaitingLine {
     pub fn note(text: impl Into<String>) -> Self {
-        Self { text: text.into(), stop: None }
+        Self { text: text.into(), action: None }
     }
 }
+
+/// The 2026-12 security review: the file that says the player stopped the checking for `transfer`'s
+/// import (`<imports>/parked-<transfer hex>`, empty). Its absence means "check on the backoff"; losing it
+/// only resumes the checking, never ends a wait.
+fn park_file(imports: &Path, transfer: Id) -> PathBuf {
+    imports.join(format!("parked-{}", hex::encode(transfer)))
+}
+
+/// The imports folder that holds `working` (`<imports>/handover-*/working`).
+fn imports_of(working: &Path) -> Option<&Path> {
+    working.parent()?.parent()
+}
+
+/// Whether the player stopped the checking for the import whose working world is `working`.
+fn parked(working: &Path, transfer: Id) -> bool {
+    imports_of(working).is_some_and(|imports| std::fs::symlink_metadata(park_file(imports, transfer)).is_ok())
+}
+
+/// An ended wait (Activated or quarantined) needs no park file.
+fn unpark(working: &Path, transfer: Id) {
+    if let Some(imports) = imports_of(working) {
+        let _ = std::fs::remove_file(park_file(imports, transfer));
+    }
+}
+
 /// CP13b (D2): what ended an import's wait.
 enum ImportEnd {
     Committed(crate::handover::crypto::VerifiedCommit, stored::StoredProof),
@@ -167,7 +207,8 @@ impl Resumer {
             jobs: Mutex::new(BTreeSet::new()),
             wake: (Mutex::new(0), Condvar::new()),
             notices: Mutex::new(Vec::new()),
-            ending: Mutex::new(()),
+            slow_after: SLOW_AFTER_ATTEMPTS,
+            slow_delay: SLOW_DELAY,
             #[cfg(test)]
             log: Mutex::new(Vec::new()),
         }))
@@ -181,26 +222,36 @@ impl Resumer {
         static GLOBAL: OnceLock<Resumer> = OnceLock::new();
         GLOBAL.get_or_init(|| Resumer::new(Backoff::PRODUCTION))
     }
-    /// The 2026-12 security review: the player's "Stop waiting" on the world list. The import still
-    /// waiting for `transfer`'s Committed under `imports` is given up now (`AwaitingCommit::give_up`:
-    /// quarantined, its receipt removed, the folder kept and never opened), and a job waiting on it here
-    /// ends at its next wake. Nothing waiting for it: nothing to do.
-    pub fn stop_waiting(&self, imports: &Path, transfer: Id) -> crate::handover::Result<()> {
-        let Some((working, _)) = import_receipts(imports).into_iter().find(|(_, t)| *t == transfer) else { return Ok(()) };
-        let Some(_lock) = super::world_lock::unless_elsewhere(&working, "stopping the wait") else {
-            return Err(crate::handover::Error::State("the import is in use by another copy of the game"));
-        };
-        {
-            let _end = self.0.ending.lock().unwrap_or_else(|e| e.into_inner());
-            let store = existing_store(&working)?;
-            let Some(mut awaiting) = AwaitingCommit::read(&store, transfer)? else { return Ok(()) };
-            awaiting.give_up(&store)?;
+    /// Tests: slow to `delay` after `after` attempts instead of the production week.
+    #[cfg(test)]
+    pub fn with_slowing(mut self, after: u32, delay: Duration) -> Self {
+        let shared = Arc::get_mut(&mut self.0).expect("set before the resumer is shared");
+        shared.slow_after = after;
+        shared.slow_delay = delay;
+        self
+    }
+    /// The 2026-12 security review: the player's "Stop checking" on the world list. Only the checking
+    /// stops: the import keeps its receipt and bearer and still waits for its source, because the source
+    /// may already have retired its copy. A job checking now ends after its current attempt; the import
+    /// is checked once at each start and whenever the player asks (`check_again`). Nothing waiting for
+    /// `transfer`: nothing to do.
+    pub fn stop_checking(&self, imports: &Path, transfer: Id) -> crate::handover::Result<()> {
+        if !import_receipts(imports).iter().any(|(_, t)| *t == transfer) {
+            return Ok(());
         }
-        log::info!("handover: the player stopped waiting for an import; it is quarantined");
+        std::fs::write(park_file(imports, transfer), b"").map_err(|_| crate::handover::Error::Io)?;
+        log::info!("handover: the player stopped the checking for an import; it still waits for its sender");
         let (generation, cv) = &self.0.wake;
         *generation.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         cv.notify_all();
         Ok(())
+    }
+    /// The 2026-12 security review: the world list's "Check again" on an import whose checking the
+    /// player stopped: one bounded attempt (a fresh `Budget`), which activates the import if its
+    /// Committed is found. Returns whether a check started (false: none waiting, or one already running).
+    pub fn check_again(&self, imports: &Path, transfer: Id, ledger: &Ledger) -> bool {
+        let Some((working, _)) = import_receipts(imports).into_iter().find(|(_, t)| *t == transfer) else { return false };
+        self.adopt_import(&working, transfer, ledger, None)
     }
     /// Whether this resumer is publishing `transfer` now.
     pub fn holds(&self, transfer: Id) -> bool {
@@ -508,7 +559,12 @@ pub fn awaiting_statuses(worlds_root: &Path, imports: &Path, ledger: &Ledger) ->
             if !ledger.lists(&awaiting.ledger_entry()) {
                 return Some(AwaitingLine::note(super::copy::UNLISTED_IMPORT));
             }
-            Some(AwaitingLine { text: super::copy::awaiting_handover(&awaiting.source_npub()?), stop: Some(t) })
+            let npub = awaiting.source_npub()?;
+            Some(if std::fs::symlink_metadata(park_file(imports, t)).is_ok() {
+                AwaitingLine { text: super::copy::awaiting_handover_unchecked(&npub), action: Some(LineAction::CheckAgain(t)) }
+            } else {
+                AwaitingLine { text: super::copy::awaiting_handover(&npub), action: Some(LineAction::StopChecking(t)) }
+            })
         })
         .collect();
     // CP13 (D2): a quarantined import is never opened.
@@ -661,10 +717,15 @@ fn run(shared: Arc<Shared>, world: PathBuf, retired: RetiredCommit) {
 }
 
 /// CP10: one import's wait for Committed, until Activated (or quarantined).
-/// Never aborts on its own.
+/// Never aborts on its own. The 2026-12 security review: it slows to
+/// `slow_delay` after `slow_after` attempts in this run, and it ends (the
+/// import still waiting) after an attempt once the player stopped the
+/// checking. Its first attempt is always made, so a stopped import is
+/// still checked once at each start and at each "Check again".
 fn run_import(shared: Arc<Shared>, world: PathBuf, transfer: Id) {
     let _job = JobGuard(shared.clone(), (Flavour::Import, transfer));
     let mut failures = 0u32;
+    let mut attempts = 0u32;
     loop {
         // Re-read the durable state each attempt: a quarantine record (the
         // source's authenticated Abort) or a deleted import ends the wait.
@@ -681,48 +742,42 @@ fn run_import(shared: Arc<Shared>, world: PathBuf, transfer: Id) {
             }
         };
         let Some((mut awaiting, store)) = awaiting else { break };
-        // The 2026-12 security review: a week after the receipt was written here, the wait gives up by
-        // itself (a source silent since PreparedAck would otherwise be polled for ever).
-        let since = match store.written_at(MarkerKind::Prepared, transfer) {
-            Ok(Some(t)) => t,
-            _ => (shared.clock)(),
-        };
-        if (shared.clock)() >= since.saturating_add(GIVE_UP_SECS) {
-            let _end = shared.ending.lock().unwrap_or_else(|e| e.into_inner());
-            match awaiting.give_up(&store) {
-                Ok(()) => log::warn!("handover: no Committed after {} days; the import is quarantined", GIVE_UP_SECS / 86_400),
-                Err(e) => log::warn!("handover: an import past its wait couldn't be quarantined ({e}); it is tried again at the next start"),
-            }
+        if attempts > 0 && parked(&world, transfer) {
+            log::info!("handover: the checking for an import is stopped; it still waits for its sender");
             break;
         }
-        let outcome = attempt_import(&shared, &awaiting, failures).and_then(|end| {
-            let _end = shared.ending.lock().unwrap_or_else(|e| e.into_inner());
-            // The player stopped waiting while this attempt ran: that stands.
-            if store.exists(MarkerKind::Quarantined, transfer)? {
-                return Ok(false);
-            }
-            match end {
-                ImportEnd::Committed(proof, stored) => awaiting.activate(&store, &proof, &stored).map(|_| true),
-                // CP13b (D2): the source's published Aborted: quarantine, the
-                // receipt (and its bearer) removed, the wait dropped.
-                ImportEnd::Aborted(proof) => awaiting.end_aborted(&store, &proof).map(|()| false),
-            }
+        let outcome = attempt_import(&shared, &awaiting, failures).and_then(|end| match end {
+            ImportEnd::Committed(proof, stored) => awaiting.activate(&store, &proof, &stored).map(|_| true),
+            // CP13b (D2): the source's published Aborted: quarantine, the
+            // receipt (and its bearer) removed, the wait dropped.
+            ImportEnd::Aborted(proof) => awaiting.end_aborted(&store, &proof).map(|()| false),
         });
+        attempts = attempts.saturating_add(1);
         match outcome {
             Ok(true) => {
                 log::info!("handover: Committed found and read back; the import is activated");
+                unpark(&world, transfer);
                 break;
             }
             Ok(false) => {
-                log::info!("handover: the import is quarantined (the sender's Aborted was read back, or the player stopped waiting)");
+                log::info!("handover: the sender's Aborted found and read back; the import is quarantined");
+                unpark(&world, transfer);
                 break;
             }
             Err(e) => {
                 if store.read(MarkerKind::Activated, transfer).is_ok_and(|r| r.is_some()) {
+                    unpark(&world, transfer);
+                    break;
+                }
+                if parked(&world, transfer) {
+                    log::info!("handover: no Committed yet ({e}); the checking is stopped, so the import waits unchecked");
                     break;
                 }
                 failures = failures.saturating_add(1);
-                let wait = shared.backoff.delay(failures);
+                let mut wait = shared.backoff.delay(failures);
+                if attempts >= shared.slow_after {
+                    wait = wait.max(shared.slow_delay);
+                }
                 log::warn!("handover: waiting for Committed, attempt {failures} ({e}); retrying in {wait:?}");
                 pause(&shared, wait);
             }
@@ -762,6 +817,12 @@ fn attempt_import(
         let relays = root.relays();
         for i in relay_order(relays.len(), number) {
             let url = &relays[i];
+            // The 2026-12 security review: the source named these relays, so none on this device's own
+            // network is contacted.
+            if crate::handover::context::private_relay_host(url) {
+                last = Err(crate::handover::Error::Invalid("a relay on a private network"));
+                continue;
+            }
             budget.share_deadline(relay_share(relays.len()));
             let events = match stored::lookup(url, root, route, &mut budget, &NEVER).await {
                 Ok(e) => e,

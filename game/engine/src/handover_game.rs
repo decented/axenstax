@@ -160,18 +160,31 @@ pub(crate) fn awaiting_import_statuses() -> Vec<crate::handover::live::resumer::
     lines
 }
 
-/// The 2026-12 security review: the world list's "Stop waiting" on an import still waiting for its
-/// sender (`Resumer::stop_waiting`). `Err` is the line to show.
-pub(crate) fn stop_waiting(transfer: crate::handover::Id) -> Result<(), String> {
+/// The 2026-12 security review: the world list's "Stop checking" on an import still waiting for its
+/// sender (`Resumer::stop_checking`): the checking stops, the wait doesn't. `Err` is the line to show.
+pub(crate) fn stop_checking(transfer: crate::handover::Id) -> Result<(), String> {
     crate::handover::live::resumer::Resumer::global()
-        .stop_waiting(&crate::data_dir::data_root().join("handover").join("imports"), transfer)
+        .stop_checking(&crate::data_dir::data_root().join("handover").join("imports"), transfer)
         .map_err(|e| {
-            log::warn!("handover: stopping the wait failed: {e}");
-            STOP_WAITING_FAILED.to_owned()
+            log::warn!("handover: stopping the checking failed: {e}");
+            STOP_CHECKING_FAILED.to_owned()
         })
 }
 
-pub(crate) const STOP_WAITING_FAILED: &str = "Could not stop waiting for this world. Try again, or close the other copy of the game.";
+/// The 2026-12 security review: the world list's "Check again": one bounded check of the sender's relays
+/// (`Resumer::check_again`). The line to show.
+pub(crate) fn check_again(transfer: crate::handover::Id) -> &'static str {
+    let started = crate::handover::live::resumer::Resumer::global().check_again(
+        &crate::data_dir::data_root().join("handover").join("imports"),
+        transfer,
+        &crate::handover::ledger::Ledger::install(),
+    );
+    if started { CHECKING } else { ALREADY_CHECKING }
+}
+
+pub(crate) const STOP_CHECKING_FAILED: &str = "Could not stop checking for this world. Try again.";
+pub(crate) const CHECKING: &str = "Checking for this world now. It appears in your worlds if the handover has finished.";
+pub(crate) const ALREADY_CHECKING: &str = "The game is already checking for this world.";
 
 /// CP18: the last promotion's lines (`promote_activated_imports`).
 static PROMOTE_LINES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());

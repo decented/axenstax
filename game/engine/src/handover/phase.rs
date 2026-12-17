@@ -1463,13 +1463,6 @@ impl AwaitingCommit {
     pub fn activate(&mut self, store: &MarkerStore, proof: &VerifiedCommit, stored: &StoredProof) -> Result<bool> {
         self.receiver.activate(store, proof, stored)
     }
-    /// The 2026-12 security review: the wait ends without the source's word, because the player stopped it
-    /// or it ran past `resumer::GIVE_UP_SECS`. As for a verified Aborted: the durable quarantine record,
-    /// then the receipt (and its bearer) is removed. The import stays on disk, never opened.
-    pub fn give_up(&mut self, store: &MarkerStore) -> Result<()> {
-        self.receiver.quarantine(store)?;
-        store.remove(MarkerKind::Prepared, self.transfer())
-    }
 }
 
 #[cfg(test)]
@@ -1761,69 +1754,78 @@ mod tests {
         }
     }
 
-    /// The 2026-12 security review: a sender silent since PreparedAck is not waited for for ever. A week
-    /// after the receipt was written here the wait gives up by itself: quarantined (kept, never opened),
-    /// its receipt gone, the job ended, and the world list says it didn't finish.
+    /// The 2026-12 security review (fix round 2): a long wait slows, it never gives up. After its slow
+    /// threshold the job keeps the receipt and bearer, keeps running, writes no quarantine record, and a
+    /// Committed published later still activates the import.
     #[test]
-    fn handover_an_import_gives_up_waiting_after_a_week() {
-        use crate::handover::live::resumer::{AwaitingLine, Backoff, Resumer, GIVE_UP_SECS, awaiting_statuses};
+    fn handover_a_long_wait_slows_and_a_late_committed_still_activates() {
+        use crate::handover::live::resumer::{Backoff, Resumer};
         let relay = crate::handover::relay_fixture::Relay::start();
-        let (_base, imports, store, t, _ce) = waiting_import(&relay, "axe_handover_give_up");
+        let (_base, imports, store, t, ce) = waiting_import(&relay, "axe_handover_slow_wait");
         let ledger = crate::handover::ledger::Ledger::install();
-        fn a_week_on() -> u64 {
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + GIVE_UP_SECS + 60
-        }
-        let fast = Backoff { first: std::time::Duration::from_millis(50), ceiling: std::time::Duration::from_millis(200) };
-        let resumer = Resumer::with_clock(fast, a_week_on);
+        let fast = Backoff { first: std::time::Duration::from_millis(20), ceiling: std::time::Duration::from_millis(40) };
+        let resumer = Resumer::new(fast).with_slowing(2, std::time::Duration::from_millis(600));
         assert_eq!(resumer.resume_imports(&imports, &ledger), 1);
-        within_30s("a week-old wait never gave up", || store.read(MarkerKind::Quarantined, t).unwrap().is_some());
-        within_30s("the job kept running", || !resumer.holds_import(t));
-        assert!(store.read(MarkerKind::Prepared, t).unwrap().is_none(), "the receipt (and its bearer) stayed");
-        assert_eq!(
-            awaiting_statuses(&imports.join("no-worlds"), &imports, &ledger),
-            vec![AwaitingLine::note(crate::handover::live::copy::HANDOVER_UNFINISHED)]
-        );
-        // Control: a day on, the same import still waits.
-        let relay = crate::handover::relay_fixture::Relay::start();
-        let (_base, imports, store, t, _ce) = waiting_import(&relay, "axe_handover_give_up_ctl");
-        fn a_day_on() -> u64 {
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 86_400
-        }
-        let resumer = Resumer::with_clock(fast, a_day_on);
-        assert_eq!(resumer.resume_imports(&imports, &ledger), 1);
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        assert!(resumer.holds_import(t) && store.read(MarkerKind::Quarantined, t).unwrap().is_none(), "a day-old wait gave up");
-        resumer.stop_waiting(&imports, t).unwrap();
+        within_30s("the job never reached its slow threshold", || resumer.attempts().len() >= 3);
+        let a = resumer.attempts();
+        assert!(a[2].started - a[1].started >= std::time::Duration::from_millis(500), "the wait didn't slow after its threshold");
+        assert!(resumer.holds_import(t), "a slowed wait ended");
+        assert!(store.read(MarkerKind::Quarantined, t).unwrap().is_none(), "a slowed wait quarantined the import");
+        assert!(store.read(MarkerKind::Prepared, t).unwrap().is_some(), "a slowed wait dropped the receipt (and its bearer)");
+        relay.insert(ce);
+        within_30s("a late Committed didn't activate the slowed import", || store.read(MarkerKind::Activated, t).unwrap().is_some());
     }
 
-    /// The 2026-12 security review: the world list's "Stop waiting" ends a wait the player no longer wants.
-    /// The waiting line carries the transfer; stopping quarantines the import (kept, never opened), removes
-    /// the receipt, ends the job, and a Committed published afterwards does not activate it.
+    /// The 2026-12 security review (fix round 2): "Stop checking" parks the job, it never abandons the
+    /// import. The receipt and bearer stay, nothing is quarantined, the line offers "Check again", and a
+    /// Committed found by that check activates the import. A park also survives a restart, where the
+    /// first attempt is still made (and finds a Committed published while the game was closed).
     #[test]
-    fn handover_stop_waiting_ends_an_imports_wait() {
-        use crate::handover::live::resumer::{AwaitingLine, Backoff, Resumer, awaiting_statuses};
-        let relay = crate::handover::relay_fixture::Relay::start();
-        let (_base, imports, store, t, ce) = waiting_import(&relay, "axe_handover_stop_waiting");
+    fn handover_a_committed_found_after_stop_checking_still_activates() {
+        use crate::handover::live::resumer::{AwaitingLine, Backoff, LineAction, Resumer, awaiting_statuses};
+        use crate::handover::live::copy;
+        let fast = Backoff { first: std::time::Duration::from_millis(50), ceiling: std::time::Duration::from_millis(200) };
         let ledger = crate::handover::ledger::Ledger::install();
-        let lines = awaiting_statuses(&imports.join("no-worlds"), &imports, &ledger);
-        assert_eq!(lines.len(), 1);
-        assert_eq!(lines[0].stop, Some(t), "the waiting line offers no way to stop");
-        let resumer = Resumer::new(Backoff { first: std::time::Duration::from_millis(50), ceiling: std::time::Duration::from_millis(200) });
+        let relay = crate::handover::relay_fixture::Relay::start();
+        let (_base, imports, store, t, ce) = waiting_import(&relay, "axe_handover_stop_checking");
+        let none = imports.join("no-worlds");
+        let resumer = Resumer::new(fast);
         assert_eq!(resumer.resume_imports(&imports, &ledger), 1);
-        resumer.stop_waiting(&imports, t).unwrap();
-        assert!(store.read(MarkerKind::Quarantined, t).unwrap().is_some(), "stopping didn't quarantine the import");
-        assert!(store.read(MarkerKind::Prepared, t).unwrap().is_none(), "the receipt (and its bearer) stayed");
-        within_30s("the job kept running after Stop waiting", || !resumer.holds_import(t));
+        let lines = awaiting_statuses(&none, &imports, &ledger);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].action, Some(LineAction::StopChecking(t)), "the waiting line offers no way to stop the checking");
+        resumer.stop_checking(&imports, t).unwrap();
+        within_30s("the job kept checking after Stop checking", || !resumer.holds_import(t));
+        assert!(store.read(MarkerKind::Quarantined, t).unwrap().is_none(), "stopping the checking quarantined the import");
+        assert!(store.read(MarkerKind::Prepared, t).unwrap().is_some(), "stopping the checking dropped the receipt (and its bearer)");
+        let npub = AwaitingCommit::read(&store, t).unwrap().unwrap().source_npub().unwrap();
         assert_eq!(
-            awaiting_statuses(&imports.join("no-worlds"), &imports, &ledger),
-            vec![AwaitingLine::note(crate::handover::live::copy::HANDOVER_UNFINISHED)]
+            awaiting_statuses(&none, &imports, &ledger),
+            vec![AwaitingLine { text: copy::awaiting_handover_unchecked(&npub), action: Some(LineAction::CheckAgain(t)) }],
+            "a stopped import's line isn't true or offers no Check again"
         );
+        // Check again with nothing published: one attempt, then the job ends again, still waiting.
+        let before = resumer.attempts().len();
+        assert!(resumer.check_again(&imports, t, &ledger), "Check again started no check");
+        within_30s("Check again never checked", || resumer.attempts().len() > before && !resumer.holds_import(t));
+        assert_eq!(resumer.attempts().len(), before + 1, "Check again made more than one attempt");
+        assert!(store.read(MarkerKind::Prepared, t).unwrap().is_some(), "Check again dropped the receipt");
+        // The source's Committed lands: Check again finds it and activates the import.
         relay.insert(ce);
-        assert_eq!(resumer.resume_imports(&imports, &ledger), 0, "a stopped import was resumed");
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        assert!(store.read(MarkerKind::Activated, t).unwrap().is_none(), "a stopped import activated");
-        // Stopping again is a no-op.
-        resumer.stop_waiting(&imports, t).unwrap();
+        assert!(resumer.check_again(&imports, t, &ledger));
+        within_30s("a Committed found after Stop checking didn't activate", || store.read(MarkerKind::Activated, t).unwrap().is_some());
+        within_30s("the job kept running after activating", || !resumer.holds_import(t));
+        assert!(!imports.join(format!("parked-{}", hex::encode(t))).exists(), "the park outlived the wait");
+
+        // A restart: the park is remembered, and the first attempt at start-up finds the Committed.
+        let relay = crate::handover::relay_fixture::Relay::start();
+        let (_base, imports, store, t, ce) = waiting_import(&relay, "axe_handover_stop_checking_restart");
+        let first = Resumer::new(fast);
+        first.stop_checking(&imports, t).unwrap();
+        relay.insert(ce);
+        let restarted = Resumer::new(fast);
+        assert_eq!(restarted.resume_imports(&imports, &ledger), 1, "a stopped import got no check at start-up");
+        within_30s("the start-up check didn't activate a stopped import", || store.read(MarkerKind::Activated, t).unwrap().is_some());
     }
 
     /// CP11 (coordinator, expiry): a recipient resumed after the root and
@@ -1883,7 +1885,7 @@ mod tests {
             awaiting_statuses(&imports.join("no-worlds"), &imports, &crate::handover::ledger::Ledger::install()),
             vec![crate::handover::live::resumer::AwaitingLine {
                 text: format!("Waiting for {source_npub} to finish handing this world over"),
-                stop: Some(c.transfer),
+                action: Some(crate::handover::live::resumer::LineAction::StopChecking(c.transfer)),
             }],
             "the world list doesn't show the awaiting import"
         );

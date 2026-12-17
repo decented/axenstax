@@ -135,6 +135,11 @@ pub const RETIRED: &str = "This world was handed over to another player, so it c
 pub fn awaiting_handover(npub: &str) -> String {
     format!("Waiting for {npub} to finish handing this world over")
 }
+/// The 2026-12 security review: the same line once the player stopped the
+/// checking. The world still waits; the game checks once each time it starts.
+pub fn awaiting_handover_unchecked(npub: &str) -> String {
+    format!("Waiting for {npub} to finish handing this world over. The game checks once each time it starts, or when you check again.")
+}
 /// CP13: the world list's line for a retired world whose handover record
 /// this install's ledger doesn't list (planted, or from another computer).
 /// It is ignored: no network action, and the world stays closed.
@@ -182,6 +187,9 @@ pub const LEDGER_FULL: &str = "This device's handover record is full or can't be
 pub fn waiting_after_ack(npub: &str) -> String {
     format!("Waiting for {npub} to finish. You can leave; the game will keep checking.")
 }
+/// The 2026-12 security review: a proposal whose relays are all on a private network.
+pub const PRIVATE_RELAYS_ONLY: &str =
+    "The host's handover only uses relays on a private network, which this game won't check for a handover. Nothing was handed over.";
 pub const HANDOVER_UNFINISHED: &str = "This handover didn't finish. The world stays with the sender.";
 pub const NOT_ACTIVATED: &str = "This world is still arriving from a handover, so it can't be opened or saved yet.";
 pub const AUTHORITY_UNREADABLE: &str = "This world's handover record can't be read, so it won't be opened or saved.";

@@ -7401,20 +7401,30 @@ their existing directory and record durability checks. It is not a world card:
 the import isn't under the worlds folder and can't be opened. There is
 no "take over anyway" (it risks two live copies; an owner question).
 
-**The wait ends (the 2026-12 security review, DECIDED).** A source that goes
-silent after PreparedAck is not polled for ever. The waiting line carries a
-"Stop waiting" button (`resumer::AwaitingLine.stop`,
-`Resumer::stop_waiting`), and a wait still running `resumer::GIVE_UP_SECS`
-(7 days) after its Prepared receipt was written on this machine (the
-record's file time, a local stamp, never the certificate's `issued_at`)
-gives up by itself; the backoff between attempts is unchanged. Both do what a
-verified Aborted does (`AwaitingCommit::give_up`): the durable quarantine
-record, then the receipt (and its bearer) removed. The import folder stays
-on disk, never opened, and the line becomes "This handover didn't finish.
-The world stays with the sender." The end of a wait is serialised in the
-resumer (`Shared.ending`), and the job re-checks for a quarantine record
-before it activates, so a Committed found at the moment the player stops
-waiting never activates a quarantined import.
+**The wait never ends without the source's word (the 2026-12 security review, DECIDED, revised in its
+second round).** The source retires its copy durably the moment it verifies the PreparedAck, so an import
+still waiting is, in the normal case, the only copy left: giving up on it would lose the world. Only the
+source's authenticated Aborted quarantines an import, as before. What the recipient may stop is the
+checking:
+
+- After `resumer::SLOW_AFTER_ATTEMPTS` attempts made while the game runs (2,016, about a week at the
+  300 s ceiling), the job slows to one attempt an hour (`SLOW_DELAY`). The count is the attempts actually
+  made in this run, never a wall clock or a file time, so every start begins at the usual cadence.
+- The waiting line carries "Stop checking" (`resumer::LineAction::StopChecking`,
+  `Resumer::stop_checking`). It writes `<imports>/parked-<transfer hex>` (empty; losing it only resumes
+  the checking) and the job ends after its current attempt. The receipt and its bearer stay; nothing is
+  quarantined. The line becomes "Waiting for <npub> to finish handing this world over. The game checks
+  once each time it starts, or when you check again." with "Check again" (`LineAction::CheckAgain`,
+  `Resumer::check_again`): one attempt with a fresh `Budget` (bounded), which activates the import if its
+  Committed is found.
+- A job's first attempt is always made, so a stopped import is still checked once at every start
+  (`resume_imports`) and at every "Check again". The park file goes once the import is Activated or
+  quarantined.
+- The source names the relays, so the recipient's lookups never contact a relay on its own network
+  (`context::private_relay_host`: loopback, RFC 1918, unique-local, 100.64/10, link-local, unspecified,
+  broadcast, multicast, `localhost`, `.local`, `.lan`, `.internal`, `.home.arpa`). A proposal whose relays
+  are all such hosts is refused before consent ("The host's handover only uses relays on a private
+  network ... Nothing was handed over."). A public name that resolves to a private address is not caught.
 
 **The recipient opens the handed-over world (CP18, DECIDED).** Once the
 import is Activated, `handover::live::promote::promote_activated_imports`
