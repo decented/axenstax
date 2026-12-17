@@ -365,7 +365,7 @@ pub mod pre_auth {
             assert_eq!(held.len(), 32 / 2);
             assert_eq!(pool.admit(ip("2001:db8:1:ff00::1")).err(), Some(Refusal::SourceFull), "the /48 is full");
             assert!(pool.admit(ip("2001:db8:2::1")).is_ok(), "another /48 still gets in");
-            held.truncate(0);
+            held.clear();
             assert_eq!(pool.pending(), 0, "every count is given back");
             assert!(pool.admit(ip("2001:db8:1:ff::1")).is_ok());
         }
