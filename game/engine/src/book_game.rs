@@ -169,7 +169,7 @@ impl crate::GameState {
                 Hand::Off => slot.offhand.as_mut(),
             };
             if let Some(Item::Book(in_hand)) = cell.map(|s| &mut s.item) {
-                published = crate::book_ui::publish(&mut **in_hand, &draft, result.sign.as_deref(), me.as_ref(), refusal);
+                published = crate::book_ui::publish(in_hand, &draft, result.sign.as_deref(), me.as_ref(), refusal);
                 if published.is_ok() {
                     win.draft = Some((**in_hand).clone()).filter(|b| !b.is_signed());
                 }

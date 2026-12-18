@@ -1443,7 +1443,7 @@ mod tests {
             let mut a = World::new();
             a.set_block(3, 64, 5, crate::block::STONE);
             crate::save::autosave_world("w", &a, std::slice::from_ref(&slot()), 77, &[], &[], None, None).unwrap();
-            fs::write(dir.join(newer), flooded_world_dat(200_000)).unwrap();
+            fs::write(dir.join(newer), flooded_world_dat(600_000)).unwrap();
             let older = if newer == "world.dat" { "autosave/world.dat" } else { "world.dat" };
             written_ago(&dir.join(older), 120);
             written_ago(&dir.join(newer), 60);
