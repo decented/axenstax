@@ -2,6 +2,7 @@
 //! Crate-only; `#[cfg(test)] mod test_integration;` in `main.rs`.
 
 pub mod smoke;
+mod decoder_fuzz; // 2026-12 security review — a seeded mutation fuzzer over every decoder of outside bytes.
 pub mod handshake;
 pub mod mobs;
 pub mod spawn_protection;

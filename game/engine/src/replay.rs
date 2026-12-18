@@ -104,6 +104,12 @@ pub fn decode_replay(bytes: &[u8]) -> Result<ReplayFile, String> {
         if claimed > MAX_DECOMPRESSED {
             return Err("replay decompressed size exceeds the cap".into());
         }
+        // Fuzz finding (2026-12): LZ4 cannot expand a block more than about 255 times, so a header that claims
+        // more than the bytes that follow could ever fill is a lie, and the decoder would still reserve the
+        // whole claim (up to the cap) before finding out. Refuse it before allocating.
+        if claimed > (comp.len() - 4).saturating_mul(255).saturating_add(64) {
+            return Err("replay decompressed size is more than its bytes can hold".into());
+        }
     }
     let body = lz4_flex::decompress_size_prepended(comp).map_err(|e| e.to_string())?;
     bincode::deserialize(&body).map_err(|e| e.to_string())
