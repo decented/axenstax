@@ -155,14 +155,30 @@ fn mutate_once(rng: &mut Rng, corpus: &[Vec<u8>], data: &mut Vec<u8>) {
 struct Target {
     name: &'static str,
     corpus: Vec<Vec<u8>>,
+    /// How many of the leading seeds are VALID encodings that `run` must accept (`true`).
+    valid: usize,
     alloc_cap: usize,
-    run: Box<dyn Fn(&[u8])>,
+    /// Calls the decoder; `true` when it accepted the input.
+    run: Box<dyn Fn(&[u8]) -> bool>,
 }
 
 const DEFAULT_CAP: usize = 64 << 20;
 
-fn target(name: &'static str, corpus: Vec<Vec<u8>>, run: impl Fn(&[u8]) + 'static) -> Target {
-    Target { name, corpus, alloc_cap: DEFAULT_CAP, run: Box::new(run) }
+fn target(name: &'static str, corpus: Vec<Vec<u8>>, run: impl Fn(&[u8]) -> bool + 'static) -> Target {
+    Target { name, corpus, valid: 0, alloc_cap: DEFAULT_CAP, run: Box::new(run) }
+}
+
+impl Target {
+    /// The first `n` seeds are valid encodings.
+    fn valid(mut self, n: usize) -> Self {
+        self.valid = n;
+        self
+    }
+    /// Every seed is valid.
+    fn all_valid(self) -> Self {
+        let n = self.corpus.len();
+        self.valid(n)
+    }
 }
 
 fn hex(b: &[u8]) -> String {
@@ -170,27 +186,43 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// The watchdog: a call that has not returned in [`HANG`] aborts the process after printing its input.
-static CURRENT: Mutex<Vec<(std::thread::ThreadId, String, Instant, String)>> = Mutex::new(Vec::new());
+/// The watchdog: a call that has not returned in [`HANG`] aborts the process after printing its input. Each
+/// call registers an entry under a serial number and a scope guard removes it however the call ends, so the
+/// watchdog only ever sees live calls; before it aborts it checks that the same serial is still registered.
+static CURRENT: Mutex<Vec<(u64, String, Instant, String)>> = Mutex::new(Vec::new());
+static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+const HANG: Duration = Duration::from_secs(30);
 
-fn set_current(entry: Option<(String, Instant, String)>) {
-    let me = std::thread::current().id();
-    let mut all = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-    all.retain(|e| e.0 != me);
-    if let Some((a, b, c)) = entry {
-        all.push((me, a, b, c));
+struct Registration(u64);
+
+fn register(who: String, input: String) -> Registration {
+    let id = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    CURRENT.lock().unwrap_or_else(|e| e.into_inner()).push((id, who, Instant::now(), input));
+    Registration(id)
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        CURRENT.lock().unwrap_or_else(|e| e.into_inner()).retain(|e| e.0 != self.0);
     }
 }
-const HANG: Duration = Duration::from_secs(30);
 
 fn start_watchdog() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         std::thread::spawn(|| loop {
             std::thread::sleep(Duration::from_secs(2));
-            let cur = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            for (_, who, since, input) in cur {
-                if since.elapsed() > HANG {
+            let late: Vec<(u64, String, String)> = CURRENT
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter(|e| e.2.elapsed() > HANG)
+                .map(|e| (e.0, e.1.clone(), e.3.clone()))
+                .collect();
+            for (id, who, input) in late {
+                // Recheck: the call may have returned between the snapshot and now.
+                let still = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|e| e.0 == id && e.2.elapsed() > HANG);
+                if still {
                     eprintln!("FUZZ HANG: {who} has not returned in {HANG:?}; input hex: {input}");
                     std::process::abort();
                 }
@@ -207,11 +239,13 @@ fn fuzz(t: &Target, base_seed: u64, iters: usize) -> Vec<String> {
     let mut failures: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut call = |input: &[u8], label: String, failures: &mut Vec<String>| {
-        set_current(Some((format!("{} {label}", t.name), Instant::now(), hex(input))));
+        let _registered = register(format!("{} {label}", t.name), hex(input));
         ARMED.with(|a| a.set(true));
         BIGGEST.with(|b| b.set(0));
         let started = Instant::now();
-        let outcome = catch_unwind(AssertUnwindSafe(|| (t.run)(input)));
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            let _ = (t.run)(input);
+        }));
         let biggest = BIGGEST.with(|b| b.get());
         ARMED.with(|a| a.set(false));
         let took = started.elapsed();
@@ -256,7 +290,6 @@ fn fuzz(t: &Target, base_seed: u64, iters: usize) -> Vec<String> {
         }
         call(&data, format!("base_seed {base_seed} iter {i}"), &mut failures);
     }
-    set_current(None);
     failures
 }
 
@@ -287,14 +320,21 @@ fn noise(seed: u64, lens: &[usize]) -> Vec<Vec<u8>> {
     lens.iter().map(|&n| (0..n).map(|_| rng.next() as u8).collect()).collect()
 }
 
-/// A packet type read through `safe_deserialize`, seeded with `valid` encodings and zero and noise buffers.
+/// A packet type read through `safe_deserialize`. Seeds: the given valid encodings, then zero and noise
+/// buffers. Of the zero buffers, any that the decoder accepts count as valid seeds too (an all-zero buffer is an
+/// empty value in most layouts); a type with neither is rejection-only until someone adds an encoder for it.
 fn packet<T: serde::de::DeserializeOwned + 'static>(name: &'static str, valid: Vec<Vec<u8>>) -> Target {
+    let run = |b: &[u8]| crate::protocol::safe_deserialize::<T>(b).is_ok();
     let mut corpus = valid;
+    for z in zeros(&[0, 4, 16, 64, 256]) {
+        if run(&z) {
+            corpus.push(z);
+        }
+    }
+    let n = corpus.len();
     corpus.extend(zeros(&[0, 4, 16, 64, 256]));
     corpus.extend(noise(7, &[32, 128]));
-    target(name, corpus, |b| {
-        let _ = crate::protocol::safe_deserialize::<T>(b);
-    })
+    target(name, corpus, run).valid(n)
 }
 
 fn enc<T: serde::Serialize>(v: &T) -> Vec<u8> {
@@ -328,9 +368,11 @@ fn packet_targets() -> Vec<Target> {
         packet::<WindowSlotSetPacket>("WindowSlotSetPacket", vec![]),
         packet::<ContainerOpenedPacket>("ContainerOpenedPacket", vec![]),
         packet::<OperatorSnapshotPacket>("OperatorSnapshotPacket", vec![]),
-        target("deserialize_header", noise(3, &[1, 2, 40]), |b| {
-            let _ = deserialize_header(b);
-        }),
+        {
+            let mut corpus = vec![vec![1u8, 0, 0], vec![86u8]];
+            corpus.extend(noise(3, &[1, 2, 40]));
+            target("deserialize_header", corpus, |b| deserialize_header(b).is_some()).valid(2)
+        },
     ]
 }
 
@@ -344,21 +386,18 @@ fn chunk_targets() -> Vec<Target> {
     let mut t = vec![
         target(
             "decompress_chunk",
-            vec![
-                crate::protocol::compress_chunk(&wire),
-                crate::protocol::compress_chunk(&vec![0u8; 8704]),
-                crate::protocol::compress_chunk(&[]),
-            ],
-            |b| {
-                let _ = crate::protocol::decompress_chunk(b);
-            },
-        ),
+            vec![crate::protocol::compress_chunk(&wire), crate::protocol::compress_chunk(&vec![0u8; 8704])],
+            |b| crate::protocol::decompress_chunk(b).is_ok(),
+        )
+        .all_valid(),
         target("chunk_record::decode", vec![wire.clone(), wire[..8192].to_vec(), with_free], |b| {
-            let _ = crate::chunk_record::decode(b);
-        }),
+            crate::chunk_record::decode(b).is_some()
+        })
+        .all_valid(),
         target("Chunk::from_wire_bytes", vec![wire.clone(), wire[..8192].to_vec()], |b| {
-            let _ = crate::chunk::Chunk::from_wire_bytes(b);
-        }),
+            crate::chunk::Chunk::from_wire_bytes(b).is_some()
+        })
+        .all_valid(),
     ];
     t[0].alloc_cap = 1 << 20;
     t
@@ -374,16 +413,23 @@ fn plan_file_target() -> Target {
         .committed_plan;
     let v1 = crate::plan_file::encode(&plan, &w.plan_tables).expect("v1");
     let v2 = crate::plan_file::encode_named(&plan, &w.plan_tables, "{\"kind\":27425,\"content\":\"x\"}").expect("v2");
-    target("plan_file::decode_named", vec![v1, v2], |b| {
-        let _ = crate::plan_file::decode_named(b);
-    })
+    target("plan_file::decode_named", vec![v1, v2], |b| crate::plan_file::decode_named(b).is_ok()).all_valid()
+}
+
+/// A world meta with nothing taken from the clock or the OS: the same bytes on every run.
+fn fixed_meta() -> crate::save::WorldMeta {
+    let mut meta = crate::save::WorldMeta::new("fuzz");
+    meta.created_at = "2026-12-01T00:00:00Z".to_string();
+    meta.seed = 12_345;
+    meta.pop_secret = Some([9u8; 32]);
+    meta
 }
 
 fn world_targets() -> Vec<Target> {
     use crate::world_archive::tests::minimal_world_save;
     let save = minimal_world_save(7);
     let dat = crate::save_format::encode_world_save(&save).expect("world.dat");
-    let meta = crate::save::WorldMeta::new("fuzz");
+    let meta = fixed_meta();
     let mut world = crate::world::World::new();
     world.set_block(1, 70, 1, crate::block::STONE);
     let archive = crate::world_archive::pack_world(&meta, &save, &world, &[]).expect("archive");
@@ -394,15 +440,12 @@ fn world_targets() -> Vec<Target> {
         bytes: archive.clone(),
     }]);
     let mut t = vec![
-        target("read_world_save (world.dat)", vec![dat], |b| {
-            let _ = crate::save::read_world_save_reporting(b);
-        }),
+        target("read_world_save (world.dat)", vec![dat], |b| crate::save::read_world_save_reporting(b).is_ok()).all_valid(),
         target("unpack_world (.axeworld)", vec![archive, empty], |b| {
-            let _ = crate::world_archive::unpack_world(b, &mut crate::world::World::new());
-        }),
-        target("profile_bundle::unpack", vec![bundle], |b| {
-            let _ = crate::profile_bundle::unpack(b);
-        }),
+            crate::world_archive::unpack_world(b, &mut crate::world::World::new()).is_ok()
+        })
+        .all_valid(),
+        target("profile_bundle::unpack", vec![bundle], |b| crate::profile_bundle::unpack(b).is_ok()).all_valid(),
     ];
     t[1].alloc_cap = 512 << 20;
     t
@@ -415,23 +458,35 @@ fn gzip(bytes: &[u8]) -> Vec<u8> {
     e.finish().unwrap()
 }
 
+/// NBT: a named tag header (type, name length, name).
+fn nbt_head(out: &mut Vec<u8>, tag: u8, name: &str) {
+    out.push(tag);
+    out.extend((name.len() as u16).to_be_bytes());
+    out.extend(name.bytes());
+}
+
 fn format_targets() -> Vec<Target> {
     let nbt = vec![
         10u8, 0, 1, b'T', 3, 0, 1, b'x', 0, 0, 0, 5, 2, 0, 1, b'y', 0xff, 0xfe, 8, 0, 1, b's', 0, 2, b'h', b'i', 7, 0, 1, b'b', 0, 0,
         0, 3, 1, 2, 3, 9, 0, 1, b'l', 3, 0, 0, 0, 2, 0, 0, 0, 7, 0, 0, 0, 8, 11, 0, 1, b'i', 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 2, 0,
     ];
-    // A Sponge-style schematic header over the same grammar, for the gzip route.
+    // A version-2 Sponge schematic, 2 x 1 x 1: a stone cell and an air cell.
     let schem = {
-        let mut b = vec![10u8, 0, 0];
-        for (name, v) in [("Width", 2i16), ("Height", 2), ("Length", 2)] {
-            b.extend([2, 0, name.len() as u8]);
-            b.extend(name.bytes());
+        let mut b = Vec::new();
+        nbt_head(&mut b, 10, "");
+        for (name, v) in [("Width", 2i16), ("Height", 1), ("Length", 1)] {
+            nbt_head(&mut b, 2, name);
             b.extend(v.to_be_bytes());
         }
-        b.extend([7, 0, 9]);
-        b.extend(b"BlockData");
-        b.extend(8u32.to_be_bytes());
-        b.extend([0u8; 8]);
+        nbt_head(&mut b, 10, "Palette");
+        for (state, idx) in [("minecraft:stone", 0i32), ("minecraft:air", 1)] {
+            nbt_head(&mut b, 3, state);
+            b.extend(idx.to_be_bytes());
+        }
+        b.push(0);
+        nbt_head(&mut b, 7, "BlockData");
+        b.extend(2u32.to_be_bytes());
+        b.extend([0u8, 1]);
         b.push(0);
         b
     };
@@ -444,102 +499,180 @@ fn format_targets() -> Vec<Target> {
         image::DynamicImage::ImageRgba8(img).write_to(&mut out, image::ImageFormat::Png).unwrap();
         out.into_inner()
     };
-    let mut replay = crate::replay::REPLAY_MAGIC.to_vec();
-    replay.extend(crate::replay::REPLAY_FORMAT_VERSION.to_le_bytes());
-    replay.extend(lz4_flex::compress_prepend_size(&[0u8; 64]));
+    let replay = crate::replay::encode_replay(&crate::replay::ReplayFile {
+        header: crate::replay::ReplayHeader {
+            format_version: crate::replay::REPLAY_FORMAT_VERSION,
+            source: crate::replay::ReplaySource::SinglePlayer,
+            tick_rate: 20,
+            world_seed: 1,
+            world_name: "fuzz".into(),
+            start_world_time: 0,
+            duration_ticks: 0,
+            keyframe_interval_ticks: 100,
+        },
+        initial: crate::replay::InitialSnapshot { world_archive_blob: Vec::new(), players: Vec::new(), entities: Vec::new() },
+        frames: Vec::new(),
+    });
+    let wardrobe = crate::wardrobe_store::pack(&crate::override_registry::OverrideSet::default()).expect("wardrobe");
     vec![
-        target("nbt::parse", vec![nbt.clone()], |b| {
-            let _ = crate::nbt::parse(b);
-        }),
-        target("schematic::parse_schem", vec![gzip(&schem), gzip(&nbt)], |b| {
-            let _ = crate::schematic::parse_schem(b, "x".into());
-        }),
-        target("replay::decode_replay", vec![replay], |b| {
-            let _ = crate::replay::decode_replay(b);
-        }),
-        target("cosmetics::decode_skin_any", vec![texture.clone()], |b| {
-            let _ = crate::cosmetics::decode_skin_any(b);
-        }),
-        target("image_bounds::decode", vec![texture], |b| {
-            let _ = crate::image_bounds::decode(b);
-        }),
-        target("wardrobe_store::unpack", noise(11, &[0, 40]), |b| {
-            let _ = crate::wardrobe_store::unpack(b);
-        }),
+        target("nbt::parse", vec![nbt.clone()], |b| crate::nbt::parse(b).is_ok()).all_valid(),
+        target("schematic::parse_schem", vec![gzip(&schem)], |b| crate::schematic::parse_schem(b, "x".into()).is_ok())
+            .all_valid(),
+        target("replay::decode_replay", vec![replay], |b| crate::replay::decode_replay(b).is_ok()).all_valid(),
+        target("cosmetics::decode_skin_any", vec![texture.clone()], |b| crate::cosmetics::decode_skin_any(b).is_ok())
+            .all_valid(),
+        target("image_bounds::decode", vec![texture], |b| crate::image_bounds::decode(b).is_ok()).all_valid(),
+        target("wardrobe_store::unpack", vec![wardrobe], |b| crate::wardrobe_store::unpack(b).is_ok()).all_valid(),
     ]
+}
+
+/// The secp256k1 generator's x coordinate: a valid x-only public key that needs no signing to make.
+const G_HEX: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+
+fn g_key() -> [u8; 32] {
+    let mut k = [0u8; 32];
+    k.copy_from_slice(&hex::decode(G_HEX).unwrap());
+    k
+}
+
+fn joiner_save_seed() -> Vec<u8> {
+    use crate::window_events::EffectiveWindow;
+    let mut window = EffectiveWindow {
+        inv: crate::inventory::Inventory::new(),
+        armour: [None; 4],
+        cursor: None,
+        grid: Default::default(),
+        offhand: None,
+    };
+    window.inv.set_slot(7, Some(crate::item::ItemStack::new_block(crate::block::GLASS, 9)));
+    crate::joiner_save::JoinerSave::from_parts(&window, 13.0, 17, [2.0, 7.0, -3.0], [8; 16], Some(123))
+        .encode()
+        .expect("a joiner save")
+}
+
+fn manifest_seed() -> Vec<u8> {
+    use crate::handover::manifest::{Manifest, Member, MemberKind};
+    let k = g_key();
+    Manifest {
+        source: k,
+        receiver: k,
+        world: [1; 16],
+        lineage: [2; 16],
+        transfer: [3; 16],
+        generation: 1,
+        stream_length: 12,
+        stream_hash: [4; 32],
+        agreements: vec![],
+        members: vec![
+            Member { path: "world.dat".into(), kind: MemberKind::WorldData, length: 12, digest: [5; 32], schema: 52 },
+            Member { path: "world_meta.json".into(), kind: MemberKind::WorldMeta, length: 12, digest: [6; 32], schema: 1 },
+        ],
+    }
+    .encode()
+    .expect("a manifest")
+}
+
+fn live_frames() -> Vec<Vec<u8>> {
+    use crate::handover::live::wire::Frame;
+    [
+        Frame::Ack { transfer: [1; 16], through: 5 },
+        Frame::Notice { transfer: [1; 16], paused: true },
+        Frame::Abort { transfer: [1; 16], aborted: None },
+        Frame::Chunk { transfer: [1; 16], offset: 0, bytes: vec![1, 2, 3] },
+        Frame::ManifestPart { transfer: [1; 16], total: 3, offset: 0, bytes: vec![1, 2, 3] },
+    ]
+    .iter()
+    .map(|f| f.encode().expect("a frame"))
+    .collect()
 }
 
 fn wire_targets() -> Vec<Target> {
     let mut stun = vec![0x01u8, 0x01, 0, 12, 0x21, 0x12, 0xa4, 0x42];
     stun.extend([7u8; 12]);
     stun.extend([0x00, 0x20, 0, 8, 0, 1, 0x21, 0x12, 0x5e, 0x12, 0xa4, 0x43]);
-    let frame_zero = zeros(&[0, 8, 64, 300]);
-    let mut live = frame_zero.clone();
+    let mut keep = vec![vec![1u8, 2, 0, 4], vec![7u8], {
+        let mut j = vec![2u8];
+        j.extend(5u32.to_le_bytes());
+        j.extend([9u8; 32]);
+        j
+    }];
+    keep.push({
+        let mut r = vec![3u8];
+        r.extend(5u32.to_le_bytes());
+        r.extend([1u8, 2, 3]);
+        r
+    });
+    let keep_valid = keep.len();
+    keep.extend(zeros(&[0, 8]));
+    let core = crate::handover::certificate::Core {
+        context: [1; 32],
+        root_runtime: g_key(),
+        root_persona: g_key(),
+        root_expiry: 9,
+        lineage: [4; 16],
+        snapshot_world: [5; 16],
+        manifest: [6; 32],
+        generation: 1,
+        epoch: 1,
+        predecessor: [7; 32],
+        transfer: [8; 16],
+        source_runtime: g_key(),
+        source_persona: g_key(),
+        successor_runtime: g_key(),
+        successor_persona: g_key(),
+        issued_at: 1,
+        not_before: 1,
+        expires_at: 2,
+        remaining_hops: 1,
+    };
+    let mut live = live_frames();
+    let live_valid = live.len();
     live.extend(noise(5, &[64]));
+    let mut joiner = vec![joiner_save_seed()];
+    joiner.extend(zeros(&[0, 16, 64]));
     vec![
-        target("pack_wire::decode", zeros(&[0, 16, 64, 200]), |b| {
-            let _ = crate::pack_wire::PackResult::decode(b);
-        }),
-        target("quest_wire::decode", zeros(&[0, 16, 64, 200]), |b| {
-            let _ = crate::quest_wire::QuestResult::decode(b);
-        }),
-        target("action_wire::decode", zeros(&[0, 16, 64, 200]), |b| {
-            let _ = crate::action_wire::ActionPacket::decode(b);
-        }),
-        target("joiner_save::decode", zeros(&[0, 16, 64, 200]), |b| {
-            let _ = crate::joiner_save::JoinerSave::decode(b);
-        }),
-        target("keep_pipe::decode_to_child", frame_zero.clone(), |b| {
-            let _ = crate::keep_pipe::decode_to_child(b);
-        }),
+        // Rejection-only: building a valid pack, quest or action needs a window, a view and an event fence;
+        // a seed for each is the first thing to add (Spec 08 §9.8).
+        target("pack_wire::decode", zeros(&[0, 16, 64, 200]), |b| crate::pack_wire::PackResult::decode(b).is_ok()),
+        target("quest_wire::decode", zeros(&[0, 16, 64, 200]), |b| crate::quest_wire::QuestResult::decode(b).is_ok()),
+        target("action_wire::decode", zeros(&[0, 16, 64, 200]), |b| crate::action_wire::ActionPacket::decode(b).is_ok()),
+        target("joiner_save::decode", joiner, |b| crate::joiner_save::JoinerSave::decode(b).is_ok()).valid(1),
+        target("keep_pipe::decode_to_child", keep, |b| crate::keep_pipe::decode_to_child(b).is_ok()).valid(keep_valid),
         target("stun::parse_binding_response", vec![stun], |b| {
-            let _ = crate::nat::stun::parse_binding_response(b, &[7u8; 12]);
-        }),
-        target("handover certificate::Core", {
-            let core = crate::handover::certificate::Core {
-                context: [1; 32],
-                root_runtime: [2; 32],
-                root_persona: [3; 32],
-                root_expiry: 9,
-                lineage: [4; 16],
-                snapshot_world: [5; 16],
-                manifest: [6; 32],
-                generation: 1,
-                epoch: 1,
-                predecessor: [7; 32],
-                transfer: [8; 16],
-                source_runtime: [9; 32],
-                source_persona: [10; 32],
-                successor_runtime: [11; 32],
-                successor_persona: [12; 32],
-                issued_at: 1,
-                not_before: 1,
-                expires_at: 2,
-                remaining_hops: 1,
-            };
-            vec![core.encode()]
-        }, |b| {
-            let _ = crate::handover::certificate::Core::decode(b);
-        }),
-        target("handover manifest::decode", frame_zero.clone(), |b| {
-            let _ = crate::handover::manifest::Manifest::decode(b);
-        }),
-        target("handover live wire::Frame", live, |b| {
-            let _ = crate::handover::live::wire::Frame::decode(b);
-        }),
+            crate::nat::stun::parse_binding_response(b, &[7u8; 12]).is_ok()
+        })
+        .all_valid(),
+        target("handover certificate::Core", vec![core.encode()], |b| crate::handover::certificate::Core::decode(b).is_ok())
+            .all_valid(),
+        target("handover manifest::decode", vec![manifest_seed()], |b| crate::handover::manifest::Manifest::decode(b).is_ok())
+            .all_valid(),
+        target("handover live wire::Frame", live, |b| crate::handover::live::wire::Frame::decode(b).is_ok()).valid(live_valid),
     ]
 }
 
-fn text_target(name: &'static str, seeds: &[&str], run: impl Fn(&str) + 'static) -> Target {
+fn text_target(name: &'static str, seeds: &[&str], run: impl Fn(&str) -> bool + 'static) -> Target {
     target(name, seeds.iter().map(|s| s.as_bytes().to_vec()).collect(), move |b| run(&String::from_utf8_lossy(b)))
 }
 
-fn file_target(name: &'static str, file: &'static str, seeds: &[&str], run: impl Fn(&std::path::Path) + 'static) -> Target {
+fn file_target(name: &'static str, file: &'static str, seeds: &[&str], run: impl Fn(&std::path::Path) -> bool + 'static) -> Target {
     let dir = super::plan_tables::root(&format!("decoder-fuzz-{file}"));
     let path = dir.join(file);
     target(name, seeds.iter().map(|s| s.as_bytes().to_vec()).collect(), move |b| {
         std::fs::write(&path, b).unwrap();
-        run(&path);
+        run(&path)
+    })
+}
+
+/// A Nostr event as JSON with fixed fields (deserialising checks the shape, not the signature).
+fn fixed_event_json(kind: u16) -> serde_json::Value {
+    serde_json::json!({
+        "id": "11".repeat(32),
+        "pubkey": G_HEX,
+        "created_at": 1_700_000_000u64,
+        "kind": kind,
+        "tags": [],
+        "content": "",
+        "sig": "22".repeat(64),
     })
 }
 
@@ -547,49 +680,86 @@ fn text_targets() -> Vec<Target> {
     let persona = "ab".repeat(32);
     let letters = format!(r#"{{"version":1,"letters":[{{"persona":"{persona}","name":"Ann","issued_at":10,"expires_at":99}}]}}"#);
     let home = format!(r#"{{"version":1,"lines":{{"{persona}":{{"world":"w","created_at":"2026-12-01","seed":5,"unlanded_since":7}}}}}}"#);
-    let admin = r#"{"version":2,"rows":[{"seq":1,"event":{"kind":27424,"content":"x"}}]}"#;
-    let grants = r#"{"version":3,"rows":[{"seq":1,"event":{"kind":27424,"content":"x"}}]}"#;
+    let admin = r#"{"version":2,"install_id":"00112233445566778899aabbccddeeff","records":[]}"#;
+    let grants = r#"{"version":3,"records":[]}"#;
+    let npub = {
+        use nostr::ToBech32 as _;
+        nostr::PublicKey::from_hex(G_HEX).unwrap().to_bech32().unwrap()
+    };
+    let event = fixed_event_json(30420);
+    let offer = serde_json::json!({"v":1,"session":"00".repeat(16),"persona":npub,"attestation":event,"bearer":null,
+        "protocol":crate::protocol::PROTOCOL_VERSION,"candidates":[],"sent_at":1_700_000_000u64}).to_string();
+    let answer = serde_json::json!({"v":1,"session":"00".repeat(16),"persona":npub,"attestation":event,"accepted":true,
+        "reason":null,"protocol":crate::protocol::PROTOCOL_VERSION,"candidates":[],"world_name":"w","sent_at":1_700_000_000u64})
+    .to_string();
+    let projection = serde_json::json!({"v":2,"grantId":"ab".repeat(16),"scopes":[],"issuedAt":10,"expiresAt":20,
+        "frontier":{"maxClock":1,"opCount":1,"publishedAt":10,"deviceId":"cd".repeat(16)},"contacts":[]})
+    .to_string();
+    let envelope = r#"{"v":2,"k":"a","iv":"b","ct":"c","b":4096}"#.to_string();
+    let invite = format!(
+        "axenstax://invite/2?h={npub}&k={G_HEX}&b={}&x=4102444800&r=wss%3A%2F%2Frelay.example.com",
+        "ab".repeat(crate::invite::BEARER_LEN)
+    );
+    let nostr_event = format!(r#"["EVENT","s",{event}]"#);
+    let household = |name: &'static str, file: &'static str, seed: &str, other: &'static str, other_seed: String| {
+        let dir = super::plan_tables::root(&format!("decoder-fuzz-{file}"));
+        let this = dir.join(file);
+        let that = dir.join(other);
+        let dir2 = dir.clone();
+        target(name, vec![seed.as_bytes().to_vec(), b"{}".to_vec(), Vec::new()], move |b| {
+            std::fs::write(&this, b).unwrap();
+            std::fs::write(&that, &other_seed).unwrap();
+            let mut store = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::in_profile(&dir2, None));
+            let h = store.household();
+            !h.restricted() && h.install_id().is_some()
+        })
+        .valid(1)
+    };
     let mut t = vec![
-        file_target("letters::read (letters.json)", "letters.json", &[&letters, "{}", ""], |p| {
-            let _ = crate::letters::read(p);
-        }),
+        file_target("letters::read (letters.json)", "letters.json", &[&letters, "{}", ""], |p| crate::letters::read(p).is_ok())
+            .valid(1),
         file_target("home_lines::read (home_lines.json)", "home_lines.json", &[&home, "{}", ""], |p| {
-            let _ = crate::home_lines::read(p);
-        }),
+            crate::home_lines::read(p).is_ok()
+        })
+        .valid(1),
+        household("admin.json", "admin.json", admin, "grants.json", grants.to_string()),
+        household("grants.json", "grants.json", grants, "admin.json", admin.to_string()),
     ];
-    // admin.json and grants.json, read together by the household store.
-    {
-        let dir = super::plan_tables::root("decoder-fuzz-admin");
-        let paths = crate::admin::AdminPaths::in_profile(&dir, None);
-        let (a, g) = (paths.user.clone(), paths.grants.clone());
-        let grants_seed = grants.as_bytes().to_vec();
-        t.push(target("admin.json / grants.json", vec![admin.as_bytes().to_vec(), grants_seed.clone(), b"{}".to_vec()], move |b| {
-            std::fs::write(&a, b).unwrap();
-            std::fs::write(&g, &grants_seed).unwrap();
-            let _ = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::in_profile(a.parent().unwrap(), None));
-            std::fs::write(&g, b).unwrap();
-            let _ = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::in_profile(a.parent().unwrap(), None));
-        }));
-    }
-    t.push(text_target(
-        "rendezvous Offer/Answer json",
-        &[r#"{"v":1,"session":"00","persona":"npub1x","bearer":null,"candidates":[]}"#, "{}"],
-        |s| {
-            let _ = serde_json::from_str::<crate::rendezvous::payload::Offer>(s);
-            let _ = serde_json::from_str::<crate::rendezvous::payload::Answer>(s);
-        },
-    ));
-    t.push(text_target("nostr_frames::parse_frame", &[r#"["EVENT","s",{"id":"a","kind":1}]"#, r#"["EOSE","s"]"#, r#"["NOTICE","x"]"#], |s| {
-        let _ = crate::nostr_frames::parse_frame(s, "s");
-    }));
-    t.push(text_target("signet contacts projection", &[r#"{"v":1,"contacts":[]}"#, "{}"], |s| {
-        let _ = crate::signet::contacts_wire::projection::parse_projection_body(s);
-        let _ = crate::signet::contacts_wire::envelope::parse_vault_envelope(s);
-    }));
-    t.push(text_target("invite / connect string", &["axenstax-invite:abc", "ws://127.0.0.1:7700", "127.0.0.1:7700"], |s| {
-        let _ = crate::invite::Invite::parse(s, 1_000);
-        let _ = crate::server_identity::connect::parse_connect_string(s);
-    }));
+    t.push(
+        text_target("rendezvous Offer json", &[&offer, "{}"], |s| serde_json::from_str::<crate::rendezvous::payload::Offer>(s).is_ok())
+            .valid(1),
+    );
+    t.push(
+        text_target("rendezvous Answer json", &[&answer, "{}"], |s| {
+            serde_json::from_str::<crate::rendezvous::payload::Answer>(s).is_ok()
+        })
+        .valid(1),
+    );
+    t.push(
+        text_target("nostr_frames::parse_frame", &[&nostr_event, r#"["EOSE","s"]"#, r#"["NOTICE","x"]"#], |s| {
+            matches!(crate::nostr_frames::parse_frame(s, "s"), crate::nostr_frames::Frame::Wrap(_) | crate::nostr_frames::Frame::Eose)
+        })
+        .valid(2),
+    );
+    t.push(
+        text_target("signet contacts projection", &[&projection, "{}"], |s| {
+            crate::signet::contacts_wire::projection::parse_projection_body(s).is_some()
+        })
+        .valid(1),
+    );
+    t.push(
+        text_target("signet vault envelope", &[&envelope, "{}"], |s| {
+            crate::signet::contacts_wire::envelope::parse_vault_envelope(s).is_some()
+        })
+        .valid(1),
+    );
+    t.push(text_target("invite link", &[&invite, "axenstax://invite/2?h=x"], |s| crate::invite::Invite::parse(s, 1_000).is_ok()).valid(1));
+    t.push(
+        text_target("connect string", &["wss://play.example.com:7700", "127.0.0.1:7700", "ws://127.0.0.1:7700"], |s| {
+            crate::server_identity::connect::parse_connect_string(s).is_ok()
+        })
+        .valid(1),
+    );
     t
 }
 
@@ -614,6 +784,38 @@ fn regression_replay_lz4_claim_larger_than_its_bytes_can_hold() {
 
 fn quick_iters() -> usize {
     env_num("AXENSTAX_FUZZ_QUICK_ITERS", 20_000) as usize
+}
+
+fn all_groups() -> Vec<Vec<Target>> {
+    vec![packet_targets(), chunk_targets(), vec![plan_file_target()], world_targets(), format_targets(), wire_targets(), text_targets()]
+}
+
+/// Targets whose seeds are all rejected: no valid encoding is built for them yet. Anything else without a
+/// valid seed (a packet type is the one exception, see [`packet`]) fails the seed test, so a corpus that only
+/// ever drives the rejection path cannot pass for coverage. Listed in Spec 08 §9.8.
+const REJECTION_ONLY: [&str; 3] = ["pack_wire::decode", "quest_wire::decode", "action_wire::decode"];
+
+/// Every seed marked valid decodes, unmutated; and a target with none is on the rejection-only list.
+#[test]
+fn fuzz_every_valid_seed_decodes() {
+    let mut bad = Vec::new();
+    let mut packets_without = Vec::new();
+    for t in all_groups().into_iter().flatten() {
+        for (i, seed) in t.corpus[..t.valid].iter().enumerate() {
+            if !(t.run)(seed) {
+                bad.push(format!("{}: valid seed {i} was rejected", t.name));
+            }
+        }
+        if t.valid == 0 {
+            if t.name.ends_with("Packet") {
+                packets_without.push(t.name);
+            } else if !REJECTION_ONLY.contains(&t.name) {
+                bad.push(format!("{}: no valid seed and not on the rejection-only list", t.name));
+            }
+        }
+    }
+    eprintln!("packet types with no accepted seed (rejection-only): {packets_without:?}");
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 #[test]
@@ -657,19 +859,17 @@ fn fuzz_text_and_json_readers_survive_malformed_input() {
 fn long_fuzz_all_decoders() {
     let iters = env_num("AXENSTAX_FUZZ_ITERS", 100_000) as usize;
     let mut failures = Vec::new();
-    for group in [
-        packet_targets(),
-        chunk_targets(),
-        vec![plan_file_target()],
-        world_targets(),
-        format_targets(),
-        wire_targets(),
-        text_targets(),
-    ] {
+    for group in all_groups() {
         let seed = env_num("AXENSTAX_FUZZ_SEED", 0x00A5_E57A);
         for t in &group {
             let started = Instant::now();
-            let weight = if t.name.contains("world") || t.name.contains("json") || t.name.contains("admin") { 20 } else { 1 };
+            let weight = if t.name.contains("world") || t.name.contains("json") || t.name.contains("admin") || t.name.contains("grants") {
+                20
+            } else if t.name.contains("chunk") || t.name.contains("Chunk") {
+                8
+            } else {
+                1
+            };
             let f = fuzz(t, seed, iters / weight);
             eprintln!("long fuzz {:<34} {:>7} iters, {:>2} problems, {:?}", t.name, iters / weight, f.len(), started.elapsed());
             failures.extend(f);
