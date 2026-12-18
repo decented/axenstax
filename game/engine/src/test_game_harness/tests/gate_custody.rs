@@ -178,6 +178,11 @@ fn rejoin(h: &mut Home, hs: &mut HostedServer, host: &mut OwnedSimParts) -> usiz
             })
     });
     assert!(h.hg.state.transit.is_none());
+    // The join's window reaches the bag a few frames after the connection is up (the client applies
+    // its pending outcomes in its loop), so let it run as at every arrival (`arrive_at` settles too).
+    for _ in 0..10 {
+        step(h, Some((&mut *hs, &mut *host)));
+    }
     joined_seat(hs)
 }
 
