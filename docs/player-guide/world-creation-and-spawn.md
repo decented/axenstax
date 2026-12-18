@@ -85,6 +85,8 @@ On WASM (the PWA), worlds save to IndexedDB, addressed by your Signet pubkey.
 
 **A world that is too big to save.** In the desktop app a `world.dat` can be at most **64 MiB**, the most a world can be opened with. A save that would make it bigger is refused before anything is written, and the game says "This world is too big to save: … Nothing was written. Your last save is safe." Your last good save stays as it was. This is very rare; a bag full of copies of one huge Plan is one way to get there. When a save gets close to the limit, or is refused, the message also says what takes most of the space, for example "Most of it is chests and other containers (12 MB) and Plans (9.5 MB)." It only tells you the sizes; it never tells you what to remove.
 
+**A save that fails for another reason.** The game says why, in one plain sentence, and every time your world is still open and your last save is safe. A full disk says "Free some disk space, then save again." A folder the game isn't allowed to write to says to check that it isn't read-only. A problem with the save's safety copy says to close anything else using the folder, then save again. A visitor's record that couldn't be saved says to try saving again.
+
 ## Editing world details
 
 Click **Edit** on a world card. You can change:

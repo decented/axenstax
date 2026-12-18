@@ -3773,6 +3773,43 @@ against the slice before allocating.
     (`world_open::clear_stale_autosave`) only after its selected-player writes land,
     so an entry the guard refuses there keeps it.
 
+    **Why a native save failed, by cause** (As built, 2026-12-17). A refused or failed
+    save is shown through the same toast as the size refusal
+    (`world_exit::save_failed_toast`), worded by `save_failure::Cause::of`. The writers return a
+    `String`, and an I/O error's text ends with the operating system's own code, `(os error N)`,
+    which is the same in every language. The last such code in the reason decides: ENOSPC and
+    EDQUOT are a full disk, EACCES, EPERM and EROFS a refused folder (Windows: 112 and 39, 5 and
+    19). The journal's own `save transaction` prefix and the joiner stage's fixed sentences count
+    only at the start of a reason. Nothing else is read: no English phrase and no path, so a
+    folder's name can never change the class, and an error with no code is "anything else".
+    Five classes: disk full, permission denied, a joiner record refused, the save journal or a
+    deletion failing, and anything else. The first four are one plain sentence that also says
+    the world is still open, the last save is safe and one thing to try ("Free some disk space,
+    then save again."; "Try saving again." for a joiner record). Anything else reads `Couldn't
+    save: <reason>. The world is still open and your last save is safe. Try saving again.` The
+    size refusal is told apart first and keeps its own wording. The log keeps the full reason.
+
+    **A full disk** (As built, 2026-12-17; native only). There is deliberately no free-space
+    check before a save: the journal already makes a save that runs out of room leave the last
+    save and the autosave byte for byte as they were (below), the player is told it was the
+    disk, and an estimate of the room could refuse a save that would have fitted (backups are
+    links, filesystems report room in different ways).
+
+    **A full disk inside the save** (tests only, `save_transaction_disk_tests.rs`).
+    `fsync::tests::inject_enospc` fails the nth of these boundaries a save reaches with the
+    operating system's own ENOSPC: every `open_written` create, every `Written` write, every
+    batched file sync, every directory sync, and the renames that publish the undo folder, a staged
+    file and the commit. Not injected: standalone file syncs (`sync_file`, `sync_regular`), and
+    renames that bypass the journal's helpers (such as a Plan mark's own write). For each of
+    manual, superseding, autosave and dedicated saves, and for every boundary in turn, the test asserts the error
+    is told as a full disk, no temporary file or undo folder remains, the world folder (last save,
+    autosave, folders) is byte for byte as it was, and a retry with room commits the new generation
+    once. Two cases need the open-time recovery first: the rename that publishes the undo folder
+    and the folder sync straight after it leave the journal behind with nothing else changed. One
+    case lands the new save: the folder's last sync, after the commit rename. The tree is then the
+    landed save's and the retry changes nothing in it. The fixture has no joiners and links
+    backups rather than copying them. No boundary lost data; none needed a fix.
+
     **Warning and recovery.** A successful local save at 90% or more of
     the reader's limit shows the remaining space and recommends saving
     after small changes. It shows bytes below one MiB and rounds larger

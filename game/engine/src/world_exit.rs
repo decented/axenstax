@@ -269,7 +269,11 @@ pub(crate) fn save_failed_toast(why: &str) -> String {
     if cfg!(target_arch = "wasm32") {
         return format!("Couldn't save: {}. Your world is still open. Use Save to retry.", why.trim_end_matches('.'));
     }
-    format!("Couldn't save: {why}. Your last save is safe.")
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(plain) = crate::save_failure::Cause::of(why).plain() {
+        return plain.to_string();
+    }
+    format!("Couldn't save: {why}. The world is still open and your last save is safe. Try saving again.")
 }
 
 /// How long the save-failure toast stays up.
@@ -1400,7 +1404,7 @@ mod tests {
         assert_eq!(
             save_failed_toast("refusing to write: existing world_meta.json is damaged"),
             "Couldn't save: refusing to write: existing world_meta.json is damaged. \
-             Your last save is safe."
+             The world is still open and your last save is safe. Try saving again."
         );
     }
 

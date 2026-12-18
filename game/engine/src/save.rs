@@ -1800,6 +1800,8 @@ fn set_mode(tmp: &std::path::Path, mode: fs::Permissions) -> std::io::Result<()>
 #[cfg(not(target_arch = "wasm32"))]
 fn commit_rename(tmp: &std::path::Path, path: &std::path::Path) -> Result<(), String> {
     let committed = crate::save_fence::commit(path, || {
+        #[cfg(test)]
+        crate::fsync::tests::maybe_enospc("rename").map_err(|e| format!("rename {} -> {}: {e}", tmp.display(), path.display()))?;
         fs::rename(tmp, path).map_err(|e| format!("rename {} -> {}: {e}", tmp.display(), path.display()))
     });
     if committed.as_ref().is_err_and(|e| crate::save_fence::refused(e)) {

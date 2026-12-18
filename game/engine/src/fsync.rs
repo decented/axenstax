@@ -50,6 +50,8 @@ impl std::ops::Deref for Written {
 }
 impl std::io::Write for Written {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        #[cfg(test)]
+        tests::maybe_enospc("write")?;
         self.file.write(buf)
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -74,6 +76,8 @@ impl std::io::Seek for Written {
 /// append-only one `FlushFileBuffers` documents against. The ledger opens
 /// read + write with no `append` and seeks to the end before each write.
 pub fn open_written(options: &mut std::fs::OpenOptions, path: &Path) -> std::io::Result<Written> {
+    #[cfg(test)]
+    tests::maybe_enospc("create")?;
     let file = options.write(true).open(path)?;
     Ok(Written {
         file,
@@ -126,6 +130,7 @@ pub fn sync_batch(files: &[&Written]) -> Result<(), (usize, std::io::Error)> {
         tests::record_sync();
         for i in 0..files.len() {
             tests::before_batched_sync().map_err(|e| (i, e))?;
+            tests::maybe_enospc("sync").map_err(|e| (i, e))?;
         }
     }
     let next = AtomicUsize::new(0);
@@ -209,6 +214,7 @@ pub fn sync_dir(path: &Path) -> std::io::Result<()> {
     {
         tests::record_sync();
         tests::before_directory_sync(path)?;
+        tests::maybe_enospc("directory sync")?;
     }
     #[cfg(windows)]
     let _ = path;
@@ -283,6 +289,39 @@ pub(crate) mod tests {
             Err(std::io::Error::other(
                 "injected persistent directory sync failure",
             ))
+        })
+    }
+
+    struct Enospc {
+        at: usize,
+        seen: usize,
+        fired: Option<&'static str>,
+    }
+    thread_local! {
+        static ENOSPC: std::cell::RefCell<Option<Enospc>> = const { std::cell::RefCell::new(None) };
+    }
+    /// Make the nth write boundary this thread reaches (a file create, a write, a sync, a rename:
+    /// everything that [`maybe_enospc`] is called at) fail once with "No space left on device".
+    /// `None` disarms it. Returns the boundary that fired, if one did since it was armed.
+    pub(crate) fn inject_enospc(nth: Option<usize>) -> Option<&'static str> {
+        assert_ne!(nth, Some(0));
+        let old = ENOSPC.replace(nth.map(|at| Enospc { at, seen: 0, fired: None }));
+        old.and_then(|e| e.fired)
+    }
+    /// A write boundary: fails with the operating system's own full-disk error when it is the armed one.
+    pub(crate) fn maybe_enospc(boundary: &'static str) -> std::io::Result<()> {
+        ENOSPC.with_borrow_mut(|armed| {
+            let Some(e) = armed.as_mut() else { return Ok(()) };
+            e.seen += 1;
+            if e.seen != e.at {
+                return Ok(());
+            }
+            e.fired = Some(boundary);
+            #[cfg(unix)]
+            let raw = libc::ENOSPC;
+            #[cfg(not(unix))]
+            let raw = 112;
+            Err(std::io::Error::from_raw_os_error(raw))
         })
     }
 

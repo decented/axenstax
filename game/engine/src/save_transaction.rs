@@ -293,7 +293,11 @@ fn prepare(root: &Path, target: Target, keys: impl Iterator<Item = Key>) -> Resu
     sync(&prep)?;
     #[cfg(test)]
     interrupt(Cut::Pinned)?;
-    save_fence::commit(&pending, || fs::rename(&prep, &pending).map_err(|e| err(&pending, e)))?;
+    save_fence::commit(&pending, || {
+        #[cfg(test)]
+        fsync::tests::maybe_enospc("rename").map_err(|e| err(&pending, e))?;
+        fs::rename(&prep, &pending).map_err(|e| err(&pending, e))
+    })?;
     sync(root)?;
     Ok(journal)
 }
@@ -302,7 +306,11 @@ fn prepare(root: &Path, target: Target, keys: impl Iterator<Item = Key>) -> Resu
 // the decision. Never recursively remove an active rollback directory.
 fn finish(root: &Path, on_visible: impl FnOnce()) -> Result<(), String> {
     let prep = root.join(PREP);
-    save_fence::commit(&prep, || fs::rename(root.join(UNDO), &prep).map_err(|e| err(root, e)))?;
+    save_fence::commit(&prep, || {
+        #[cfg(test)]
+        fsync::tests::maybe_enospc("rename").map_err(|e| err(root, e))?;
+        fs::rename(root.join(UNDO), &prep).map_err(|e| err(root, e))
+    })?;
     on_visible();
     sync(root)?;
     #[cfg(test)]
@@ -707,6 +715,10 @@ pub(crate) fn write(
 #[cfg(test)]
 #[path = "save_transaction_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "save_transaction_disk_tests.rs"]
+mod disk;
 
 #[cfg(test)]
 #[path = "save_transaction_copy_tests.rs"]
