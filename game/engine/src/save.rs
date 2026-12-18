@@ -2143,13 +2143,13 @@ fn saved_slot_of(stack: Option<&ItemStack>) -> SavedSlot {
                 material_id: *mat_id,
                 count: stack.count,
             },
-            Item::Plan(data) => SavedSlot::Plan { data: *data.clone() },
+            Item::Plan(data) => SavedSlot::Plan { data: (**data).clone() },
             Item::Armour(a) => SavedSlot::Armour {
                 slot: a.slot,
                 material: a.material,
                 durability: a.durability,
             },
-            Item::Book(b) => SavedSlot::Book { data: *b.clone() },
+            Item::Book(b) => SavedSlot::Book { data: (**b).clone() },
         },
         None => SavedSlot::Empty,
     }

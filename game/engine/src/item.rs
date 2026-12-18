@@ -622,7 +622,7 @@ pub enum Item {
     /// Schematics). Per-instance content; never stacks. Holds the
     /// plan's name, author, licence, derivation chain, and captured
     /// cells. See `plan::PlanData`.
-    Plan(Box<crate::plan::PlanData>),
+    Plan(#[serde(with = "boxed_plan")] Box<crate::plan::PlanData>),
     /// Spec 28e — armour piece. Per-instance durability so each
     /// helmet/chestplate/etc. wears independently. Never stacks. See
     /// `armour::ArmourItem` for the slot + material + durability.
@@ -630,8 +630,43 @@ pub enum Item {
     /// Tier 3 books — a Book and Quill (unsigned) or a Written Book (signed). Per-instance pages and
     /// writer; never stacks. Writing in one is gated like typed chat (`writing.rs`); its pages never
     /// cross the wire (a joiner's copy of a window holds a body-less stand-in). See `book::BookData`.
-    Book(Box<crate::book::BookData>),
+    Book(#[serde(with = "boxed_book")] Box<crate::book::BookData>),
 }
+
+/// The names of the two byte-transparent newtypes that carry a boxed Plan or Book body. A `Box<T>` is
+/// written as `T`, and a serde newtype struct adds nothing to bincode's bytes (or JSON's), so the encoding is
+/// the one the inline body had. The decode budgets (`charged_decode`) look for these names and charge the
+/// body's own heap block before decoding it, which the enclosing slot's size does not cover.
+pub(crate) const BOXED_PLAN: &str = "AxenstaxBoxedPlan";
+pub(crate) const BOXED_BOOK: &str = "AxenstaxBoxedBook";
+
+macro_rules! boxed_body {
+    ($module:ident, $name:expr, $ty:ty) => {
+        mod $module {
+            use serde::{Deserialize, Deserializer, Serializer};
+            #[allow(clippy::borrowed_box)]
+            pub(super) fn serialize<S: Serializer>(body: &Box<$ty>, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_newtype_struct($name, &**body)
+            }
+            pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Box<$ty>, D::Error> {
+                struct V;
+                impl<'de> serde::de::Visitor<'de> for V {
+                    type Value = Box<$ty>;
+                    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                        f.write_str("a boxed body")
+                    }
+                    fn visit_newtype_struct<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                        <$ty>::deserialize(d).map(Box::new)
+                    }
+                }
+                d.deserialize_newtype_struct($name, V)
+            }
+        }
+    };
+}
+boxed_body!(boxed_plan, super::BOXED_PLAN, crate::plan::PlanData);
+boxed_body!(boxed_book, super::BOXED_BOOK, crate::book::BookData);
+
 
 impl Item {
     /// Display name for title bar and UI.
@@ -1859,6 +1894,45 @@ mod tests {
         assert_eq!(back, Item::Book(Box::new(book)));
         let back: ItemStack = bincode::deserialize(&stack_bytes).unwrap();
         assert_eq!(back, stack);
+    }
+
+    /// A boxed Plan or Book body is charged to the decode budget before it is decoded: the slot that holds
+    /// its pointer is 24 bytes, the body 200 or 88. At the exact budget a lone item decodes; one byte less
+    /// and it is refused, under both profiles (a world open and the handover checkpoint).
+    #[test]
+    fn a_boxed_body_is_charged_to_both_decode_budgets() {
+        use crate::charged_decode::{Budget, B};
+        use bincode::Options;
+        use serde::Deserialize;
+        let items = [
+            Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())),
+            Item::Book(Box::new(crate::book::BookData::blank())),
+        ];
+        for item in items {
+            let bytes = bincode::serialize(&item).unwrap();
+            for rates in [Budget::WORLD, Budget::CHECKPOINT] {
+                let body = match &item {
+                    Item::Plan(_) => std::mem::size_of::<crate::plan::PlanData>(),
+                    _ => std::mem::size_of::<crate::book::BookData>(),
+                };
+                let (scale, node, _) = rates;
+                let decode = |left: usize| {
+                    let options = bincode::DefaultOptions::new().with_fixint_encoding().with_limit(bytes.len() as u64);
+                    let b = Budget::new(left, rates);
+                    let mut d = bincode::Deserializer::from_slice(&bytes, options);
+                    let got = Item::deserialize(B { d: &mut d, b: &b });
+                    let left = b.borrow().remaining;
+                    (got, left)
+                };
+                let (got, left) = decode(1 << 30);
+                assert_eq!(got.unwrap(), item);
+                let used = (1 << 30) - left;
+                // The body's own block is in the charge, at its profile's rate.
+                assert!(used >= body * scale + node, "charged {used}, the body alone is {}", body * scale + node);
+                assert_eq!(decode(used).0.expect("fits exactly"), item);
+                assert!(decode(used - 1).0.is_err(), "one byte short is refused");
+            }
+        }
     }
 
     #[test]

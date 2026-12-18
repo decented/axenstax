@@ -778,7 +778,7 @@ impl PendingCapture {
         });
         let parent_match = detect_parent(&candidate.data, plans).and_then(|(slot, _)| {
             let crate::item::Item::Plan(plan) = &inventory.slot(slot)?.item else { return None };
-            Some(CaptureParent { slot, original: Box::new(*plan.clone()) })
+            Some(CaptureParent { slot, original: plan.clone() })
         });
         Self { candidate, mark_as_derivative: parent_match.is_some(), parent_match }
     }
