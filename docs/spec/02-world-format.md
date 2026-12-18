@@ -4131,6 +4131,17 @@ against the slice before allocating.
     `save_fence::raise` wait for the mark first. The thread doing the save is exempt
     and never waits for the game. Tests: `save_busy_tests.rs` and
     `joiner_stage_tests::a_player_joining_during_a_save_is_admitted_with_what_it_saved`.
+  - **A lock held by a program being started is not a save** (2026-12-18,
+    `save_transaction::lock`). When any thread of the process starts a program, the new
+    process holds a copy of every open file, the save lock's included, until the program
+    begins (the lock file is closed on exec, not at the copy). For that moment the lock
+    looks taken by nobody who is saving, so an open or save that met it was refused with
+    "world save in progress" (seen as a rare failure of the interrupted-save tests under
+    the full parallel test run, where other tests start the test program). Every save and
+    every open now retries a held lock for 250 ms (`STARTING_PROGRAM_GRACE`) before it is
+    refused; a stopping server's last save still waits up to 30 seconds. A genuinely held
+    lock (a console export) is refused after the 250 ms. Test:
+    `save_transaction_tests::a_lock_still_held_by_a_starting_program_does_not_stop_the_next_open_or_save`.
   - **An import never writes into a taken name** (review 2026-10-06). `.axeworld`
     and `.axeprofile` imports name against EVERY entry under the worlds root, not
     the lobby list (which shows only folders with a save to open and hides the

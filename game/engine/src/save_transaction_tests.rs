@@ -570,3 +570,33 @@ fn a_stopping_servers_last_save_waits_for_whoever_is_reading_the_world() {
     let _held = save::try_lock_beside(&save::world_dir("w")).unwrap().expect("let go again");
     assert!(write_as("w", &w, Target::Dedicated).is_err(), "and only that one save waits");
 }
+
+/// Starting a program copies every open file of this process, the save lock's too, into the new process until the
+/// program begins (Spec 02 §8.4). A copy of the lock stands in for it here: starting real programs would hold every
+/// other running test's locks the same way.
+#[test]
+fn a_lock_still_held_by_a_starting_program_does_not_stop_the_next_open_or_save() {
+    let _guard = save::WorldsRootGuard::new("undo-starting-program");
+    let root = save::world_dir("w");
+    let mut w = previous("w");
+    edit(&mut w);
+    CUT.set(Some(Cut::Chunk(1)));
+    let result = write_as("w", &w, Target::Manual);
+    CUT.set(None);
+    assert!(result.unwrap_err().contains("interrupted"));
+    let starting = |held: fs::File| {
+        let copy = held.try_clone().unwrap();
+        drop(held);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(copy);
+        })
+    };
+    let program = starting(save::try_lock_beside(&root).unwrap().expect("nobody is saving"));
+    assert_eq!(loaded("w", Target::Manual).get_block(1, 65, 1), block::STONE, "the interrupted save is undone");
+    program.join().unwrap();
+    let program = starting(save::try_lock_beside(&root).unwrap().expect("nobody is saving"));
+    write_as("w", &w, Target::Manual).expect("saved once the program began");
+    program.join().unwrap();
+    assert_eq!(loaded("w", Target::Manual).get_block(65, 65, 1), block::DIRT, "the edit is in it");
+}

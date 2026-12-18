@@ -393,16 +393,25 @@ fn rollback(root: &Path, journal: &Journal) -> Result<(), String> {
     finish(root, || {})
 }
 
+/// How long a held save lock is retried before the world counts as being saved by someone else. A program that any
+/// thread of this process starts holds a copy of every open file, the save lock's included, from the moment it is
+/// made until it begins running (the lock file is closed on exec, not before), so for that moment the lock is held
+/// by nobody who is saving (Spec 02 §8.4).
+const STARTING_PROGRAM_GRACE: Duration = Duration::from_millis(250);
+
 fn lock(root: &Path) -> Result<fs::File, String> {
-    let until = Instant::now() + LAST_SAVE_WAIT.get();
+    let start = Instant::now();
+    let until = start + LAST_SAVE_WAIT.get().max(STARTING_PROGRAM_GRACE);
     loop {
         if let Some(held) = save::try_lock_beside(root).map_err(|e| err(root, e))? {
             return Ok(held);
         }
-        if Instant::now() >= until {
+        let now = Instant::now();
+        if now >= until {
             return Err(err(root, "world save in progress"));
         }
-        std::thread::sleep(Duration::from_millis(50));
+        let step = if now < start + STARTING_PROGRAM_GRACE { 5 } else { 50 };
+        std::thread::sleep(Duration::from_millis(step).min(until - now));
     }
 }
 
@@ -411,7 +420,8 @@ thread_local! {
 }
 
 /// Run the save a server makes as it stops. Nothing tries that one again later, so on this thread it waits up to half
-/// a minute for whoever holds the world's save lock (the console's export reads the whole world under it).
+/// a minute for whoever holds the world's save lock (the console's export reads the whole world under it). Every other
+/// save and open waits only [`STARTING_PROGRAM_GRACE`].
 pub(crate) fn last_save<T>(save: impl FnOnce() -> T) -> T {
     let before = LAST_SAVE_WAIT.replace(Duration::from_secs(30));
     let saved = save();
