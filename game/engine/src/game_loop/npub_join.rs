@@ -120,7 +120,8 @@ impl<R: Send + 'static> NpubJoins<R> {
     }
 
     /// The attempt under way, if any.
-    pub(crate) fn current(&self) -> Option<u64> {
+    #[cfg(test)]
+    fn current(&self) -> Option<u64> {
         self.current.as_ref().map(|a| a.id)
     }
 
