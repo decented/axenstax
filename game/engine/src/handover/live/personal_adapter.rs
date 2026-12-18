@@ -213,6 +213,34 @@ pub(crate) fn load_or_bootstrap(
     Ok(Some(save))
 }
 
+/// The saved host's entry into a handed-over world (`chunk_stream`'s world entry), once
+/// the proof and the signer are checked. A selected snapshot that already carries the
+/// player wins: its record must be bound to this transfer, and it rewrites the sidecar
+/// (the remote canonical mirror), which also repairs a frozen seed left by an entry
+/// stopped after its snapshot write. Otherwise [`establish_selected_snapshot`].
+pub(crate) fn select_on_open(
+    world: &Path,
+    selected: &Path,
+    key: [u8; 32],
+    proof: &Proof,
+    snapshot: Option<&mut crate::save::WorldSave>,
+) -> Result<JoinerSave, String> {
+    if let Some(local) = snapshot.as_deref().and_then(|save| save.local_personal.as_ref()) {
+        let saved = JoinerSave::decode(&local.0)?;
+        let bound = saved.personal.as_ref().ok_or("selected personal snapshot has no authority binding")?;
+        if bound.binding.imported() != Some(&proof.binding(key)) {
+            return Err("selected personal snapshot belongs to another player or transfer".into());
+        }
+        confirm_durable(&selected.join("world.dat"))?;
+        // This selected primary/autosave owns the local window and
+        // maps together. Refresh its remote canonical mirror only
+        // after complete validation, before exposing gameplay.
+        write(world, key, &saved)?;
+        return Ok(saved);
+    }
+    establish_selected_snapshot(world, selected, key, proof, snapshot)
+}
+
 /// The saved host's first entry into a handed-over world whose selected snapshot has no
 /// player yet (`chunk_stream`'s world entry): its record, from the frozen seed if need be,
 /// goes into `snapshot`, which is written to `selected`'s `world.dat`.
