@@ -378,6 +378,9 @@ pub fn footer_bytes(version: u32) -> [u8; SAVE_FOOTER_LEN] {
 pub fn encode_world_save(save: &WorldSave) -> Result<Vec<u8>, String> {
     let mut out = bincode::serialize(save).map_err(|e| format!("serialize world.dat: {e}"))?;
     out.extend_from_slice(&footer_bytes(SAVE_FORMAT_VERSION));
+    // Near the bound or past it (and only then) say what is large, from these very bytes' record.
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::save_headroom::note_encoded(save, out.len() as u64);
     Ok(out)
 }
 

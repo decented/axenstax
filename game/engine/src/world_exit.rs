@@ -148,6 +148,8 @@ pub(crate) struct SessionSaves {
     pub(crate) too_big_told: Option<web_time::Instant>,
     /// The pause panel retains the last size warning after the toast fades.
     pub(crate) size_notice: Option<crate::save_headroom::Notice>,
+    /// What takes the space, for the sentence after `size_notice`'s text.
+    pub(crate) size_parts: Option<crate::save_headroom::Breakdown>,
 }
 
 impl SessionSaves {
@@ -177,6 +179,7 @@ impl SessionSaves {
         }
         self.too_big_told = None;
         self.size_notice = Notice::committed(bytes, limit());
+        self.size_parts = self.size_notice.and(crate::save_headroom::parts_for(bytes));
         if background
             && let (Some(Notice::Near { left: old, .. }), Some(Notice::Near { left, .. })) = (previous, self.size_notice)
             && (left > 0 || old == 0)
@@ -187,7 +190,7 @@ impl SessionSaves {
             let text = if background { "Autosaved. The world fits again." } else { "Saved. The world fits again." };
             return Some(text.into());
         }
-        self.size_notice.map(Notice::message)
+        self.size_notice.map(|n| n.message_with(self.size_parts))
     }
 
     /// Must "Quit without saving" keep the autosave? Yes after a failed save
@@ -661,12 +664,18 @@ impl crate::GameState {
         if crate::save_headroom::size_refusal(why) {
             let notice = crate::save_headroom::Notice::refused(&self.players);
             self.session_saves.size_notice = Some(notice);
+            self.session_saves.size_parts = crate::save_headroom::parts_for_refusal();
             message.push(' ');
             message.push_str(&notice.advice());
+            if let Some(parts) = self.session_saves.size_parts {
+                message.push(' ');
+                message.push_str(&parts.sentence());
+            }
         } else {
             // A different problem now blocks the retry. Do not leave the
             // previous size advice beside the new error.
             self.session_saves.size_notice = None;
+            self.session_saves.size_parts = None;
         }
         self.toast = Some((
             message,
@@ -794,6 +803,7 @@ impl crate::GameState {
         if should_clear_autosave(save, saved, live, joined, self.session_saves.keeps_autosave()) {
             crate::save::clear_autosave(&self.world_name);
         }
+        let size_parts = self.session_saves.size_parts;
         let size_notice = self.session_saves.size_notice.filter(|notice| {
             matches!(notice, crate::save_headroom::Notice::Near { .. })
                 && (saved || cfg!(target_arch = "wasm32") && save == SaveChoice::Abandon)
@@ -905,7 +915,7 @@ impl crate::GameState {
             let mut menu = crate::menu::MenuState::new();
             // A handover this leave cancelled is said in the lobby, where it
             // is drawn (a toast set in the world never reaches it).
-            menu.notice = handover_notice.or_else(|| size_notice.map(crate::save_headroom::Notice::message));
+            menu.notice = handover_notice.or_else(|| size_notice.map(|n| n.message_with(size_parts)));
             self.mode = crate::GameMode::Menu(Box::new(menu));
         }
         after(self);
