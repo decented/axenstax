@@ -75,6 +75,8 @@ pub(crate) mod rehearsal_timing {
 const PREP: &str = ".save-preparing";
 const UNDO: &str = ".save-undo";
 const MAGIC: &[u8] = b"AXUNDO\x01";
+/// What the preflight allows for the metadata file, which is only encoded once the journal is running.
+const META_ALLOWANCE: u64 = 64 * 1024;
 const MAX_MANIFEST: u64 = 64 * 1024 * 1024;
 /// Sections staged and synced together. Bounds the open files and the space
 /// their temporaries need beside the sections they replace. Below the 256 open
@@ -293,7 +295,11 @@ fn prepare(root: &Path, target: Target, keys: impl Iterator<Item = Key>) -> Resu
     sync(&prep)?;
     #[cfg(test)]
     interrupt(Cut::Pinned)?;
-    save_fence::commit(&pending, || fs::rename(&prep, &pending).map_err(|e| err(&pending, e)))?;
+    save_fence::commit(&pending, || {
+        #[cfg(test)]
+        fsync::tests::maybe_enospc("rename").map_err(|e| err(&pending, e))?;
+        fs::rename(&prep, &pending).map_err(|e| err(&pending, e))
+    })?;
     sync(root)?;
     Ok(journal)
 }
@@ -302,7 +308,11 @@ fn prepare(root: &Path, target: Target, keys: impl Iterator<Item = Key>) -> Resu
 // the decision. Never recursively remove an active rollback directory.
 fn finish(root: &Path, on_visible: impl FnOnce()) -> Result<(), String> {
     let prep = root.join(PREP);
-    save_fence::commit(&prep, || fs::rename(root.join(UNDO), &prep).map_err(|e| err(root, e)))?;
+    save_fence::commit(&prep, || {
+        #[cfg(test)]
+        fsync::tests::maybe_enospc("rename").map_err(|e| err(root, e))?;
+        fs::rename(root.join(UNDO), &prep).map_err(|e| err(root, e))
+    })?;
     on_visible();
     sync(root)?;
     #[cfg(test)]
@@ -547,14 +557,22 @@ pub(crate) fn write(
     // the complete record, including the free-cell and authorship data.
     #[cfg(test)]
     let sections = rehearsal_timing::span("compare sections");
+    let mut need = encoded.len() as u64 + META_ALLOWANCE;
+    for entry in [Entry::Data, Entry::Meta] {
+        need += fs::metadata(entry.path(root, target)).map_or(0, |m| m.len());
+    }
     let writes: Vec<_> = save::chunks_to_write(world, which)
         .filter(|(_, c)| !c.is_empty())
         .chain(keep_air)
         .map(|(key, chunk)| {
             let path = Entry::Chunk(key).path(root, target);
             let bytes = world.chunk_record_bytes(key, chunk);
+            let old_len = fs::metadata(&path).map_or(0, |m| m.len());
             let same =
                 matches!(crate::bounded::read_regular_file(&path, bytes.len() as u64), Ok(Some(old)) if old == bytes);
+            if !same {
+                need += bytes.len() as u64 + old_len;
+            }
             (key, chunk, !same)
         })
         .collect();
@@ -564,6 +582,9 @@ pub(crate) fn write(
         .iter()
         .filter_map(|(key, _, changed)| changed.then_some(*key))
         .chain(deletes.iter().copied());
+    // The free-disk preflight: nothing is created, moved or written above this line that a refusal would
+    // need to undo. Counted: the new record and sections, and the journal's copy of what they replace.
+    crate::save_headroom::check_free_space(root, need)?;
     fs::create_dir_all(&chunks).map_err(|e| err(&chunks, e))?;
     #[cfg(test)]
     let preparing = rehearsal_timing::span("prepare recovery");
@@ -707,6 +728,10 @@ pub(crate) fn write(
 #[cfg(test)]
 #[path = "save_transaction_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "save_transaction_disk_tests.rs"]
+mod disk;
 
 #[cfg(test)]
 #[path = "save_transaction_copy_tests.rs"]

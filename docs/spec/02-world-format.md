@@ -3779,6 +3779,29 @@ against the slice before allocating.
     <reason>. Your last save is safe.` The size refusal is told apart first and keeps its
     own wording. No error code or path appears in the toast; the log keeps the full reason.
 
+    **A full disk** (As built, 2026-12-17; native only). The journal checks the disk before its first
+    destructive step. `save_transaction::write` totals what it is about to write (the encoded `world.dat`,
+    every section that differs from the file on disk, 64 KiB for the metadata) plus the journal's backup of
+    what they replace (the sizes of the old `world.dat`, metadata and those sections, counted as copies
+    although a hard link costs nothing), adds a 1 MiB margin and compares that with the free space the
+    filesystem reports to a normal user (`save_headroom::check_free_space`, `statvfs` through `libc` on
+    unix). Short: the save is refused with "No space left on device: ... Nothing was written", which is told
+    as the disk-full message above, and nothing on disk changes (it runs after the size guard and before the
+    undo folder, the section folder and every write; the lint
+    `the_free_disk_preflight_runs_before_the_journal_starts` pins the order). A probe that cannot be read, and
+    any platform without one (a BRIDGE: only unix reads it now), lets the save go ahead: the preflight never
+    blocks on a probe error. The test seam is `save_headroom::with_free_bytes` (per thread, like the size
+    cap). It is an estimate: a disk can still fill during the save, which is what the next paragraph covers.
+
+    **A full disk inside the save** (tests only, `save_transaction_disk_tests.rs`). `fsync::tests::inject_enospc`
+    fails the nth write boundary a save reaches with the operating system's own ENOSPC: every file create,
+    write, batched sync and the renames that publish the undo folder, a staged file and the commit. For each
+    of manual, superseding, autosave and dedicated saves, and for every boundary in turn, the test asserts the
+    error reads as a full disk, the world folder (last save, autosave, folders) is byte for byte as it was
+    (after the open-time recovery for the one boundary that can leave the journal behind, the final rename),
+    no temporary file or undo folder remains, and a retry with room commits the new generation once. No
+    boundary lost data; none needed a fix.
+
     **Warning and recovery.** A successful local save at 90% or more of
     the reader's limit shows the remaining space and recommends saving
     after small changes. It shows bytes below one MiB and rounds larger

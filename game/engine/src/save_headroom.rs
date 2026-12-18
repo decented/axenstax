@@ -40,6 +40,82 @@ pub(crate) fn size_refusal(why: &str) -> bool {
     }
 }
 
+/// What a save leaves free on top of the bytes it counts: temporary names, directory blocks and a little for
+/// whatever else is writing to the same disk.
+#[cfg(not(target_arch = "wasm32"))]
+const FREE_MARGIN: u64 = MIB;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    /// `Some(x)` makes [`free_bytes`] answer `x` on this thread (`None` inside: the probe failed).
+    static FREE_FOR_TESTS: std::cell::Cell<Option<Option<u64>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Test hook: run `body` with the free space the save sees fixed at `free` on this thread
+/// (`None`: the probe fails), so a test can fill a disk without filling one.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn with_free_bytes<T>(free: Option<u64>, body: impl FnOnce() -> T) -> T {
+    struct Reset(Option<Option<u64>>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            FREE_FOR_TESTS.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(FREE_FOR_TESTS.with(|c| c.replace(Some(free))));
+    body()
+}
+
+/// Bytes a normal user can still write on the filesystem holding `path`, or `None` when that cannot be read.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn free_bytes(path: &std::path::Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(fixed) = FREE_FOR_TESTS.with(|c| c.get()) {
+        return fixed;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        // SAFETY: `c_path` is a valid NUL-terminated string that outlives the call, and `stats` is a plain
+        // C struct the call fills in; it is read only when the call reports success.
+        let stats = unsafe {
+            let mut stats: libc::statvfs = std::mem::zeroed();
+            if libc::statvfs(c_path.as_ptr(), &mut stats) != 0 {
+                return None;
+            }
+            stats
+        };
+        // The field types differ by platform (u32 on some, u64 on Linux), so the conversion is not useless everywhere.
+        #[allow(clippy::useless_conversion)]
+        let free = u64::from(stats.f_bavail).saturating_mul(u64::from(stats.f_frsize));
+        Some(free)
+    }
+    #[cfg(not(unix))]
+    {
+        // BRIDGE: a free-space probe for this platform: replace when a save is seen to fail here for want of room.
+        let _ = path;
+        None
+    }
+}
+
+/// The free-disk preflight (Spec 02 §8.4): refuse a save, before it changes anything, when the disk holding
+/// `dir` has less free than the `need` bytes it is about to write and back up, plus a small margin. A probe
+/// that cannot be read never blocks a save. The refusal reads as the operating system's own "No space left on
+/// device", so it is told as a full disk ([`crate::save_failure::Cause::DiskFull`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn check_free_space(dir: &std::path::Path, need: u64) -> Result<(), String> {
+    let Some(free) = free_bytes(dir) else { return Ok(()) };
+    let need = need.saturating_add(FREE_MARGIN);
+    if free >= need {
+        return Ok(());
+    }
+    Err(format!(
+        "No space left on device: {} is free where the world is saved and this save needs {}. Nothing was written",
+        amount(free),
+        amount(need)
+    ))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Notice {
     Near {
@@ -183,5 +259,25 @@ mod tests {
             assert_eq!(Notice::committed(cap + 1, cap), None);
         }
         assert_eq!(amount(2 * MIB - 1), "1.9 MiB");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_free_space_check_counts_the_margin_and_never_blocks_on_a_failed_probe() {
+        let dir = std::path::Path::new(".");
+        let need = 10 * MIB;
+        assert!(with_free_bytes(Some(need + FREE_MARGIN), || check_free_space(dir, need)).is_ok());
+        let why = with_free_bytes(Some(need + FREE_MARGIN - 1), || check_free_space(dir, need)).unwrap_err();
+        assert!(why.starts_with("No space left on device"), "{why}");
+        assert_eq!(crate::save_failure::Cause::of(&why), crate::save_failure::Cause::DiskFull);
+        assert!(with_free_bytes(None, || check_free_space(dir, u64::MAX)).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_real_probe_reads_this_disk() {
+        let dir = std::env::temp_dir();
+        assert!(free_bytes(&dir).is_some());
+        assert!(free_bytes(std::path::Path::new("/no/such/place/here")).is_none());
     }
 }
