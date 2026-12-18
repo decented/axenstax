@@ -12601,7 +12601,14 @@ impl super::GameState {
             #[cfg(target_arch = "wasm32")]
             let display_name = self.world_name.clone();
             let display_name = crate::menu::pause_world_line(&display_name, joined_seat);
-            let size_notice = self.session_saves.size_notice.map(|notice| notice.pause_message(&self.players));
+            let size_notice = self.session_saves.size_notice.map(|notice| {
+                let mut text = notice.pause_message(&self.players);
+                if let Some(parts) = self.session_saves.size_parts {
+                    text.push(' ');
+                    text.push_str(&parts.sentence());
+                }
+                text
+            });
             let mut raw_input = self.renderer.egui.begin_frame(self.window.winit());
             let panel = self.skin_panel.open || self.settings_panel.open || self.play_timing.route.open;
             if unplugged_in_play {

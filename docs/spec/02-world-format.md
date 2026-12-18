@@ -3780,6 +3780,21 @@ against the slice before allocating.
     left. The figure describes the last completed save. A single large
     change can cross the limit before any warning.
 
+    **What is taking the space** (native only). When a save is at 90% of the bound or more,
+    or is refused as too big, the notice adds one sentence after its existing ones, naming the
+    two largest parts in plain words with sizes in MB ("Most of it is chests and other
+    containers (12 MB) and Plans (9.5 MB)."; "Most of it" only when those two are at least half
+    the file, otherwise "The biggest parts are"). It states sizes and tells the player to
+    remove nothing in particular. `save_format::encode_world_save` is the one encoder; after
+    encoding, `save_headroom::note_encoded` returns at once below 90% of the bound. Only at or
+    above it does it measure each `WorldSave` field's encoded length (`bincode::serialized_size`,
+    a size walk, no allocation, no decode), group the fields into plain parts (`Part`) with
+    what no listed field covers counted as "other world records", and keep the result with the
+    byte length it describes. The notice (`committed_size`, `show_save_failed`, the pause panel
+    and the lobby notice after leaving) reads it back only for a save of exactly that length.
+    Chunks are separate files and are not part of `world.dat`, so they never appear here. The
+    web archive path shows no sentence. Tests: `save_headroom::breakdown_tests`.
+
     - On desktop and Android the native writer counts the exact encoded
       `world.dat`, including its footer, at the existing pre-commit hook.
       Only a successful commit, including hosted player records, publishes
