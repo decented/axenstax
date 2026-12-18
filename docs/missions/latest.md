@@ -1,8 +1,8 @@
-# Axe'n'Stax playtest missions for build 0.7.0
+# Axe'n'Stax playtest missions for build 0.7.2
 
 ## A broken bridge, a gift of water and a room full of ideas
 
-**While the tester gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.7.0** at the foot of **Esc → Settings** (it reads **AxeNStax v0.7.0**), on every computer that plays. **0.7.0 can't play with 0.5.5 or anything older.** It does play with 0.6.0, 0.6.1 and 0.6.2, but update every computer, phone and server so they all have the fixes.
+**While the tester gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.7.2** at the foot of **Esc → Settings** (it reads **AxeNStax v0.7.2**), on every computer that plays. **0.7.2 can't play with 0.5.5 or anything older.** It does play with 0.6.0 to 0.6.2, 0.7.0 and 0.7.1, but update every computer, phone and server so they all have the fixes.
 
 **The tester's on-camera handoff** can sound like this: "Hey, I'm here with my co-adventurer, Chatty. We're exploring the world of AxeNStax. Chatty, what have you got in store for us today?"
 
@@ -325,5 +325,5 @@ Anything broken:
 
 ## Links
 
-- This mission text covers build 0.7.0. The public missions page can be on a different build.
+- This mission text covers build 0.7.2. The public missions page can be on a different build.
 - Player guide: https://github.com/decented/axenstax/tree/main/docs/player-guide (the start: `millrace-crossing.md`; places: `places.md`; Great Works, the Aqueduct and the Library: `great-works.md`; worlds that stay on: `keeps.md`; controllers: `controls.md`).

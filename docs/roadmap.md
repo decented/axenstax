@@ -1,8 +1,8 @@
 # Axe'n'Stax Roadmap
 
-*16 December 2026 · 0.7.0 · Protocol 121 · Save format 91*
+*18 December 2026 · 0.7.2 · Protocol 121 · Save format 91*
 
-The milestones describe the destination. The [current build](#where-we-are) lists what players can use. Build 0.7.0 uses protocol 121, like 0.6.0, 0.6.1 and 0.6.2. Update every player, host and server together: 0.5.5 and older cannot join, and 0.5.5 cannot open a world that 0.6.0 has saved. Keep a private backup before upgrading. See [published downloads](https://github.com/decented/axenstax/releases/latest).
+The milestones describe the destination. The [current build](#where-we-are) lists what players can use. Build 0.7.2 uses protocol 121, like 0.6.0 to 0.6.2, 0.7.0 and 0.7.1. Update every player, host and server together: 0.5.5 and older cannot join, and 0.5.5 cannot open a world that 0.6.0 has saved. Keep a private backup before upgrading. See [published downloads](https://github.com/decented/axenstax/releases/latest).
 
 ## The AAA destination
 
@@ -113,6 +113,14 @@ Axe'n'Stax is an open-source voxel sandbox with a custom Rust engine, client and
 - **Web** at play.axenstax.com is an anonymous local taster. Worlds live in the browser and can be transferred to desktop. No login, multiplayer, cloud save or feedback channel.
 - **Native** includes offline play, split-screen, Signet, LAN, direct play by contact, player-hosted railway journeys and a separate dedicated server. Linux has an AppImage update path. Treat Windows, macOS and Android distribution as separate release checks. Android has touch and phone sign-in work in source. Gamepad support exists and still needs a feel pass.
 - **Compatibility** matters for a long-lived world. Use matched versions for multiplayer, keep a private backup before upgrades and check reopening on the target version before retiring the previous copy.
+
+### What changed in 0.7.2
+
+Joining a server by its owner's key shows a Connecting window with Cancel instead of holding the screen. A failed save says why and what to try, and a world near its size limit names what takes the space. Very large worlds use far less memory. See the [release notes](reviews/2026-12-18-release-0.7.2.md).
+
+### What changed in 0.7.1
+
+A security release: the fixes from two independent reviews of the game, its servers and its websites. Riding on through a friend's arch now asks first. See the [release notes](reviews/2026-12-17-release-0.7.1.md).
 
 ### What changed in 0.7.0
 
