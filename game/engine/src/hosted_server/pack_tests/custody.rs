@@ -39,7 +39,7 @@ impl Drawing {
             PlanData::marker_placeholder(marker(&self.0), self.0.develop_state.is_developed())
         };
         ItemStack {
-            item: Item::Plan(plan),
+            item: Item::Plan(Box::new(plan)),
             count: 1,
         }
     }

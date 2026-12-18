@@ -1335,7 +1335,7 @@ fn developed_plan(name: &str) -> crate::plan::PlanData {
 /// The server's stand-in for `plan`.
 fn placeholder_of(plan: &crate::plan::PlanData) -> Item {
     let developed = plan.develop_state == crate::plan::DevelopState::Developed;
-    Item::Plan(crate::plan::PlanData::marker_placeholder(crate::plan::marker(plan), developed))
+    Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(crate::plan::marker(plan), developed)))
 }
 
 /// Does `slot` of `inv` hold `plan` (a real Plan or its placeholder, by
@@ -1392,8 +1392,8 @@ fn a_joiners_hung_print_takes_its_plan_by_marker() {
     let wall = [ABOVE[0] + 1, ABOVE[1], ABOVE[2]];
     rig.set(wall, block::STONE);
     let (hung, kept) = (developed_plan("Hung"), developed_plan("Kept"));
-    rig.c.inv.set_slot(0, Some(ItemStack { item: Item::Plan(hung.clone()), count: 1 }));
-    rig.c.inv.set_slot(1, Some(ItemStack { item: Item::Plan(kept.clone()), count: 1 }));
+    rig.c.inv.set_slot(0, Some(ItemStack { item: Item::Plan(Box::new(hung.clone())), count: 1 }));
+    rig.c.inv.set_slot(1, Some(ItemStack { item: Item::Plan(Box::new(kept.clone())), count: 1 }));
     rig.sp().inventory.set_slot(0, Some(ItemStack { item: placeholder_of(&kept), count: 1 }));
     rig.sp().inventory.set_slot(1, Some(ItemStack { item: placeholder_of(&hung), count: 1 }));
     rig.use_at(UseKind::HangPrint, ABOVE, block::CYANOTYPE_PRINT, 0);
@@ -1417,13 +1417,13 @@ fn a_refused_hang_gives_the_plan_back_and_the_copy_keeps_its_placeholder() {
     rig.set([ABOVE[0] + 1, ABOVE[1], ABOVE[2]], block::STONE);
     foreign_plot(&mut rig, ABOVE);
     let plan = developed_plan("Refused");
-    rig.c.inv.set_slot(0, Some(ItemStack { item: Item::Plan(plan.clone()), count: 1 }));
+    rig.c.inv.set_slot(0, Some(ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 }));
     rig.sp().inventory.set_slot(0, Some(ItemStack { item: placeholder_of(&plan), count: 1 }));
     rig.use_at(UseKind::HangPrint, ABOVE, block::CYANOTYPE_PRINT, 0);
     rig.tick();
     assert_eq!(rig.block(ABOVE), block::AIR, "never hung on the server");
     assert_eq!(rig.c.undone, 1, "undone from the client's own record");
-    assert_eq!(rig.c.inv.slot(0).map(|s| s.item.clone()), Some(Item::Plan(plan.clone())), "the real Plan is back");
+    assert_eq!(rig.c.inv.slot(0).map(|s| s.item.clone()), Some(Item::Plan(Box::new(plan.clone()))), "the real Plan is back");
     assert!(holds_plan(&rig.hs.server.players[rig.c.slot].inventory, 0, &plan), "the copy kept its placeholder");
     let (client, server) = rig.digests();
     assert_eq!(server, client);
@@ -1473,7 +1473,7 @@ fn a_latent_plans_hang_is_tallied_and_still_applied() {
         develop_state: crate::plan::DevelopState::Latent { exposure_ticks: 0 },
         ..developed_plan("Latent")
     };
-    rig.c.inv.set_slot(0, Some(ItemStack { item: Item::Plan(latent.clone()), count: 1 }));
+    rig.c.inv.set_slot(0, Some(ItemStack { item: Item::Plan(Box::new(latent.clone())), count: 1 }));
     rig.sp().inventory.set_slot(0, Some(ItemStack { item: placeholder_of(&latent), count: 1 }));
     rig.use_at(UseKind::HangPrint, ABOVE, block::CYANOTYPE_PRINT, 0);
     assert_eq!(rig.block(ABOVE), block::CYANOTYPE_PRINT, "log-only: applied");
@@ -1499,7 +1499,7 @@ fn a_joiners_art_capture_lands_its_marker_where_the_client_did_and_moves_in_lock
     };
     // The client's art-capture arm: add the Plan, then take the paper.
     let paper = rig.c.inv.hotbar_slot(0).cloned().map(|s| ItemStack { count: 1, ..s });
-    assert!(rig.c.inv.add_item(ItemStack { item: Item::Plan(art.clone()), count: 1 }).is_none());
+    assert!(rig.c.inv.add_item(ItemStack { item: Item::Plan(Box::new(art.clone())), count: 1 }).is_none());
     assert!(rig.c.inv.take_one_from_hotbar(0).is_some());
     assert!(holds_plan(&rig.c.inv, 2, &art) && rig.c.inv.slot(0).is_none());
     rig.send_action(protocol::ItemAction::PlanMinted {
@@ -1563,7 +1563,7 @@ fn a_joiners_art_capture_paid_from_the_off_hand_takes_the_off_hand_paper_on_both
         rig.sp().offhand = client_off.clone();
         // The client's art-capture arm, by `hand`: add the Plan, then take the paper.
         let paper = client_off.clone().map(|s| ItemStack { count: 1, ..s });
-        assert!(rig.c.inv.add_item(ItemStack { item: Item::Plan(art.clone()), count: 1 }).is_none());
+        assert!(rig.c.inv.add_item(ItemStack { item: Item::Plan(Box::new(art.clone())), count: 1 }).is_none());
         assert!(crate::inventory::take_one_cell(&mut client_off).is_some());
         rig.send_action_with(
             protocol::ItemAction::PlanMinted {
@@ -1605,7 +1605,7 @@ fn a_joiners_capture_commit_lands_its_marker_and_a_short_mint_is_counted() {
     let mut rig = Rig::dedicated("commit-mint");
     rig.give(0, Item::Block(block::STONE), 5);
     let house = developed_plan("House");
-    assert!(rig.c.inv.add_item(ItemStack { item: Item::Plan(house.clone()), count: 1 }).is_none());
+    assert!(rig.c.inv.add_item(ItemStack { item: Item::Plan(Box::new(house.clone())), count: 1 }).is_none());
     rig.send_action(protocol::ItemAction::PlanMinted {
         source: crate::plan_mint::MintSource::CaptureCommit.to_wire(),
         x: FLOOR[0],

@@ -1094,7 +1094,7 @@ mod tests {
         real.sign("T", Some(&[1; 32])).unwrap();
         let d = |b: crate::book::BookData| {
             let mut inv = Inventory::new();
-            inv.set_slot(0, Some(ItemStack { item: Item::Book(b), count: 1 }));
+            inv.set_slot(0, Some(ItemStack { item: Item::Book(Box::new(b)), count: 1 }));
             digest_parts(&inv, &[None, None, None, None], &None, &None, &CraftGrid::default(), Station::Player)
         };
         assert_eq!(d(real), d(crate::book::BookData::stand_in(true)));
@@ -2087,11 +2087,11 @@ mod tests {
         // marker placeholder digests exactly like it.
         let mut p = Win::new();
         let hut = crate::satoshi::starter_hut_plan();
-        p.inv.set_slot(3, Some(ItemStack { item: Item::Plan(hut.clone()), count: 1 }));
+        p.inv.set_slot(3, Some(ItemStack { item: Item::Plan(Box::new(hut.clone())), count: 1 }));
         assert_ne!(p.digest(), Win::new().digest());
         let mut q = Win::new();
         let placeholder = crate::plan::PlanData::marker_placeholder(crate::plan::marker(&hut), true);
-        q.inv.set_slot(3, Some(ItemStack { item: Item::Plan(placeholder), count: 1 }));
+        q.inv.set_slot(3, Some(ItemStack { item: Item::Plan(Box::new(placeholder)), count: 1 }));
         assert_eq!(q.digest(), p.digest());
     }
 

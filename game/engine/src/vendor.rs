@@ -995,7 +995,7 @@ mod tests {
 
     fn plan_stack() -> ItemStack {
         ItemStack {
-            item: Item::Plan(crate::plan::PlanData::debug_3x3_stone()),
+            item: Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())),
             count: 1,
         }
     }
@@ -1003,7 +1003,7 @@ mod tests {
     fn licence_plan_stack() -> ItemStack {
         let mut p = crate::plan::PlanData::debug_3x3_stone();
         p.is_master = false;
-        ItemStack { item: Item::Plan(p), count: 1 }
+        ItemStack { item: Item::Plan(Box::new(p)), count: 1 }
     }
 
     #[test]

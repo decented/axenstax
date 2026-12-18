@@ -46,7 +46,7 @@ fn game_harness_plan_study_belongs_to_one_seat_and_back_visits_inspect_first() {
             p.inventory.set_slot(
                 slot,
                 Some(ItemStack {
-                    item: Item::Plan(plan),
+                    item: Item::Plan(Box::new(plan)),
                     count: 1,
                 }),
             );

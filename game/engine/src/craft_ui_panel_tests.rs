@@ -325,7 +325,7 @@ fn plan_study_touch_switches_partners_and_layers_and_back_only_closes_one_page()
     raised.cells[0].ry = 1;
     let mut bag = Inventory::new();
     for (slot, plan) in [(2, left.clone()), (10, raised), (35, left.clone())] {
-        bag.set_slot(slot, Some(ItemStack { item: Item::Plan(plan), count: 1 }));
+        bag.set_slot(slot, Some(ItemStack { item: Item::Plan(Box::new(plan)), count: 1 }));
     }
     for (size, ppp) in SCREENS {
         let mut draft = None;
@@ -370,7 +370,7 @@ fn touch_capture_can_study_a_variation_before_deciding_without_altering_either_p
     sketch.height = 2;
     sketch.cells[3].ry = 1;
     let mut inventory = crate::inventory::Inventory::new();
-    inventory.set_slot(5, Some(ItemStack { item: Item::Plan(master.clone()), count: 1 }));
+    inventory.set_slot(5, Some(ItemStack { item: Item::Plan(Box::new(master.clone())), count: 1 }));
 
     for (size, ppp) in SCREENS {
         let candidate = PlanCaptureCandidate { data: sketch.clone(), tile_positions: vec![(4, 7, 9)] };

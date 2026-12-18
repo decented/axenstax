@@ -14133,7 +14133,7 @@ impl super::GameState {
                     .inventory
                     .slot(ghost.plan_hotbar_slot)
                     .and_then(|s| match &s.item {
-                        crate::item::Item::Plan(p) => Some(p.clone()),
+                        crate::item::Item::Plan(p) => Some((**p).clone()),
                         _ => None,
                     });
                 if let Some(plan) = plan_opt {
@@ -17135,7 +17135,7 @@ impl super::GameState {
                 let hot = self.players[pidx].hotbar_slot;
                 let plan_held = self.players[pidx].held_for_use(hand)
                     .and_then(|s| match &s.item {
-                        crate::item::Item::Plan(p) => Some(p.clone()),
+                        crate::item::Item::Plan(p) => Some((**p).clone()),
                         _ => None,
                     });
                 if let Some(plan) = plan_held
@@ -17183,7 +17183,7 @@ impl super::GameState {
                                             );
                                             self.note_local_author(pidx, [place.0, place.1, place.2], false);
                                             let _ = self.players[pidx].take_one_for(hand);
-                                            let spent = Some(crate::item::Item::Plan(plan.clone()));
+                                            let spent = Some(crate::item::Item::Plan(Box::new(plan.clone())));
                                             self.push_use_edit_costing(cell, crate::block::CYANOTYPE_PRINT, tag, spent, None, 0);
                                             self.rebuild_chunk_at(place.0, place.1, place.2);
                                             self.audio.play_place();
@@ -17553,7 +17553,7 @@ impl super::GameState {
                         }
                         if let Some(data) = self.world.latent_print_at(pos_key).cloned() {
                             let stack = crate::item::ItemStack {
-                                item: crate::item::Item::Plan(data.plan_data),
+                                item: crate::item::Item::Plan(Box::new(data.plan_data)),
                                 count: 1,
                             };
                             let inserted = self.players[pidx].inventory.add_item(stack).is_none();
@@ -19133,7 +19133,7 @@ impl super::GameState {
                                 // The Plan the server is told of (by marker).
                                 let minted = joined.then(|| crate::inventory::plan_to_wire(&candidate.data));
                                 let plan_stack = crate::item::ItemStack {
-                                    item: crate::item::Item::Plan(candidate.data.clone()),
+                                    item: crate::item::Item::Plan(Box::new(candidate.data.clone())),
                                     count: 1,
                                 };
                                 // C3c-3a — a paper a request in flight claims
@@ -23788,7 +23788,7 @@ impl super::GameState {
                     .inventory
                     .slot(inspect_slot)
                     .and_then(|s| match &s.item {
-                        crate::item::Item::Plan(pd) => Some(pd.clone()),
+                        crate::item::Item::Plan(pd) => Some((**pd).clone()),
                         _ => None,
                     });
                 if let Some(plan) = plan_data {

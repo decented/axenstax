@@ -1022,9 +1022,9 @@ pub struct DebtApplied {
 /// For the server's MODEL of that mirror only — never the real container.
 pub fn strip_plan_body(stack: &mut Option<ItemStack>) {
     match stack {
-        Some(ItemStack { item: Item::Plan(body), .. }) => *body = crate::plan::PlanData::placeholder(),
+        Some(ItemStack { item: Item::Plan(body), .. }) => **body = crate::plan::PlanData::placeholder(),
         // Tier 3 books: the stand-in a joiner's mirror holds (its pages never cross the wire).
-        Some(ItemStack { item: Item::Book(body), .. }) => *body = crate::book::BookData::stand_in(body.is_signed()),
+        Some(ItemStack { item: Item::Book(body), .. }) => **body = crate::book::BookData::stand_in(body.is_signed()),
         _ => {}
     }
 }
@@ -1392,7 +1392,7 @@ mod tests {
     }
 
     fn plan() -> ItemStack {
-        ItemStack { item: Item::Plan(crate::plan::PlanData::debug_3x3_stone()), count: 1 }
+        ItemStack { item: Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())), count: 1 }
     }
 
     #[test]
@@ -1520,7 +1520,7 @@ mod tests {
         let mut book = crate::book::BookData::blank();
         book.write_page(0, "secret map", Some(&[3; 32])).unwrap();
         book.sign("Map", Some(&[3; 32])).unwrap();
-        let stack = || ItemStack { item: Item::Book(book.clone()), count: 1 };
+        let stack = || ItemStack { item: Item::Book(Box::new(book.clone())), count: 1 };
         let mut w = Win::new();
         w.inv.set_slot(0, Some(stack()));
         assert_eq!(w.chest(ContainerClick::Deposit { slot: 0, all: true }, true).result, ClickResult::PlanStays);
@@ -1533,7 +1533,7 @@ mod tests {
         assert_eq!(w.chest(ContainerClick::Withdraw { slot: 3, all: true }, false).result, ClickResult::Done, "a host moves it");
         let mut modelled = Some(stack());
         strip_plan_body(&mut modelled);
-        assert_eq!(modelled.unwrap().item, Item::Book(crate::book::BookData::stand_in(true)));
+        assert_eq!(modelled.unwrap().item, Item::Book(Box::new(crate::book::BookData::stand_in(true))));
     }
 
     fn put_ok(w: &Win) -> bool {

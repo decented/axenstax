@@ -1871,7 +1871,7 @@ mod tests {
         let b = PlanData { develop_state: DevelopState::Latent { exposure_ticks: 0 }, ..a.clone() };
         let (ma, mb) = (marker(&a), marker(&b));
         assert_ne!(ma, mb);
-        let placeholder = |m, developed| Item::Plan(PlanData::marker_placeholder(m, developed));
+        let placeholder = |m, developed| Item::Plan(Box::new(PlanData::marker_placeholder(m, developed)));
         let mut inv = Inventory::new();
         inv.set_slot(0, Some(ItemStack { item: placeholder(mb, false), count: 1 }));
         inv.set_slot(5, Some(ItemStack { item: placeholder(ma, true), count: 1 }));
@@ -1880,10 +1880,10 @@ mod tests {
         assert!(inv.slot(5).is_none(), "A went");
         assert_eq!(inv.slot(0).map(|s| s.item.clone()), Some(placeholder(mb, false)), "B stayed");
         // A real Plan claim matches its placeholder too (by marker).
-        assert_eq!(take_owed(&mut inv, 3, &Item::Plan(b.clone()), 1), 1);
+        assert_eq!(take_owed(&mut inv, 3, &Item::Plan(Box::new(b.clone())), 1), 1);
         assert!(inv.slot(0).is_none());
-        assert_eq!(take_owed(&mut inv, 0, &Item::Plan(b), 1), 0, "none left");
-        assert!(same_item(&placeholder(ma, true), &Item::Plan(a)));
+        assert_eq!(take_owed(&mut inv, 0, &Item::Plan(Box::new(b)), 1), 0, "none left");
+        assert!(same_item(&placeholder(ma, true), &Item::Plan(Box::new(a))));
     }
 
     /// C3c-2-fix (L4) — every recorder asks first. With the ledger full of

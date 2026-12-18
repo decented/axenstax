@@ -361,7 +361,7 @@ fn pt1124_visual_shots() {
         (
             "plan",
             ItemStack {
-                item: crate::item::Item::Plan(crate::plan::PlanData::debug_3x3_stone()),
+                item: crate::item::Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())),
                 count: 1,
             },
         ),

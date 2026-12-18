@@ -125,7 +125,7 @@ pub fn draw_ready_made(seat: Seat<'_>, plan: &PlanData) -> Result<(), DrawRefusa
         let at = crate::plan_copy::paper_at(slot).ok_or(DrawRefusal::NoPaper)?;
         crate::plan_copy::debit(slot, at);
     }
-    let left = slot.inventory.add_item(ItemStack { item: Item::Plan(plan.clone()), count: 1 });
+    let left = slot.inventory.add_item(ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 });
     debug_assert!(left.is_none(), "room was judged before payment");
     Ok(())
 }
@@ -172,7 +172,7 @@ pub fn hold_admitted(
     }
     let recorded = crate::plan_file::record(world, admitted);
     debug_assert_eq!(recorded, held, "the Plan recorded is the Plan stored");
-    let left = slot.inventory.add_item(ItemStack { item: Item::Plan(held.clone()), count: 1 });
+    let left = slot.inventory.add_item(ItemStack { item: Item::Plan(Box::new(held.clone())), count: 1 });
     debug_assert!(left.is_none(), "room was judged before payment");
     crate::folio::record(root, owner, crate::folio::entry_for(&held, held.mark, &world.plan_tables));
     Ok(held)

@@ -683,10 +683,10 @@ fn want(e: &Expect) -> Item {
         Expect::Variant(m, s) => Item::Block(building_variants::id_of(*m, *s).expect("variant id")),
         Expect::Tool(t, m) => Item::Tool(Tool::new(*t, *m)),
         Expect::Material(m) => Item::Material(*m),
-        Expect::DebugPlan => Item::Plan(crate::plan::PlanData::debug_3x3_stone()),
-        Expect::HutPlan => Item::Plan(crate::plan::PlanData::small_hut()),
-        Expect::StationPlan => Item::Plan(crate::station_plan::railway_station_plan()),
-        Expect::BookAndQuill => Item::Book(crate::book::BookData::blank()),
+        Expect::DebugPlan => Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())),
+        Expect::HutPlan => Item::Plan(Box::new(crate::plan::PlanData::small_hut())),
+        Expect::StationPlan => Item::Plan(Box::new(crate::station_plan::railway_station_plan())),
+        Expect::BookAndQuill => Item::Book(Box::new(crate::book::BookData::blank())),
     }
 }
 

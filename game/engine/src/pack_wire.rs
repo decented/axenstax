@@ -192,7 +192,7 @@ mod tests {
         let mut pack = crate::chest::ChestData::new();
         let body = crate::plan::PlanData::debug_3x3_stone();
         let marker = crate::plan::marker(&body);
-        pack.slots[8] = Some(crate::item::ItemStack { item: crate::item::Item::Plan(body), count: 1 });
+        pack.slots[8] = Some(crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(body)), count: 1 });
         let result = PackResult { actor_respawns: 0, action: header(), fate: ActionFate::Accepted, note: PackNote::Done, window_event: 7, window: PackWindow::capture(&window, &debt, &registry).unwrap(), view: Some(PackView::capture(ContainerTarget::Entity(9), 1, 2, &pack).unwrap()) };
         let decoded = PackResult::decode(&result.encode().unwrap()).unwrap();
         assert_eq!(decoded, result);

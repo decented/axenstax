@@ -4220,7 +4220,7 @@ mod tests {
     fn latent_plan() -> crate::item::ItemStack {
         let mut data = crate::plan::PlanData::debug_3x3_stone();
         data.develop_state = crate::plan::DevelopState::Latent { exposure_ticks: 0 };
-        crate::item::ItemStack { item: crate::item::Item::Plan(data), count: 1 }
+        crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(data)), count: 1 }
     }
 
     /// C3c-3r (decision 1) — Q on a held Plan while joined: the Plan stays in
@@ -4231,7 +4231,7 @@ mod tests {
     fn game_harness_a_joiners_plan_is_not_dropped() {
         isolate_saves();
         let (mut hg, mut server, slot) = joined_window_client("plan-q");
-        let plan = crate::item::ItemStack { item: crate::item::Item::Plan(crate::plan::PlanData::debug_3x3_stone()), count: 1 };
+        let plan = crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())), count: 1 };
         hg.state.players[0].inventory.set_slot(0, Some(plan.clone()));
         hg.state.players[0].hotbar_slot = 0;
         harness_step(&mut server, &mut hg);
@@ -4671,7 +4671,7 @@ mod tests {
     /// C3c-3a — the Plan in `slot` of `inv`, if one is there.
     fn plan_in(inv: &crate::inventory::Inventory, slot: usize) -> Option<crate::plan::PlanData> {
         match inv.slot(slot).map(|s| &s.item) {
-            Some(crate::item::Item::Plan(p)) => Some(p.clone()),
+            Some(crate::item::Item::Plan(p)) => Some(*p.clone()),
             _ => None,
         }
     }
@@ -4815,10 +4815,10 @@ mod tests {
         let feet = clear_pad(&mut hg, Some(&mut server));
         let hung = PlanData { name: "Hung".to_string(), ..PlanData::debug_3x3_stone() };
         let kept = PlanData { name: "Kept".to_string(), ..PlanData::debug_3x3_stone() };
-        let placeholder = |p: &PlanData| Item::Plan(PlanData::marker_placeholder(crate::plan::marker(p), true));
+        let placeholder = |p: &PlanData| Item::Plan(Box::new(PlanData::marker_placeholder(crate::plan::marker(p), true)));
         let one = |item: Item| Some(ItemStack { item, count: 1 });
-        hg.state.players[0].inventory.set_slot(0, one(Item::Plan(hung.clone())));
-        hg.state.players[0].inventory.set_slot(1, one(Item::Plan(kept.clone())));
+        hg.state.players[0].inventory.set_slot(0, one(Item::Plan(Box::new(hung.clone()))));
+        hg.state.players[0].inventory.set_slot(1, one(Item::Plan(Box::new(kept.clone()))));
         server.server.players[slot].inventory.set_slot(0, one(placeholder(&kept)));
         server.server.players[slot].inventory.set_slot(1, one(placeholder(&hung)));
         hg.state.players[0].hotbar_slot = 0;
@@ -4982,9 +4982,9 @@ mod tests {
             hg.state.players[0].inventory.set_slot(k, Some(stone.clone()));
             server.server.players[slot].inventory.set_slot(k, Some(stone.clone()));
         }
-        hg.state.players[0].inventory.set_slot(0, Some(ItemStack { item: Item::Plan(plan.clone()), count: 1 }));
+        hg.state.players[0].inventory.set_slot(0, Some(ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 }));
         server.server.players[slot].inventory.set_slot(0, Some(ItemStack {
-            item: Item::Plan(PlanData::marker_placeholder(crate::plan::marker(&plan), true)), count: 1 }));
+            item: Item::Plan(Box::new(PlanData::marker_placeholder(crate::plan::marker(&plan), true))), count: 1 }));
         hg.state.players[0].hotbar_slot = 0;
         let wall = wall_ahead(&mut hg, &mut server, feet);
         foreign_plot_on_server(&mut server, wall);
@@ -5002,7 +5002,7 @@ mod tests {
         }
         assert!(found, "the actual refusal returned the full Plan onto the cursor");
         let cursor = hg.state.players[0].crafting_ui.cursor_item.as_ref().unwrap();
-        assert_eq!(cursor, &ItemStack { item: Item::Plan(plan.clone()), count: 1 });
+        assert_eq!(cursor, &ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 });
         assert_eq!(hg.state.input.cursor_captured, captured, "painting does not release capture");
         let texts = |shapes: &[egui::epaint::ClippedShape]| shapes.iter().filter_map(|s| {
             if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text()) } else { None }
@@ -5157,7 +5157,7 @@ mod tests {
         isolate_saves();
         let mut hg = HeadlessGame::boot_into_world("smallfix-carried-viewports");
         let plan = crate::plan::PlanData { name: "Smallfix viewport cursor 19037".to_string(), ..crate::plan::PlanData::debug_3x3_stone() };
-        let stack = ItemStack { item: Item::Plan(plan.clone()), count: 1 };
+        let stack = ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 };
         let viewport = crate::screen::ViewportRect { x: 640, y: 0, width: 640, height: 720 };
         let clip = egui::Rect::from_min_size(egui::pos2(640.0, 0.0), egui::vec2(640.0, 720.0));
         let ctx = hg.state.renderer.egui.ctx.clone();
@@ -5277,8 +5277,8 @@ mod tests {
             body.name = format!("Pack close {mode:?}");
             let marker = crate::plan::marker(&body);
             let allocation = body.cells.as_ptr();
-            hg.state.players[0].inventory.set_slot(7, Some(ItemStack { item: Item::Plan(body), count: 1 }));
-            server.server.players[slot].inventory.set_slot(7, Some(ItemStack { item: Item::Plan(PlanData::marker_placeholder(marker, true)), count: 1 }));
+            hg.state.players[0].inventory.set_slot(7, Some(ItemStack { item: Item::Plan(Box::new(body)), count: 1 }));
+            server.server.players[slot].inventory.set_slot(7, Some(ItemStack { item: Item::Plan(Box::new(PlanData::marker_placeholder(marker, true))), count: 1 }));
             assert!(hg.state.request_pack_action(0, target, PackOperation::Open));
             pack_wait(&mut server, &mut hg, |server, hg| hg.state.players[0].shared_container.is_some() && !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none());
 

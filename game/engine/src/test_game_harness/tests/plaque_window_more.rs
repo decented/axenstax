@@ -273,7 +273,7 @@ fn game_harness_a_plaque_copy_swapped_into_the_parents_slot_at_confirm_gives_no_
     let master = PlanData { name: "The Master".into(), is_master: true, ..design("The Master", 2) };
     let copy = crate::plan_wash::washed(&master);
     assert!(!copy.is_master && !copy.derivation_chain.is_empty(), "a plaque copy: no Master, with a lineage");
-    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(master.clone()), count: 1 }));
+    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(Box::new(master.clone())), count: 1 }));
 
     hg.state.players[0].pending_capture = Some(paper_capture(&mut hg, "Leg Master"));
     hg.state.confirm_capture(0);
@@ -282,21 +282,21 @@ fn game_harness_a_plaque_copy_swapped_into_the_parents_slot_at_confirm_gives_no_
     assert_eq!(a.derivation_chain[0].plan_name, "The Master");
 
     hg.state.players[0].pending_capture = Some(paper_capture(&mut hg, "Leg Copy"));
-    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(copy.clone()), count: 1 }));
+    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(Box::new(copy.clone())), count: 1 }));
     hg.state.confirm_capture(0);
     let b = committed(&hg, "Leg Copy");
     assert_eq!(b.derivation_chain.len(), 1, "a copy in the slot at Confirm: no parent, the capture's own link only");
     let inherited = |l: &DerivationLink| copy.derivation_chain.iter().any(|c| c.plan_hash == l.plan_hash) || l.plan_name == "The Master";
     assert!(!b.derivation_chain.iter().any(inherited), "nothing of the copy's lineage");
 
-    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(master.clone()), count: 1 }));
+    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(Box::new(master.clone())), count: 1 }));
     let mut pending = paper_capture(&mut hg, "Leg Substitution");
     assert_eq!(pending.parent_for_display(&hg.state.players[0].inventory).as_deref(), Some("The Master"));
     hg.state.players[0].pending_capture = Some(pending);
     let mut other = master.clone();
     other.derivation_chain[0].plan_name = "Wrong ancestry".into();
     assert_eq!(crate::plan::content_hash(&master), crate::plan::content_hash(&other));
-    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(other), count: 1 }));
+    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(Box::new(other)), count: 1 }));
     hg.state.confirm_capture(0);
     let c = committed(&hg, "Leg Substitution");
     assert_eq!(c.derivation_chain.len(), 1, "another Master in the slot cannot supply its lineage");
@@ -341,7 +341,7 @@ fn game_harness_no_window_draws_a_licence() {
     // Inspect.
     let mut sized = design("Sized", 5);
     (sized.width, sized.depth, sized.height) = (3, 2, 4);
-    hg.state.players[0].inventory.set_slot(2, Some(ItemStack { item: Item::Plan(sized), count: 1 }));
+    hg.state.players[0].inventory.set_slot(2, Some(ItemStack { item: Item::Plan(Box::new(sized)), count: 1 }));
     hg.state.players[0].pending_inspect = Some(2);
     hg.frames(3);
     no_licence(&hg, "Inspect");

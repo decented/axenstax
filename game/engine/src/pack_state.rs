@@ -40,7 +40,7 @@ pub fn project(pack: &ChestData, registry: &crate::block::BlockRegistry) -> Resu
 fn project_stack(stack: &ItemStack, registry: &crate::block::BlockRegistry) -> Result<ItemStack, String> {
     match &stack.item {
         Item::Book(book) if stack.count == 1 => {
-            Ok(ItemStack { item: Item::Book(crate::book::BookData::stand_in(book.is_signed())), count: 1 })
+            Ok(ItemStack { item: Item::Book(Box::new(crate::book::BookData::stand_in(book.is_signed()))), count: 1 })
         }
         _ => crate::staged_window::exact_marker(stack, registry).ok_or("Cargo cannot be projected exactly".to_string()),
     }
@@ -139,7 +139,7 @@ mod tests {
         let mut live = ChestData::new();
         let body = crate::plan::PlanData::debug_3x3_stone();
         let bytes = bincode::serialize(&body).unwrap();
-        live.slots[8] = Some(ItemStack { item: Item::Plan(body), count: 1 });
+        live.slots[8] = Some(ItemStack { item: Item::Plan(Box::new(body)), count: 1 });
         let mut candidate = project(&live, &registry).unwrap();
         candidate.slots.swap(8, 0);
         let patch = CargoCommit::prepare(&live, candidate).unwrap();
@@ -159,15 +159,15 @@ mod tests {
         let mut book = crate::book::BookData::blank();
         book.write_page(0, "the map is under the tree", Some(&[4; 32])).unwrap();
         book.sign("Map", Some(&[4; 32])).unwrap();
-        live.slots[2] = Some(ItemStack { item: Item::Book(book.clone()), count: 1 });
+        live.slots[2] = Some(ItemStack { item: Item::Book(Box::new(book.clone())), count: 1 });
         live.slots[5] = Some(ItemStack::new_block(crate::block::STONE, 3));
         let mut candidate = project(&live, &registry).expect("a pack with a book still projects");
-        assert_eq!(candidate.slots[2].as_ref().unwrap().item, Item::Book(crate::book::BookData::stand_in(true)), "no words in the view");
+        assert_eq!(candidate.slots[2].as_ref().unwrap().item, Item::Book(Box::new(crate::book::BookData::stand_in(true))), "no words in the view");
         candidate.slots.swap(2, 0);
         candidate.slots[5] = None;
         let patch = CargoCommit::prepare(&live, candidate).unwrap();
         assert!(patch.commit(&mut live));
-        assert_eq!(live.slots[0].as_ref().unwrap().item, Item::Book(book), "the book's body moved with it");
+        assert_eq!(live.slots[0].as_ref().unwrap().item, Item::Book(Box::new(book)), "the book's body moved with it");
         assert!(live.slots[2].is_none() && live.slots[5].is_none());
         let mut lost = project(&live, &registry).unwrap();
         lost.slots[0] = None;

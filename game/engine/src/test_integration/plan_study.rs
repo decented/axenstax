@@ -150,7 +150,7 @@ fn two_paid_drawings_remain_readable_after_the_plaques_go_but_neither_is_a_paren
     s.inventory.set_slot(
         1,
         Some(ItemStack {
-            item: Item::Plan(missing),
+            item: Item::Plan(Box::new(missing)),
             count: 1,
         }),
     );

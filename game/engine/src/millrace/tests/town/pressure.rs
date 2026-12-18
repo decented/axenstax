@@ -211,7 +211,7 @@ fn seed() -> TestHost {
     // Keep the original count and full-body digest outside the world.
     fs::write("sample-count", [store.slots[5].as_ref().unwrap().count]).unwrap();
     fs::write("sample-plan", plan::marker(&body)).unwrap();
-    store.slots[6] = Some(ItemStack { item: Item::Plan(body), count: 1 });
+    store.slots[6] = Some(ItemStack { item: Item::Plan(Box::new(body)), count: 1 });
     h.server.world.plan_tables.record(row);
     h
 }

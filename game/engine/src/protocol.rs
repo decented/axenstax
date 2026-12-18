@@ -6425,7 +6425,7 @@ mod armour_wire_tests {
     fn armour_and_a_plan_keep_the_possession_pair_empty() {
         let piece = crate::item::Item::Armour(ArmourItem::new(crate::armour::ArmourSlot::Boots, crate::armour::ArmourMaterial::Rubber));
         assert_eq!(crate::inventory::item_to_ref(&piece).to_wire(), (item_kind::EMPTY, 0));
-        let plan = crate::item::Item::Plan(crate::plan::PlanData::placeholder());
+        let plan = crate::item::Item::Plan(Box::new(crate::plan::PlanData::placeholder()));
         assert_eq!(crate::inventory::item_to_ref(&plan).to_wire(), (item_kind::EMPTY, 0));
         let wire = HeldWire::of(Some(&plan));
         assert_eq!((wire.kind, wire.id), (item_kind::PLAN, 0));

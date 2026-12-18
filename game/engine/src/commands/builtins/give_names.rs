@@ -735,10 +735,10 @@ fn build_catalogue() -> Vec<(String, Item)> {
     for (name, item) in &REGISTRY_NAMES.canonical {
         offer(&[name.as_str()], item.clone());
     }
-    offer(&["debug_plan"], Item::Plan(crate::plan::PlanData::debug_3x3_stone()));
-    offer(&["hut_plan"], Item::Plan(crate::plan::PlanData::small_hut()));
-    offer(&["station_plan"], Item::Plan(crate::station_plan::railway_station_plan()));
-    offer(&["book_and_quill"], Item::Book(crate::book::BookData::blank()));
+    offer(&["debug_plan"], Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())));
+    offer(&["hut_plan"], Item::Plan(Box::new(crate::plan::PlanData::small_hut())));
+    offer(&["station_plan"], Item::Plan(Box::new(crate::station_plan::railway_station_plan())));
+    offer(&["book_and_quill"], Item::Book(Box::new(crate::book::BookData::blank())));
     out.into_iter().collect()
 }
 

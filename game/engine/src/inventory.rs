@@ -352,7 +352,7 @@ pub fn item_from_wire_full(w: &crate::protocol::WireItem) -> Option<crate::item:
 pub fn plan_from_wire(w: &crate::protocol::WireItem) -> Option<crate::item::Item> {
     match *w {
         crate::protocol::WireItem::Plan { marker, developed } => {
-            Some(crate::item::Item::Plan(crate::plan::PlanData::marker_placeholder(marker, developed)))
+            Some(crate::item::Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(marker, developed))))
         }
         _ => None,
     }
@@ -408,11 +408,11 @@ pub fn stack_from_wire(
         if plan == PlanDecode::Refuse || w.count != 1 || w.item_id > 1 {
             return None;
         }
-        crate::item::Item::Book(crate::book::BookData::stand_in(w.item_id == 1))
+        crate::item::Item::Book(Box::new(crate::book::BookData::stand_in(w.item_id == 1)))
     } else if w.item_kind == crate::protocol::item_kind::PLAN {
         match plan {
             PlanDecode::Refuse => return None,
-            PlanDecode::Placeholder => crate::item::Item::Plan(crate::plan::PlanData::placeholder()),
+            PlanDecode::Placeholder => crate::item::Item::Plan(Box::new(crate::plan::PlanData::placeholder())),
             PlanDecode::Marker => plan_from_wire(&w.full_item)?,
         }
     } else {
@@ -1055,22 +1055,22 @@ mod book_wire_tests {
     fn a_book_crosses_the_wire_as_a_body_less_stand_in() {
         let registry = crate::block::BlockRegistry::new();
         for (book, id) in [(BookData::blank(), 0), (signed(), 1)] {
-            let w = stack_to_wire(&ItemStack { item: Item::Book(book.clone()), count: 1 });
+            let w = stack_to_wire(&ItemStack { item: Item::Book(Box::new(book.clone())), count: 1 });
             assert_eq!((w.item_kind, w.item_id, w.full_item), (item_kind::BOOK, id, crate::protocol::WireItem::None));
             let bytes = bincode::serialize(&w).unwrap();
             assert!(!bytes.windows(5).any(|x| x == b"words"), "no page travels");
             let back = stack_from_wire(&w, &registry, PlanDecode::Placeholder).unwrap();
-            assert_eq!(back.item, Item::Book(BookData::stand_in(book.is_signed())));
+            assert_eq!(back.item, Item::Book(Box::new(BookData::stand_in(book.is_signed()))));
             assert_eq!(stack_from_wire(&w, &registry, PlanDecode::Refuse), None, "never in a delta, a view or a grant");
         }
         // A forged count or id decodes to nothing.
-        let mut w = stack_to_wire(&ItemStack { item: Item::Book(signed()), count: 1 });
+        let mut w = stack_to_wire(&ItemStack { item: Item::Book(Box::new(signed())), count: 1 });
         w.count = 2;
         assert_eq!(stack_from_wire(&w, &registry, PlanDecode::Placeholder), None);
         w.count = 1;
         w.item_id = 7;
         assert_eq!(stack_from_wire(&w, &registry, PlanDecode::Placeholder), None);
-        assert_eq!(item_to_ref(&Item::Book(signed())), crate::protocol::ItemRef::Empty);
+        assert_eq!(item_to_ref(&Item::Book(Box::new(signed()))), crate::protocol::ItemRef::Empty);
     }
 }
 
@@ -1592,14 +1592,14 @@ mod tests {
         use crate::protocol::WireItem;
         let real = PlanData { develop_state: DevelopState::Latent { exposure_ticks: 5 }, ..PlanData::debug_3x3_stone() };
         let m = crate::plan::marker(&real);
-        let wire = super::item_to_wire_full(&Item::Plan(real.clone()));
+        let wire = super::item_to_wire_full(&Item::Plan(Box::new(real.clone())));
         assert_eq!(wire, WireItem::Plan { marker: m, developed: false });
         assert!(super::item_from_wire_full(&wire).is_none(), "no body to rebuild");
         let placeholder = super::plan_from_wire(&wire).expect("the server's stand-in");
-        assert_eq!(placeholder, Item::Plan(PlanData::marker_placeholder(m, false)));
+        assert_eq!(placeholder, Item::Plan(Box::new(PlanData::marker_placeholder(m, false))));
         assert_eq!(super::item_to_wire_full(&placeholder), wire, "it re-encodes to the marker it carries");
         assert!(super::plan_from_wire(&WireItem::None).is_none());
-        let developed = super::item_to_wire_full(&Item::Plan(PlanData::debug_3x3_stone()));
+        let developed = super::item_to_wire_full(&Item::Plan(Box::new(PlanData::debug_3x3_stone())));
         assert!(matches!(developed, WireItem::Plan { developed: true, .. }));
     }
 
@@ -1613,13 +1613,13 @@ mod tests {
         use crate::plan::PlanData;
         let registry = crate::block::BlockRegistry::new();
         let real = PlanData::debug_3x3_stone();
-        let wire = super::stack_to_wire(&ItemStack { item: Item::Plan(real.clone()), count: 1 });
+        let wire = super::stack_to_wire(&ItemStack { item: Item::Plan(Box::new(real.clone())), count: 1 });
         assert_eq!((wire.item_kind, wire.item_id), (crate::protocol::item_kind::PLAN, 0));
         assert!(super::stack_from_wire(&wire, &registry, PlanDecode::Refuse).is_none());
         let shown = super::stack_from_wire(&wire, &registry, PlanDecode::Placeholder).unwrap();
-        assert_eq!(shown.item, Item::Plan(PlanData::placeholder()), "a shared container's stand-in, unchanged");
+        assert_eq!(shown.item, Item::Plan(Box::new(PlanData::placeholder())), "a shared container's stand-in, unchanged");
         let held = super::stack_from_wire(&wire, &registry, PlanDecode::Marker).unwrap();
-        assert_eq!(held.item, Item::Plan(PlanData::marker_placeholder(crate::plan::marker(&real), true)));
+        assert_eq!(held.item, Item::Plan(Box::new(PlanData::marker_placeholder(crate::plan::marker(&real), true))));
         // An older peer's Plan stack (no marker) is nothing to the server.
         let bare = crate::protocol::WireStack { full_item: crate::protocol::WireItem::None, ..wire };
         assert!(super::stack_from_wire(&bare, &registry, PlanDecode::Marker).is_none());

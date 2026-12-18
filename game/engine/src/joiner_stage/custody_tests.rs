@@ -70,7 +70,7 @@ fn check_open(plan: &PlanData, policy: AutosavePolicy, expected: Generation, aut
     assert_eq!(world.is_placed(1, 81, 1), placed);
     assert!(!world.is_free_cell(1, 81, 1));
     assert_eq!(world.get_block(CHEST.0, CHEST.1, CHEST.2), block::CHEST);
-    let drawing = ItemStack { item: Item::Plan(plan.clone()), count: 1 };
+    let drawing = ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 };
     let mut chest = vec![planks(stock)];
     if expected == Generation::Recovery {
         chest.push(drawing.clone());
@@ -121,7 +121,7 @@ fn repeated_host_save_cuts_preserve_the_paid_stock_and_signed_plan_together() {
                 seat
             });
             let plan = signed_plan(&mut s.world);
-            seats[1].inventory.set_slot(7, Some(ItemStack { item: Item::Plan(plan.clone()), count: 1 }));
+            seats[1].inventory.set_slot(7, Some(ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 }));
             s.world.set_block(CHEST.0, CHEST.1, CHEST.2, block::CHEST);
             s.world.chest_at_mut(CHEST).unwrap().slots[0] = Some(planks(59));
             s.world.set_block(1, 81, 1, block::OAK_PLANKS);

@@ -96,7 +96,7 @@ impl crate::GameState {
                 Some(0)
             }
             GrantFate::Plan(body) => {
-                let stack = crate::item::ItemStack { item: crate::item::Item::Plan(body), count: grant.count.max(1) };
+                let stack = crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(body)), count: grant.count.max(1) };
                 Some(self.players[0].inventory.add_item(stack).map_or(0, |rest| rest.count))
             }
         }

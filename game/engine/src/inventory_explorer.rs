@@ -585,7 +585,7 @@ fn stack_for(item: &Item) -> ItemStack {
         Item::Material(m) => ItemStack::new_material(*m, 1),
         Item::Tool(t) => ItemStack::new_tool(*t),
         Item::Plan(_) => ItemStack::empty(),
-        Item::Book(_) => ItemStack { item: Item::Book(crate::book::BookData::blank()), count: 1 },
+        Item::Book(_) => ItemStack { item: Item::Book(Box::new(crate::book::BookData::blank())), count: 1 },
         Item::Armour(a) => ItemStack::new_armour(a.slot, a.material),
     }
 }
@@ -1037,7 +1037,7 @@ mod tests {
         // Plans are per-instance; the explorer can't dispense them.
         // Return an empty stack rather than panic.
         let plan = crate::plan::PlanData::debug_3x3_stone();
-        let stack = stack_for(&Item::Plan(plan));
+        let stack = stack_for(&Item::Plan(Box::new(plan)));
         assert_eq!(stack.count, 0);
     }
 }

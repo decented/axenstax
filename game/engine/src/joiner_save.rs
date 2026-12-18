@@ -1322,7 +1322,7 @@ mod tests {
         sp.inventory.set_slot(
             9,
             Some(ItemStack {
-                item: Item::Plan(plan),
+                item: Item::Plan(Box::new(plan)),
                 count: 1,
             }),
         );
@@ -2026,7 +2026,7 @@ mod oc_tests {
     #[test]
     fn oc_worst_case_save_and_sync_fit_their_caps() {
         let plan = |i: u8| ItemStack {
-            item: Item::Plan(crate::plan::PlanData::marker_placeholder([i; 32], true)),
+            item: Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder([i; 32], true))),
             count: 1,
         };
         let mut w = EffectiveWindow {

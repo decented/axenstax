@@ -104,7 +104,7 @@ pub(super) fn window(s: &PlayerSlot) -> Window {
 pub(super) fn plans(s: &PlayerSlot) -> Vec<PlanData> {
     (0..36)
         .filter_map(|i| match s.inventory.slot(i).map(|st| &st.item) {
-            Some(Item::Plan(p)) => Some(p.clone()),
+            Some(Item::Plan(p)) => Some((**p).clone()),
             _ => None,
         })
         .collect()
@@ -462,7 +462,7 @@ fn a_copy_whose_store_write_fails_takes_nothing_and_the_retry_takes_one_paper_fo
     let record = back.local_personal.as_ref().expect("the bound seat's record");
     let selected = crate::gameplay_attachment::selected_world_local(record, Some(scope), Some(key), Some(0)).expect("selected");
     let held = selected.window().expect("its window").inv;
-    let in_record: Vec<_> = (0..36).filter_map(|i| held.slot(i)).filter_map(|st| match &st.item { Item::Plan(p) => Some(p.clone()), _ => None }).collect();
+    let in_record: Vec<_> = (0..36).filter_map(|i| held.slot(i)).filter_map(|st| match &st.item { Item::Plan(p) => Some((**p).clone()), _ => None }).collect();
     assert!(in_record.len() == 1 && in_record[0].marker == Some(marker(&copy)), "the record holds the copy as its marker: {in_record:?}");
     let mut reopened = PlayerSlot::new(0, Vec3::ZERO, 1.0);
     crate::handover::live::personal_adapter::install(&selected, &mut reopened).expect("the record reopens");

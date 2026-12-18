@@ -1171,7 +1171,7 @@ mod armour_held_tests {
     #[test]
     fn a_held_plan_is_its_parchment_cube() {
         let reg = BlockRegistry::new();
-        let plan = Item::Plan(crate::plan::PlanData::placeholder());
+        let plan = Item::Plan(Box::new(crate::plan::PlanData::placeholder()));
         let held = HeldItem::of(&plan);
         assert!(!held.is_empty());
         assert_eq!(held_item_mesh(held, &reg, HandSide::Right).len(), 36);

@@ -2953,11 +2953,10 @@ against the slice before allocating.
         either) and its own 128 MiB. Tested: a dense honest `world.dat` of about 60 MiB (20,000 chests two thirds
         full, 20,000 signs and their writers, 1,024 exhibits, a million block-state rows, about ten million
         authored cells, real chunk files) opens inside the budget
-        (`save::book_save_tests::a_dense_world_near_the_save_guard_opens_inside_the_budget`). **Known limit:** an
-        item slot really occupies 208 bytes in memory (an `Item` holds a `PlanData` inline), so a slot costs about
-        416 bytes of budget however few bytes it took on disk; a world holding more than about 2.5 million chest
-        slots (some 50,000 chests) passes 1 GiB, and the save guard below then refuses to save it rather than
-        write a world it cannot open. Boxing the Plan inside `Item` would cut that about five times (owner call).
+        (`save::book_save_tests::a_dense_world_near_the_save_guard_opens_inside_the_budget`). **Known limit (as first found, since fixed):** an
+        item slot used to occupy 208 bytes in memory (an `Item` held a `PlanData` inline), so a slot cost about
+        416 bytes of budget and about 50,000 chests passed 1 GiB. Plan and Book bodies are now boxed: a slot is 24
+        bytes (see "The size of an item", §8.4 end), and the boxed body is charged on its own.
       - *Too big to open (second round, DECIDED).* A decode that runs past the budget is
         `WorldSaveError::TooBigToOpen` ("This world needs more memory to open than this version of the game allows,
         so it was not opened. Nothing in it was changed."), never "damaged" or "corrupt", never part-read and never
@@ -4213,6 +4212,37 @@ A pack reply that would discard a body first rechecks its file, including on
 Close. The visitor's files stay on that device. Their host record can only
 restore such a Plan by marker. Losing the visitor's store after the check, or
 returning on another device without the file, can still leave a stub.
+
+#### The size of an item, and the handover checkpoint's ceiling (measured 2026-12-17, no format or protocol change)
+
+- **`Item` is 16 bytes (it was 200).** A Plan's and a Book's bodies are boxed (`Item::Plan(Box<PlanData>)`,
+  `Item::Book(Box<BookData>)`), so an `Option<ItemStack>` slot is 24 bytes (it was 208). The decode budgets charge
+  every sequence element at its in-memory size, so a chest slot used to cost over 200 bytes whatever it held. A
+  `Box<T>` is written as `T`: the save and wire bytes are unchanged (`boxing_a_plan_or_a_book_leaves_every_byte_where_it_was`
+  builds the old bytes by hand; the size bound is `an_item_and_its_slots_stay_small`). A boxed body is its own
+  heap block, so each of the two variant fields is a named, byte-transparent serde newtype
+  (`item::BOXED_PLAN`, `item::BOXED_BOOK`); both decode budgets (`charged_decode`, `deserialize_newtype_struct`)
+  charge `size_of::<PlanData>()` or `size_of::<BookData>()` at their element rate before decoding it
+  (`a_boxed_body_is_charged_to_both_decode_budgets`). A Plan or a Book in a slot therefore costs its slot plus
+  its body; only an empty or ordinary slot is cheap. The pending-window accounting
+  (`window_events::strict::item_heap_bytes`) counts the whole boxed body, a Book's buffers included, and a
+  whole-window replace counts the off-hand.
+- **World open (1 GiB budget).** A full 72-slot chest now charges about 3.6 KB (it was about 30 KB): 50,000 full
+  chests (a 30 MB `world.dat`) charge 180 MB and open (`fifty_thousand_full_chests_open_inside_the_budget`); about
+  298,000 full chests would fit in the 1 GiB decode budget alone, where about 35,000 did before. That is a
+  ceiling of the budget, not of the world: the 64 MiB `world.dat` cap binds first, at about 112,000 full chests of
+  Block items.
+- **The handover checkpoint reader** (`handover::checkpoint::bounded_decode::world`) keeps its own stricter budget:
+  128 MiB at four times an element's size plus 128 bytes per element. That, not the 64 MiB `WORLD_DATA_BYTES` cap,
+  is the ceiling for a world of many small rows. Measured with
+  `handover_checkpoint_ceiling_measurement` (an `#[ignore]` test; i5-1235U, 30 GB RAM, **debug build**, one
+  thread): a world of full Satori chests is read up to 7,769 chests (a 4.4 MB `world.dat`; about 1,900 chests,
+  1.1 MB, before the item change), a world of block-state rows up to 654,601 rows (8.1 MB). 1 MB: encode 4 ms,
+  decode 30 ms; 4 MB: encode 14 ms, decode 108 ms (full chests); the process's peak resident set was 67 MB at
+  4 MB and 281 MB by the 64 MB encode. Past the ceiling the reader refuses within about 30 ms
+  ("strict bounded payload"), before it has allocated more than the budget; a file over 64 MiB is refused
+  by length alone. So a world over roughly 4 to 8 MB of dense rows cannot be handed over at all today; the
+  budget, not time or memory, is the limit.
 
 ### 8.5 Sleeping Worlds (Personal Tier)
 

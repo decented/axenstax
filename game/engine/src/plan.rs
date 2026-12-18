@@ -688,7 +688,7 @@ pub fn commit_capture_with_paper(
     // A Plan occupies one slot. Only spend the laid paper once the bag
     // has accepted the whole item, even if a caller skipped the room check.
     let stack = crate::item::ItemStack {
-        item: crate::item::Item::Plan(data.clone()),
+        item: crate::item::Item::Plan(Box::new(data.clone())),
         count: 1,
     };
     let inserted = inventory.add_item(stack).is_none();
@@ -748,7 +748,7 @@ impl CaptureParent {
     fn still_held(&self, inventory: &crate::inventory::Inventory) -> bool {
         matches!(
             inventory.slot(self.slot).map(|s| &s.item),
-            Some(crate::item::Item::Plan(plan)) if plan.may_be_parent() && plan == self.original.as_ref()
+            Some(crate::item::Item::Plan(plan)) if plan.may_be_parent() && **plan == *self.original.as_ref()
         )
     }
 }
@@ -772,13 +772,13 @@ impl PendingCapture {
     pub fn begin(candidate: PlanCaptureCandidate, inventory: &crate::inventory::Inventory) -> Self {
         let plans = inventory.slots_iter().enumerate().filter_map(|(i, slot)| {
             match &slot?.item {
-                crate::item::Item::Plan(plan) => Some((i, plan)),
+                crate::item::Item::Plan(plan) => Some((i, &**plan)),
                 _ => None,
             }
         });
         let parent_match = detect_parent(&candidate.data, plans).and_then(|(slot, _)| {
             let crate::item::Item::Plan(plan) = &inventory.slot(slot)?.item else { return None };
-            Some(CaptureParent { slot, original: Box::new(plan.clone()) })
+            Some(CaptureParent { slot, original: plan.clone() })
         });
         Self { candidate, mark_as_derivative: parent_match.is_some(), parent_match }
     }
@@ -3473,7 +3473,7 @@ mod tests {
         let mut other = master.clone();
         other.derivation_chain[0].plan_name = "Another bridge".into();
         assert_eq!(content_hash(&master), content_hash(&other));
-        let stack = |plan: &PlanData| Some(crate::item::ItemStack { item: crate::item::Item::Plan(plan.clone()), count: 1 });
+        let stack = |plan: &PlanData| Some(crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(plan.clone())), count: 1 });
         let mut bag = crate::inventory::Inventory::new();
         bag.set_slot(32, stack(&master));
         let mut shown = PendingCapture::begin(candidate, &bag);
@@ -3658,7 +3658,7 @@ mod tests {
             assert_eq!(world.face_attachment_at(pos, top), None);
             assert_eq!(world.get_block(pos.0, pos.1, pos.2), block::DIRT);
         }
-        assert_eq!(inventory.slot(35).unwrap().item, crate::item::Item::Plan(saved.committed_plan));
+        assert_eq!(inventory.slot(35).unwrap().item, crate::item::Item::Plan(Box::new(saved.committed_plan)));
         assert!(capture(&world, (0, 70, 0), "survival").is_err());
     }
 

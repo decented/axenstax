@@ -13,7 +13,7 @@ fn private_plan() -> ItemStack {
     let mut plan = crate::plan::PlanData::debug_3x3_stone();
     plan.name = "The potting shed".into();
     ItemStack {
-        item: Item::Plan(plan),
+        item: Item::Plan(Box::new(plan)),
         count: 1,
     }
 }

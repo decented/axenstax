@@ -806,7 +806,7 @@ impl SentUses {
     pub fn private_plans(&self) -> impl Iterator<Item = &crate::plan::PlanData> {
         self.records.iter().filter_map(|record| record.cost.as_ref())
             .chain(self.parked.iter().map(|stack| &stack.item))
-            .filter_map(|item| match item { Item::Plan(body) if body.marker.is_none() => Some(body), _ => None })
+            .filter_map(|item| match item { Item::Plan(body) if body.marker.is_none() => Some(&**body), _ => None })
     }
     /// Keep `record` (dropping the oldest past [`MAX_USE_RECORDS`]).
     pub fn record(&mut self, record: UseRecord) {
@@ -845,7 +845,7 @@ impl SentUses {
         let plans = self.records.iter().filter_map(|r| r.cost.as_ref())
             .chain(self.parked.iter().map(|s| &s.item))
             .filter_map(|item| match item {
-                Item::Plan(body) if body.marker.is_none() => Some(body.clone()),
+                Item::Plan(body) if body.marker.is_none() => Some((**body).clone()),
                 _ => None,
             }).collect();
         self.clear();
@@ -1514,7 +1514,7 @@ mod tests {
             cell: [0, 70, 0],
             kind: UseKind::HangPrint.to_wire(),
             slot: 0,
-            cost: Some(Item::Plan(plan.clone())),
+            cost: Some(Item::Plan(Box::new(plan.clone()))),
             landed: None,
             made_at: 1,
         };
@@ -1531,7 +1531,7 @@ mod tests {
         uses.record(rec.clone());
         let out = undo_refused(&mut uses, &mut inv, &mut ui, &mut None, &[notice]);
         assert_eq!(out[0].1, Some(Undone { parked: 1, ..Default::default() }), "not lost");
-        assert_eq!(ui.cursor_item, Some(ItemStack { item: Item::Plan(plan.clone()), count: 1 }));
+        assert_eq!(ui.cursor_item, Some(ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 }));
         assert_eq!(uses.parked_len(), 0);
         // The cursor is busy: it is parked, and waits while the bag stays full.
         let (mut inv, mut ui, mut uses) = (full(), crate::craft_ui::CraftingUi::new(), SentUses::default());
@@ -1560,12 +1560,12 @@ mod tests {
         use crate::plan::{marker, DevelopState, PlanData};
         let developed = PlanData::debug_3x3_stone();
         let latent = PlanData { develop_state: DevelopState::Latent { exposure_ticks: 0 }, ..developed.clone() };
-        let t = tag(UseKind::HangPrint, [5, 71, 5], 2, crate::hands::Hand::Main, Some(&Item::Plan(developed.clone())));
+        let t = tag(UseKind::HangPrint, [5, 71, 5], 2, crate::hands::Hand::Main, Some(&Item::Plan(Box::new(developed.clone()))));
         assert_eq!(t.kind, 11);
         let used = crate::inventory::stack_from_wire(t.used.as_ref().expect("the Plan"), &crate::block::BlockRegistry::new(), crate::inventory::PlanDecode::Marker)
             .map(|s| s.item);
         let m = marker(&developed);
-        assert_eq!(used, Some(Item::Plan(PlanData::marker_placeholder(m, true))), "the server's stand-in");
+        assert_eq!(used, Some(Item::Plan(Box::new(PlanData::marker_placeholder(m, true)))), "the server's stand-in");
         assert_eq!(t.tool, WireItem::None);
         let mut w = World::new();
         let hang = bc(5, 71, 5, block::CYANOTYPE_PRINT);
@@ -1577,14 +1577,14 @@ mod tests {
         assert_eq!(verdict(used.as_ref(), &hang, block::WATER, &w), Verdict::Legal);
         assert_eq!(verdict(used.as_ref(), &hang, block::DIRT, &w), Verdict::Drift, "an occupied cell on the server");
         assert_eq!(verdict(used.as_ref(), &bc(5, 71, 5, block::STONE), block::AIR, &w), Verdict::Unexplained, "not a print");
-        let latent_used = Item::Plan(PlanData::marker_placeholder(marker(&latent), false));
+        let latent_used = Item::Plan(Box::new(PlanData::marker_placeholder(marker(&latent), false)));
         assert_eq!(verdict(Some(&latent_used), &hang, block::AIR, &w), Verdict::Impossible, "a latent Plan doesn't hang");
         assert_eq!(verdict(Some(&mat(MaterialId::Stick)), &hang, block::AIR, &w), Verdict::Impossible);
         // The copy: the latent Plan's placeholder in the tag's slot, the
         // developed one's in the bag. The right one goes.
         let mut copy = Inventory::new();
         copy.set_slot(2, Some(ItemStack { item: latent_used.clone(), count: 1 }));
-        copy.set_slot(20, Some(ItemStack { item: Item::Plan(PlanData::marker_placeholder(m, true)), count: 1 }));
+        copy.set_slot(20, Some(ItemStack { item: Item::Plan(Box::new(PlanData::marker_placeholder(m, true))), count: 1 }));
         let s = settle(&mut copy, &mut None, UseKind::HangPrint, &t, used.as_ref(), &j);
         assert_eq!((s.miss, s.copy_overflow, s.unfit), (None, 0, None));
         assert!(copy.slot(20).is_none(), "the hung Plan went");

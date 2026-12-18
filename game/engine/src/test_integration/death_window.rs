@@ -19,7 +19,7 @@ fn death_materialises_waiting_grants_once_and_refuses_stale_requests() {
     hs.server.players[slot].inventory.set_slot(
         8,
         Some(ItemStack {
-            item: Item::Plan(crate::satoshi::starter_hut_plan()),
+            item: Item::Plan(Box::new(crate::satoshi::starter_hut_plan())),
             count: 1,
         }),
     );

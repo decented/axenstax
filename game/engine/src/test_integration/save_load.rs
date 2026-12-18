@@ -1679,8 +1679,8 @@ fn sites_past_the_bound_put_their_materials_down_and_no_start_passes_it() {
     .is_ok(), "with room again it starts");
 }
 
-/// The 2026-12 security review: a `world.dat` of empty chest slots (one byte each in the file, ~150 bytes each
-/// in memory) is refused once its decode passes the allocation budget, on open and on import, instead of
+/// The 2026-12 security review: a `world.dat` of empty chest slots (one byte each in the file, a 24-byte slot
+/// in memory, charged at the world budget's rate of two, so 48 bytes each) is refused once its decode passes the allocation budget, on open and on import, instead of
 /// decoding to gigabytes. The budget is lowered on this thread so the test builds megabytes, not a gigabyte.
 #[test]
 fn a_world_of_empty_chest_slots_is_refused_within_the_decode_budget() {
@@ -1695,7 +1695,7 @@ fn a_world_of_empty_chest_slots_is_refused_within_the_decode_budget() {
     assert!(save::read_world_save(&bytes).is_ok(), "control: an ordinary world decodes within the budget");
 
     let mut flooded = crate::world_archive::tests::minimal_world_save(1);
-    flooded.chests = vec![chest(200_000)];
+    flooded.chests = vec![chest(600_000)];
     let bytes = crate::save_format::encode_world_save(&flooded).unwrap();
     assert!(bytes.len() < 1024 * 1024, "the file itself is small: {}", bytes.len());
     assert!(save::read_world_save(&bytes).is_err(), "past the budget, the decode stops");

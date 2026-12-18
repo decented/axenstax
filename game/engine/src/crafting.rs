@@ -2563,7 +2563,7 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
         // Tier 3 books — a Book and Quill: a Book, a Feather and an ink (an Ink Sac or Black Dye) in
         // one row, in any order.
         if makes_book_and_quill(r) {
-            return Some(ItemStack { item: Item::Book(crate::book::BookData::blank()), count: 1 });
+            return Some(ItemStack { item: Item::Book(Box::new(crate::book::BookData::blank())), count: 1 });
         }
         let wheat = CraftSlot::Material(MaterialId::Wheat);
         // Bread: 3 wheat horizontal → 1 bread (Minecraft pattern).
@@ -6747,12 +6747,12 @@ mod tests {
         for row in [[b, f, i], [i, b, f], [d, n, b]] {
             let g = grid_from(&[(1, 0, row[0]), (1, 1, row[1]), (1, 2, row[2])]);
             let out = match_recipe(&g).expect("a book and quill");
-            assert_eq!((out.item, out.count), (Item::Book(crate::book::BookData::blank()), 1));
+            assert_eq!((out.item, out.count), (Item::Book(Box::new(crate::book::BookData::blank())), 1));
         }
         assert!(!makes_book_and_quill([b, f, f]), "no ink, no quill");
         assert!(!makes_book_and_quill([b, b, i]), "two books");
         let mut written = crate::book::BookData::blank();
         written.write_page(0, "hello", None).unwrap();
-        assert_eq!(CraftSlot::from_item(&Item::Book(written)), CraftSlot::Empty);
+        assert_eq!(CraftSlot::from_item(&Item::Book(Box::new(written))), CraftSlot::Empty);
     }
 }

@@ -225,7 +225,7 @@ fn a_gift_and_a_plaque_copy_enter_the_folio_of_the_right_persona() {
     assert_eq!(files_under(&dir), 0, "a signed-out capture keeps nothing");
     let mut ecs = hecs::World::new();
     let at = Vec3::new(0.0, 64.0, 0.0);
-    crate::entity::spawn_item(&mut ecs, at, ItemStack { item: Item::Plan(gift.clone()), count: 1 }, 1);
+    crate::entity::spawn_item(&mut ecs, at, ItemStack { item: Item::Plan(Box::new(gift.clone())), count: 1 }, 1);
     let (mut inv0, mut inv1) = (Inventory::new(), Inventory::new());
     let grants = pickup(&mut ecs, at, &mut inv0, &mut inv1);
     assert_eq!(grants.iter().map(|g| g.0).collect::<Vec<_>>(), vec![0], "seat 0 picked it up");
@@ -239,7 +239,7 @@ fn a_gift_and_a_plaque_copy_enter_the_folio_of_the_right_persona() {
     let before = (folio_bytes(&dir, &pk), files_under(&dir));
     let mut ecs = hecs::World::new();
     let far = at + Vec3::new(40.0, 0.0, 0.0);
-    crate::entity::spawn_item(&mut ecs, far, ItemStack { item: Item::Plan(other), count: 1 }, 1);
+    crate::entity::spawn_item(&mut ecs, far, ItemStack { item: Item::Plan(Box::new(other)), count: 1 }, 1);
     let grants = pickup(&mut ecs, at, &mut inv0, &mut inv1);
     assert_eq!(grants.iter().map(|g| g.0).collect::<Vec<_>>(), vec![1], "seat 1 picked it up");
     folio::note_pickups(&dir, &w.plan_tables, &grants, owner_of);

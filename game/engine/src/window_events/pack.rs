@@ -51,7 +51,7 @@ fn holding_event<'a>(event: &'a WindowEvent, registry: &crate::block::BlockRegis
 
 fn marker_item(item: &Item) -> Item {
     match item {
-        Item::Plan(body) => Item::Plan(crate::plan::PlanData::marker_placeholder(crate::plan::marker(body), body.develop_state.is_developed())),
+        Item::Plan(body) => Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(crate::plan::marker(body), body.develop_state.is_developed()))),
         _ => item.clone(),
     }
 }

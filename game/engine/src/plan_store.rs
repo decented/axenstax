@@ -497,7 +497,7 @@ mod tests {
         // (`remember_plans`): inject the failure first, so that store is
         // the failing one too and nothing is cached before the retain.
         let failure = crate::fsync::tests::fail_directory_on_match(&root(), 1);
-        inv.set_slot(0, Some(crate::item::ItemStack { item: crate::item::Item::Plan(body), count: 1 }));
+        inv.set_slot(0, Some(crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(body)), count: 1 }));
         let failed = crate::window_prediction::retain_private_window(&inv, &None, &None, &Default::default());
         assert!(failure.failures() >= 2, "automatic remembering and checked retention both reached the shared directory helper");
         assert!(failed.unwrap_err().starts_with("Plan-store directory was not durably synced:"));
@@ -616,7 +616,7 @@ mod tests {
         let marker = crate::plan::marker(&body);
         let mut window = crate::inventory::Inventory::new_client();
         window.add_item(crate::item::ItemStack {
-            item: crate::item::Item::Plan(body.clone()),
+            item: crate::item::Item::Plan(Box::new(body.clone())),
             count: 1,
         });
         // Immediately spend it before any frame/tick scan could remember it.

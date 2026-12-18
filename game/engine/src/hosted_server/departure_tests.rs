@@ -47,7 +47,7 @@ fn fixture(name: &str) -> (HostedServer, usize, ChannelClientTransport) {
     hs.server.players[i].inventory.set_slot(
         7,
         Some(ItemStack {
-            item: Item::Plan(PlanData::marker_placeholder(MARK, true)),
+            item: Item::Plan(Box::new(PlanData::marker_placeholder(MARK, true))),
             count: 1,
         }),
     );

@@ -55,7 +55,7 @@ fn plans(hg: &HeadlessGame) -> Vec<PlanData> {
         .slots_iter()
         .flatten()
         .filter_map(|s| match &s.item {
-            Item::Plan(p) => Some(p.clone()),
+            Item::Plan(p) => Some((**p).clone()),
             _ => None,
         })
         .collect()
@@ -468,7 +468,7 @@ fn game_harness_the_room_full_of_ideas_from_home_to_a_server_and_home_again() {
     v.close();
 
     // ── A faint one can't be laid out here to turn blue.
-    v.take_in_hand(&Item::Plan(drawing));
+    v.take_in_hand(&Item::Plan(Box::new(drawing)));
     v.stand(0.5, 3.0);
     v.use_at(Vec3::new(stone.0 as f32 + 2.5, stone.1 as f32 - 0.02, stone.2 as f32 + 2.5));
     assert_eq!(v.toast(), Some("Lay Plans flat in your own worlds."));

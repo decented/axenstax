@@ -137,7 +137,7 @@ pub fn recovered_item_for(att: &FaceAttachment) -> crate::item::Item {
         FaceAttachment::BlueprintBlank => {
             crate::item::Item::Block(crate::block::BLUEPRINT_PAPER)
         }
-        FaceAttachment::Blueprint(plan) => crate::item::Item::Plan((**plan).clone()),
+        FaceAttachment::Blueprint(plan) => crate::item::Item::Plan(Box::new((**plan).clone())),
     }
 }
 

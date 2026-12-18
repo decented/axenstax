@@ -385,7 +385,7 @@ fn game_harness_joined_quest_unavailable_close_keeps_the_private_plan() {
     // A directory at this test-only marker prevents the atomic body write.
     let blocked = crate::plan_store::root_for_test().join(hex::encode(crate::plan::marker(&body)));
     std::fs::create_dir_all(&blocked).unwrap();
-    let held = crate::item::ItemStack { item: crate::item::Item::Plan(body), count: 1 };
+    let held = crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(body)), count: 1 };
     hg.state.players[0].crafting_ui.cursor_item = Some(held.clone());
     let sent = delivery.lock().unwrap().actions.len();
     tap_quest_close(&mut hg);

@@ -96,7 +96,7 @@ fn moving_a_marked_plan_to_the_offhand_fits_a_refused_save_without_losing_its_co
 
     let mut plan = crate::plan::PlanData::debug_3x3_stone();
     plan.set_mark(crate::plan_mark::MarkKey([7; 32]));
-    let item = ItemStack { item: Item::Plan(plan), count: 1 };
+    let item = ItemStack { item: Item::Plan(Box::new(plan)), count: 1 };
     player.inventory.set_slot(0, Some(item.clone()));
     world.set_block(2, 70, 2, crate::block::STONE);
     let snapshot = save::build_world_save(&world, std::slice::from_ref(&player), 1, &[], &[], None, None).unwrap();

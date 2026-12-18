@@ -554,7 +554,7 @@ fn c3d_strict_push_of_a_large_plan_counts_its_placeholder() {
     let marker = crate::plan::marker(&body);
     let kind = ContainerKind::of_block(crate::block::CHEST).unwrap();
     if let Some(crate::container_window::ContainerMut::Chest(chest)) = crate::container_window::container_at_mut(&mut hs.server.world, cell, kind) {
-        chest.slots[1] = Some(ItemStack { item: Item::Plan(body), count: 1 });
+        chest.slots[1] = Some(ItemStack { item: Item::Plan(Box::new(body)), count: 1 });
     }
     let waiting = hs.server.players[j.i].window_events.waiting();
     hs.tick();

@@ -85,7 +85,7 @@ fn stone(n: u8) -> ItemStack {
 }
 
 fn drawing(body: &PlanData) -> ItemStack {
-    ItemStack { item: Item::Plan(body.clone()), count: 1 }
+    ItemStack { item: Item::Plan(Box::new(body.clone())), count: 1 }
 }
 
 fn build(hs: &HostedServer, host: &mut OwnedSimParts, local: &mut PlayerSlot) -> PlanData {

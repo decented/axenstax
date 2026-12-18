@@ -97,7 +97,7 @@ fn the_image_is_one_size_whatever_the_world_holds() {
     let mut carrier = crate::server::ServerPlayer::new(glam::Vec3::new(0.5, 110.0, 0.5));
     carrier.server_simulated = true;
     for slot in 0..36 {
-        carrier.inventory.set_slot(slot, Some(crate::item::ItemStack { item: crate::item::Item::Plan(plan.clone()), count: 1 }));
+        carrier.inventory.set_slot(slot, Some(crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(plan.clone())), count: 1 }));
     }
     h.server.players.push(carrier);
     h.server.persist_authority().expect("persists");

@@ -55,7 +55,7 @@ fn plan() -> PlanData {
 }
 
 fn plan_stack() -> Option<ItemStack> {
-    Some(ItemStack { item: Item::Plan(plan()), count: 1 })
+    Some(ItemStack { item: Item::Plan(Box::new(plan())), count: 1 })
 }
 
 fn signed_plan() -> PlanData {
@@ -63,7 +63,7 @@ fn signed_plan() -> PlanData {
 }
 
 fn signed_stack() -> Option<ItemStack> {
-    Some(ItemStack { item: Item::Plan(signed_plan()), count: 1 })
+    Some(ItemStack { item: Item::Plan(Box::new(signed_plan())), count: 1 })
 }
 
 fn plan_in(stack: &mut Option<ItemStack>) -> &mut PlanData {

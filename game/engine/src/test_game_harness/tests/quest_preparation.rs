@@ -101,10 +101,10 @@ fn custody(game: &HeadlessGame) -> (Vec<u8>, [usize; 3]) {
 
 fn private_bodies(game: &mut HeadlessGame) {
     let plan = |name: &str| crate::item::ItemStack {
-        item: crate::item::Item::Plan(crate::plan::PlanData {
+        item: crate::item::Item::Plan(Box::new(crate::plan::PlanData {
             name: name.into(),
             ..crate::plan::PlanData::debug_3x3_stone()
-        }),
+        })),
         count: 1,
     };
     let slot = &mut game.state.players[0];

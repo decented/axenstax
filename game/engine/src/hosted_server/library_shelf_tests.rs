@@ -477,8 +477,8 @@ fn the_holder_of_a_copy_cannot_leave_it() {
     assert_eq!(maker::maker_row(&plan, &home.plan_tables, &s.dir, other), Err(ShelfRefusal::NotYours));
     let mut slot = PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
     slot.inventory = crate::inventory::Inventory::new();
-    slot.inventory.set_slot(0, Some(ItemStack { item: Item::Plan(plan.clone()), count: 1 }));
-    slot.inventory.set_slot(1, Some(ItemStack { item: Item::Plan(copy), count: 1 }));
+    slot.inventory.set_slot(0, Some(ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 }));
+    slot.inventory.set_slot(1, Some(ItemStack { item: Item::Plan(Box::new(copy)), count: 1 }));
     let mut desk = maker::ShelfDesk::default();
     assert!(desk.own(&slot, &s.dir, Owner::Persona(other)).is_empty(), "nothing of theirs to leave");
     assert_eq!(desk.own(&slot, &maker_dir, Owner::Persona(maker_key)).iter().map(|o| o.slot).collect::<Vec<_>>(), [0], "the maker's Master alone");

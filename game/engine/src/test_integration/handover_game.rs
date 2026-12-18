@@ -531,7 +531,7 @@ fn consented(j: &mut Joined) -> SourceSession {
         plan.name = "Recipient latent exposure".into();
         plan.develop_state = crate::plan::DevelopState::Latent { exposure_ticks: 12 };
         crate::plan_store::remember_checked(&plan, crate::body_residency::allocated_body_bytes(&plan).unwrap()).unwrap();
-        sp.cursor = Some(crate::item::ItemStack { item: crate::item::Item::Plan(plan), count: 1 });
+        sp.cursor = Some(crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(plan)), count: 1 });
         sp.craft_grid[1][2] = Some(crate::item::ItemStack::new_material(crate::item::MaterialId::Diamond, 2));
         sp.armour[3] = Some(crate::armour::ArmourItem::new(crate::armour::ArmourSlot::Boots, crate::armour::ArmourMaterial::Iron));
         sp.combat.health = 8.0; sp.combat.hunger = 9;
@@ -1690,7 +1690,7 @@ fn game_harness_handover_retained_source_native_save_discard_and_complete_direct
         )
         .unwrap();
         hg.state.players[0].crafting_ui.cursor_item = Some(crate::item::ItemStack {
-            item: crate::item::Item::Plan(plan),
+            item: crate::item::Item::Plan(Box::new(plan)),
             count: 1,
         });
         let mut developed = crate::plan::PlanData::debug_3x3_stone();
@@ -1702,7 +1702,7 @@ fn game_harness_handover_retained_source_native_save_discard_and_complete_direct
         )
         .unwrap();
         hg.state.players[0].crafting_ui.grid[1][2] = Some(crate::item::ItemStack {
-            item: crate::item::Item::Plan(developed),
+            item: crate::item::Item::Plan(Box::new(developed)),
             count: 1,
         });
         hg.state.world.set_block(

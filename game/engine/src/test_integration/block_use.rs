@@ -1108,7 +1108,7 @@ fn a_plan_claimed_on_an_item_frame_frames_nothing() {
     let mut rig = Rig::dedicated("frame-plan-claim", 1);
     let cell = rig.place(2, block::ITEM_FRAME);
     let pos = (cell[0], cell[1], cell[2]);
-    let plan = Item::Plan(crate::plan::PlanData::debug_3x3_stone());
+    let plan = Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone()));
     let before = rig.cs[0].outcomes.len();
     rig.cs[0].use_raw(7_000, cell, 0, &plan);
     rig.ticks(3);

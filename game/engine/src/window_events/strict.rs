@@ -20,13 +20,13 @@ pub struct StrictWindowStage { pub raw: StagedClick }
 
 fn marker_item(item: &Item) -> Item {
     match item {
-        Item::Plan(body) => Item::Plan(crate::plan::PlanData::marker_placeholder(crate::plan::marker(body), body.develop_state.is_developed())),
+        Item::Plan(body) => Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(crate::plan::marker(body), body.develop_state.is_developed()))),
         Item::Block(block) => Item::Block(*block),
         Item::Material(material) => Item::Material(*material),
         Item::Tool(tool) => Item::Tool(*tool),
         Item::Armour(armour) => Item::Armour(*armour),
         // Tier 3 books: the body-less stand-in, as the wire carries it.
-        Item::Book(b) => Item::Book(crate::book::BookData::stand_in(b.is_signed())),
+        Item::Book(b) => Item::Book(Box::new(crate::book::BookData::stand_in(b.is_signed()))),
     }
 }
 
@@ -296,11 +296,41 @@ pub struct PreparedEvents {
     last: u32,
 }
 
-/// The heap one item owns beyond its inline size: a Plan's body.
+/// The heap one item owns beyond its inline size: a Plan's or a Book's boxed body and the buffers it owns.
 pub(super) fn item_heap_bytes(item: &Item) -> Result<usize, StrictStageError> {
     match item {
-        Item::Plan(body) => crate::body_residency::allocated_body_bytes(body).map(|bytes| bytes - std::mem::size_of::<crate::plan::PlanData>()).map_err(|_| StrictStageError::Fit),
+        Item::Plan(body) => crate::body_residency::allocated_body_bytes(body).map_err(|_| StrictStageError::Fit),
+        Item::Book(book) => book_heap_bytes(book).ok_or(StrictStageError::Fit),
         _ => Ok(0),
+    }
+}
+
+/// A boxed book body's allocation: the body, its page table and every page's and the title's buffer.
+fn book_heap_bytes(book: &crate::book::BookData) -> Option<usize> {
+    let mut bytes = std::mem::size_of::<crate::book::BookData>().checked_add(book.pages.capacity().checked_mul(std::mem::size_of::<String>())?)?;
+    for page in &book.pages { bytes = bytes.checked_add(page.capacity())?; }
+    bytes.checked_add(book.title.as_ref().map_or(0, String::capacity))
+}
+
+#[cfg(test)]
+mod heap_tests {
+    use super::*;
+    #[test]
+    fn a_boxed_plan_or_book_is_counted_whole_and_the_offhand_is_in_a_replace() {
+        let plan = crate::plan::PlanData::debug_3x3_stone();
+        let whole = crate::body_residency::allocated_body_bytes(&plan).unwrap();
+        assert_eq!(item_heap_bytes(&Item::Plan(Box::new(plan))).unwrap(), whole, "the box is heap: nothing is subtracted");
+        let mut book = crate::book::BookData::blank();
+        book.pages.push("a page".repeat(100));
+        let counted = item_heap_bytes(&Item::Book(Box::new(book.clone()))).unwrap();
+        assert!(counted >= std::mem::size_of::<crate::book::BookData>() + 600 + std::mem::size_of::<String>(), "{counted}");
+        assert_eq!(item_heap_bytes(&Item::Block(1)).unwrap(), 0);
+        let mut window = crate::window_events::EffectiveWindow { inv: crate::inventory::Inventory::new(), armour: [None; 4], cursor: None, grid: Default::default(), offhand: None };
+        let debt = crate::container_window::CorrectionDebt::default();
+        let empty = replace_heap_bytes(&window, &debt).unwrap();
+        window.offhand = Some(crate::item::ItemStack { item: Item::Book(Box::new(book)), count: 1 });
+        let held = item_heap_bytes(&window.offhand.as_ref().unwrap().item).unwrap();
+        assert_eq!(replace_heap_bytes(&window, &debt).unwrap(), empty + held, "the off-hand's book is counted");
     }
 }
 
@@ -356,7 +386,7 @@ pub(super) fn replace_heap_bytes(window: &EffectiveWindow, debt: &crate::contain
     let mut total = std::mem::size_of::<EffectiveWindow>();
     let mut add = |n: usize| -> Result<(), StrictStageError> { total = total.checked_add(n).ok_or(StrictStageError::Fit)?; Ok(()) };
     let grid = window.grid.iter().flatten().flatten();
-    for stack in window.inv.slots_iter().flatten().chain(window.cursor.iter()).chain(grid) { add(item_heap_bytes(&stack.item)?)?; }
+    for stack in window.inv.slots_iter().flatten().chain(window.offhand.iter()).chain(window.cursor.iter()).chain(grid) { add(item_heap_bytes(&stack.item)?)?; }
     add(debt.allocated_entries().checked_mul(std::mem::size_of::<(Item, u32)>()).ok_or(StrictStageError::Fit)?)?;
     for (item, _) in debt.entries() { add(item_heap_bytes(item)?)?; }
     Ok(total)

@@ -140,7 +140,7 @@ fn game_harness_a_controller_turns_a_plan_and_chooses_how_to_build_it() {
         let p = &mut hg.state.players[0];
         p.inventory.clear();
         let plan = super::plaque_window::design("Held drawing", 3);
-        p.inventory.set_slot(0, Some(crate::item::ItemStack { item: crate::item::Item::Plan(plan), count: 1 }));
+        p.inventory.set_slot(0, Some(crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(plan)), count: 1 }));
         p.hotbar_slot = 0;
         let anchor = (p.player.pos.x as i32 + 3, p.player.pos.y as i32 - 1, p.player.pos.z as i32 + 3);
         p.ghost_state = Some(crate::plan::GhostState { plan_hotbar_slot: 0, rotations: 0, anchor, toast_state: Default::default() });

@@ -217,6 +217,16 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for B<'_, D> {
         v: T,
     ) -> std::result::Result<T::Value, Self::Error> {
         let _depth = self.enter()?;
+        // A boxed Plan or Book body (`item::BOXED_PLAN`, `BOXED_BOOK`) is its own heap block, which the
+        // slot holding its pointer does not cover: charge it before decoding it.
+        let body = match name {
+            crate::item::BOXED_PLAN => std::mem::size_of::<crate::plan::PlanData>(),
+            crate::item::BOXED_BOOK => std::mem::size_of::<crate::book::BookData>(),
+            _ => 0,
+        };
+        if body != 0 {
+            self.b.borrow_mut().charge_element::<D::Error>(body)?;
+        }
         self.d.deserialize_newtype_struct(name, V { v, b: self.b, inline: false })
     }
     fn deserialize_tuple<T: Visitor<'de>>(

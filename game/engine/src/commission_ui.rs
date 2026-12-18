@@ -454,7 +454,7 @@ pub fn plan_in_slot(
     slot: usize,
 ) -> Option<&PlanData> {
     inventory.slot(slot).and_then(|s| match &s.item {
-        crate::item::Item::Plan(p) => Some(p),
+        crate::item::Item::Plan(p) => Some(&**p),
         _ => None,
     })
 }
@@ -527,7 +527,7 @@ mod tests {
         let mut draft = CommissionDraft::new([0, 0, 0]);
         let plan = small_plan(vec![cell(0, 0, 0, block::STONE)]);
         let mut inv = crate::inventory::Inventory::new();
-        inv.set_slot(0, Some(ItemStack { item: Item::Plan(plan.clone()), count: 1 }));
+        inv.set_slot(0, Some(ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 }));
         let policy = ServerSatsPolicy::bitcoin_enabled_policy();
 
         // No plan slotted → NoPlan.
@@ -594,8 +594,8 @@ mod tests {
         let plan = small_plan(vec![cell(0, 0, 0, block::STONE)]);
         let mut inv = crate::inventory::Inventory::new();
         inv.set_slot(0, Some(ItemStack::new_block(block::STONE, 1)));
-        inv.set_slot(2, Some(ItemStack { item: Item::Plan(plan.clone()), count: 1 }));
-        inv.set_slot(5, Some(ItemStack { item: Item::Plan(plan.clone()), count: 1 }));
+        inv.set_slot(2, Some(ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 }));
+        inv.set_slot(5, Some(ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 }));
         let slots = held_plan_slots(&inv);
         assert_eq!(slots, vec![2, 5]);
     }

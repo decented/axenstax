@@ -232,7 +232,7 @@ fn a_joiner_breaking_a_papered_block_spills_each_attachment_once() {
         .query::<&crate::entity::ItemEntity>()
         .iter()
         .filter_map(|(_, it)| match &it.stack.item {
-            Item::Plan(p) => Some(p.clone()),
+            Item::Plan(p) => Some((**p).clone()),
             _ => None,
         })
         .collect();

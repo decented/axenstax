@@ -136,7 +136,7 @@ fn install_window(view: &mut WindowMut, packet: &crate::pack_wire::PackWindow, f
             && additional.checked_add(bytes).is_some_and(|sum| sum <= crate::action_capacity::MAX_RESIDENT_BODY_BYTES)
         {
             *additional += bytes;
-            *stub = body;
+            **stub = body;
         }
     }
     for at in 0..36 {
@@ -157,7 +157,7 @@ fn install_window(view: &mut WindowMut, packet: &crate::pack_wire::PackWindow, f
     *view.armour = decoded.window.armour;
     let mut bodies = Vec::with_capacity(held_keys.len());
     for stack in (0..36).filter_map(|at| old_inv.take_slot(at)).chain(old_offhand).chain(old_cursor).chain(old_grid.into_iter().flatten().flatten()) {
-        if let Item::Plan(body) = stack.item && body.marker.is_none() { bodies.push(((crate::plan::marker(&body), body.develop_state.is_developed(), stack.count), body)); }
+        if let Item::Plan(body) = stack.item && body.marker.is_none() { bodies.push(((crate::plan::marker(&body), body.develop_state.is_developed(), stack.count), *body)); }
     }
     fn move_body(stack: &mut Option<ItemStack>, bodies: &mut Vec<(PlanKey, crate::plan::PlanData)>) {
         let Some(ItemStack { item: Item::Plan(stub), count }) = stack else { return };
@@ -165,7 +165,7 @@ fn install_window(view: &mut WindowMut, packet: &crate::pack_wire::PackWindow, f
         let marker = crate::plan::marker(stub);
         let developed = stub.develop_state.is_developed();
         if let Some(at) = bodies.iter().position(|(key, _)| *key == (marker, developed, *count)) {
-            *stub = bodies.swap_remove(at).1;
+            **stub = bodies.swap_remove(at).1;
         }
     }
     for at in 0..36 {

@@ -301,7 +301,7 @@ fn world_of_long_records(name: &str) -> (TestHost, Vec<u8>) {
     plan.cells = vec![bincode::deserialize(&[0u8; 1 << 12]).expect("zeros decode as a cell"); 32_768];
     let mut carrier = crate::server::ServerPlayer::new(glam::Vec3::new(0.5, 110.0, 0.5));
     carrier.server_simulated = true;
-    carrier.inventory.set_slot(35, Some(crate::item::ItemStack { item: crate::item::Item::Plan(plan), count: 1 }));
+    carrier.inventory.set_slot(35, Some(crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(plan)), count: 1 }));
     h.server.players.push(carrier);
     h.server.persist_authority().expect("persists");
     for i in 0..6_000 {

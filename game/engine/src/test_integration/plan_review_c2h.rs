@@ -333,7 +333,7 @@ fn a_stamp_and_the_plaque_hand_back_every_recoverable_attachment_exactly_once() 
         ecs.query::<&crate::entity::ItemEntity>()
             .iter()
             .filter_map(|(_, it)| match &it.stack.item {
-                Item::Plan(p) => Some(p.clone()),
+                Item::Plan(p) => Some((**p).clone()),
                 _ => None,
             })
             .collect()
@@ -356,7 +356,7 @@ fn a_stamp_and_the_plaque_hand_back_every_recoverable_attachment_exactly_once() 
     assert_eq!(
         recovered_of(&step.recovered),
         vec![
-            (FIRST, Item::Plan(design.clone()), 1),
+            (FIRST, Item::Plan(Box::new(design.clone())), 1),
             (FIRST, Item::Block(block::WALLPAPER_GREEN), 1),
             (FIRST, Item::Block(block::BLUEPRINT_PAPER), 1),
         ],
@@ -387,7 +387,7 @@ fn a_stamp_and_the_plaque_hand_back_every_recoverable_attachment_exactly_once() 
         vec![
             ((61, 65, 61), Item::Block(block::BLUEPRINT_PAPER), 1),
             ((61, 65, 61), Item::Block(block::WALLPAPER_GREEN), 1),
-            ((61, 65, 61), Item::Plan(design.clone()), 1),
+            ((61, 65, 61), Item::Plan(Box::new(design.clone())), 1),
         ],
         "the blank sheet (top), the wallpaper (south) and the laid Plan (west) in face order, once each"
     );

@@ -84,7 +84,7 @@ pub(super) fn paper_count(hg: &HeadlessGame, seat: usize) -> u32 {
 /// The Plans in `seat`'s bag.
 pub(super) fn copies(hg: &HeadlessGame, seat: usize) -> Vec<PlanData> {
     let inv = &hg.state.players[seat].inventory;
-    (0..36).filter_map(|i| inv.slot(i)).filter_map(|s| match &s.item { Item::Plan(p) => Some(p.clone()), _ => None }).collect()
+    (0..36).filter_map(|i| inv.slot(i)).filter_map(|s| match &s.item { Item::Plan(p) => Some((**p).clone()), _ => None }).collect()
 }
 
 /// Seat 0 opens the plaque it looks at with a real right-click, and the window settles.
@@ -446,13 +446,13 @@ fn game_harness_a_plaque_copy_swapped_into_the_parents_slot_drops_the_derived_fr
     let master = PlanData { name: "The Master".into(), is_master: true, ..design("The Master", 2) };
     let copy = crate::plan_wash::washed(&master);
     assert!(!copy.is_master, "a plaque copy is never a Master");
-    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(master), count: 1 }));
+    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(Box::new(master)), count: 1 }));
     hg.state.players[0].pending_capture = Some(crate::plan::PendingCapture::begin(candidate, &hg.state.players[0].inventory));
     hg.frames(3);
     let boxed = |hg: &HeadlessGame| painted(hg).iter().any(|(t, _, _)| t.starts_with("Mark as derivative of"));
     let p = hg.state.players[0].pending_capture.as_ref().expect("the dialog is open");
     assert!(p.parent_match.is_some() && p.mark_as_derivative && boxed(&hg), "a Master in the slot: the box");
-    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(copy), count: 1 }));
+    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(Box::new(copy)), count: 1 }));
     hg.frames(2);
     let p = hg.state.players[0].pending_capture.as_ref().expect("still open");
     assert_eq!((p.parent_match.as_ref(), p.mark_as_derivative), (None, false), "the copy is no parent");

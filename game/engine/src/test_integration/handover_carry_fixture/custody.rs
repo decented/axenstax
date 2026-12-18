@@ -196,7 +196,7 @@ fn authored(owner: [u8; 32], label: &str) -> PlanData {
 }
 fn find_plan(game: &HeadlessGame, expected: &PlanData) -> usize {
     game.state.players[0].inventory.slots_iter().enumerate().find_map(|(i, stack)| {
-        stack.filter(|stack| matches!(&stack.item, Item::Plan(body) if body == expected && body.marker.is_none())).map(|_| i)
+        stack.filter(|stack| matches!(&stack.item, Item::Plan(body) if **body == *expected && body.marker.is_none())).map(|_| i)
     }).expect("actual grant/add did not install the complete authored Plan")
 }
 fn click(game: &mut HeadlessGame, operation: WindowClick) {
@@ -256,12 +256,12 @@ fn place(game: &mut HeadlessGame, plans: &[PlanData; 3]) {
     let from = find_plan(game, &plans[2]);
     pick(game, from);
     let slot = &game.state.players[0];
-    assert!(matches!(&slot.inventory.slot(bag).unwrap().item, Item::Plan(p) if p == &plans[0]));
+    assert!(matches!(&slot.inventory.slot(bag).unwrap().item, Item::Plan(p) if **p == plans[0]));
     assert!(
-        matches!(&slot.crafting_ui.grid[1][1].as_ref().unwrap().item, Item::Plan(p) if p == &plans[1])
+        matches!(&slot.crafting_ui.grid[1][1].as_ref().unwrap().item, Item::Plan(p) if **p == plans[1])
     );
     assert!(
-        matches!(&slot.crafting_ui.cursor_item.as_ref().unwrap().item, Item::Plan(p) if p == &plans[2])
+        matches!(&slot.crafting_ui.cursor_item.as_ref().unwrap().item, Item::Plan(p) if **p == plans[2])
     );
 }
 fn grant(source: &mut HeadlessGame, peer: &mut HeadlessGame, stack: ItemStack, seat: Seat) {
@@ -347,7 +347,7 @@ pub(in crate::test_integration) fn seed_authored(
             source.state.players[0]
                 .inventory
                 .add_item(ItemStack {
-                    item: Item::Plan(plan.clone()),
+                    item: Item::Plan(Box::new(plan.clone())),
                     count: 1
                 })
                 .is_none()
@@ -385,7 +385,7 @@ pub(in crate::test_integration) fn seed_authored(
             source,
             peer,
             ItemStack {
-                item: Item::Plan(plan.clone()),
+                item: Item::Plan(Box::new(plan.clone())),
                 count: 1,
             },
             seat,

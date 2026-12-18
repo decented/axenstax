@@ -205,7 +205,7 @@ fn c3d_s1_correction_replace_past_the_byte_bound_tears_down() {
     body.cells = vec![cell0; 1200 * 1024 / std::mem::size_of_val(&body.cells[0]).max(1)];
     let bytes = crate::body_residency::allocated_body_bytes(&body).unwrap();
     assert!(bytes > 1024 * 1024 && bytes < 2 * 1024 * 1024 - 256 * 1024, "one body fits the budget alone: {bytes}");
-    crate::window_events::queue(sp, crate::window_events::WindowEvent::Grant(ItemStack { item: Item::Plan(body), count: 1 }), 0);
+    crate::window_events::queue(sp, crate::window_events::WindowEvent::Grant(ItemStack { item: Item::Plan(Box::new(body)), count: 1 }), 0);
     assert!(crate::window_events::strict_replace_fits(sp, &crate::window_events::WindowEvent::WearArmour { hits: 1 }), "the waiting grant alone fits");
     let events = sp.window_events.last_number();
     let stone = Item::Block(STONE);
