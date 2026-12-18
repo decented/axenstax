@@ -1,0 +1,23 @@
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Fri, 18 Dec 2026 11:12:01 +0000
+Label: Axe'n'Stax
+Origin: Axe'n'Stax
+Suite: stable
+MD5Sum:
+ fbce6e84c070e9c89fb6a435538c0fee              144 Release
+ e97d316651d53f1b9b79f4cdc55b2a73              617 main/binary-amd64/Packages
+ 687c62dd5619dced0a03a46b21906fa6              459 main/binary-amd64/Packages.gz
+SHA1:
+ 7573957ad16f6bb1474df908c5be59b79f5b42f6              144 Release
+ 9d52753cafb96f6c1e2809f25f4a3d8a32ab4a96              617 main/binary-amd64/Packages
+ a814e3b9d0f9a42ebef9bb348b93b079ccd0a83d              459 main/binary-amd64/Packages.gz
+SHA256:
+ 1c8a94950b48f7eb79d2b42b221d18c6e416bc4623eb0200cb5a9c6c4dad0d38              144 Release
+ 7ec11d000ad0aa0c8a12b1516757752ccdcecd7970910fb3d2bce6072fb8aea8              617 main/binary-amd64/Packages
+ 845cff9d9fac3042dbc633b1a6d6ea09db24120d571545bccb62bcb9ae789120              459 main/binary-amd64/Packages.gz
+SHA512:
+ 371de012447a13c386b59fd39f2b9e39c4782be4a550c5c087e34ceb3d218a9376723574b5b619ae3746de4d9f248bb4c6dc78da3194340d9fba9d1f36220358              144 Release
+ 0976df4d1acbd7b539bac7c8f76982269f60a6d22bdfc367b1d368852d91c61b990c636e4f307a1c2eb1ef48acdb5199c63fad335a3b62040886ac1d16de3c51              617 main/binary-amd64/Packages
+ 888a1450df57ae7fc9c208719e2e6767047760a7363d38392bc41cfb5fbfb755f50dcb0f7717de756a1e82655b08bb296f586c91f694654bfa5052c019058444              459 main/binary-amd64/Packages.gz

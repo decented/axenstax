@@ -1,0 +1,15 @@
+Package: axe-n-stax
+Architecture: amd64
+Version: 0.7.2
+Priority: optional
+Maintainer: Decented
+Installed-Size: 73326
+Filename: pool/main/axenstax-engine_0.7.2_amd64.deb
+Size: 27258730
+MD5sum: f4d996434551dd859dd82a050c2dbc85
+SHA1: 136f55498978569d9420e9e4b37702a9aa6a8dfe
+SHA256: e4252a1392a7c99edc46afcfa66a61391e2cfcfaa7de60267809418683e0e18d
+SHA512: b6c874c36ea99bf4239f9ab5dc9dd6e8574000f5b40d64428e3ff43ba6cff02e94424ac2617669e55edac95233861c881b5f3183b5b01989c981844e3f380360
+Description: Axe'n'Stax: a block-building world you own. Build, farm and explore, then make places come alive. Self-hostable.
+ (none)
+
