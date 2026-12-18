@@ -11363,7 +11363,9 @@ impl super::GameState {
                 let busy = crate::launch_links::Busy {
                     fray_join: self.fray_join.is_some(),
                     seated: self.remote_client.is_some(),
-                    online: self.online_join.is_some() || self.online_prep.is_some(),
+                    online: self.online_join.is_some()
+                        || self.online_prep.is_some()
+                        || self.npub_join.current().is_some(),
                     world_hop: self.pending_workshop_for_skin
                         || self.pending_menu_action.is_some()
                         || self.pending_online_world.is_some(),
@@ -11912,9 +11914,22 @@ impl super::GameState {
                             operator_npub,
                         }) => {
                             let ctx = npub_join::Ctx { operator_npub, address: address.clone(), arm, checked };
-                            menu_state.notice = None;
-                            menu_state.dialog = npub_join::begin(&mut self.npub_join, ctx, &self.graphics.online_relays);
-                            None
+                            // One join at a time, across every way in.
+                            let others = npub_join::others_pending(
+                                &self.fray_join,
+                                &self.online_join,
+                                &self.online_prep,
+                                &self.remote_client,
+                                &self.pending_online_world,
+                            );
+                            match npub_join::begin(&mut self.npub_join, ctx, &self.graphics.online_relays, others) {
+                                Ok(dialog) => {
+                                    menu_state.notice = None;
+                                    menu_state.dialog = dialog;
+                                    None
+                                }
+                                Err(why) => Some(Err(why.to_string())),
+                            }
                         }
                         Err(e) => Some(Err(e)),
                     };

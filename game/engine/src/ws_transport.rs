@@ -142,6 +142,10 @@ impl ServerTransport for WebSocketServerTransport {
 /// only ever holds up itself (audit 2026-09-27: one idle socket used to block
 /// every later join for good).
 pub const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the native client's dial has, from the start: DNS, TCP connect, TLS and the WebSocket upgrade
+/// together (2026-12 security review C7). Longer than [`WS_HANDSHAKE_TIMEOUT`], whose clock starts only once
+/// the server has the TCP connection, so a slow mobile or TLS link is not cut off.
+pub const WS_CLIENT_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
 // ─────────────────────── client side (native joiner) ────────────────────────
 
@@ -531,11 +535,13 @@ pub fn spawn_ws_accept_thread(
 /// no other is taken, whatever names or issuer it carries. Without a pin a `wss://` address is checked
 /// against the public roots as before. A pin on a `ws://` address is refused (there is no certificate).
 ///
-/// The TCP connect, TLS and WebSocket upgrade together get [`WS_HANDSHAKE_TIMEOUT`] (the server's own bound on
-/// an upgrade; the 2026-12 security review, C7): a server that accepts and never answers closes the transport,
-/// so the loading screen says it could not reach the host instead of waiting out its own clock.
+/// DNS, the TCP connect, TLS and the WebSocket upgrade together get [`WS_CLIENT_CONNECT_TIMEOUT`] (the
+/// 2026-12 security review, C7): a server that accepts and never answers closes the transport, so the loading
+/// screen says it could not reach the host instead of waiting out its own clock. (A DNS lookup tokio has
+/// handed to its blocking pool is not stopped by this; the dial gives up on it and the thread ends when it
+/// returns.)
 pub fn connect_ws(url: &str) -> Result<WebSocketClientTransport, String> {
-    connect_ws_within(url, WS_HANDSHAKE_TIMEOUT)
+    connect_ws_within(url, WS_CLIENT_CONNECT_TIMEOUT)
 }
 
 /// [`connect_ws`] with the handshake bound given (tests shorten it).
@@ -596,6 +602,9 @@ fn connect_ws_within(url: &str, handshake: Duration) -> Result<WebSocketClientTr
                 }
                 log::info!("WebSocket client bridge closed");
             });
+            // The thread ends (and `is_closed` says so) without waiting for a DNS lookup still on the
+            // runtime's blocking pool (independent review of C7).
+            rt.shutdown_background();
         })
         .map_err(|e| format!("Failed to spawn ws client thread: {e}"))?;
 
@@ -1127,7 +1136,7 @@ mod tests {
         assert!(wait_until(|| client.is_closed()), "the stalled handshake never gave up");
         assert!(started.elapsed() >= bound, "gave up after {:?}, before the bound", started.elapsed());
         assert!(client.try_recv_from_server().is_none());
-        assert_eq!(super::WS_HANDSHAKE_TIMEOUT, Duration::from_secs(10), "the client's bound is the server's");
+        assert_eq!(super::WS_CLIENT_CONNECT_TIMEOUT, Duration::from_secs(20), "the client's whole dial");
     }
 
     /// A server-side transport on loopback with the given liveness times, and the raw client socket.

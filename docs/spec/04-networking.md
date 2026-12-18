@@ -456,35 +456,57 @@ keeps at most 32 events a query, and ends the whole resolve by 10 s.
 **Join by operator npub never holds the frame (2026-12 security review C7).**
 Until then the press waited on the lookup's channel on the game thread, so the
 window froze for up to 10 s. Now (`game_loop/npub_join.rs`, native only) the
-press starts the lookup on a worker thread with its own one-thread runtime, and
-the game polls its channel once a frame (`GameState::poll_npub_join`, next to
-`poll_fray`). Meanwhile the lobby shows a "Connecting…" window
-(`MenuDialog::Connecting`): "Looking for <name>'s server…", where `<name>` is
-what the player's own book calls the operator (`plan_name::reader_name`, else a
-short npub; never the relay's server name), "This can take a few seconds." and
-Cancel. Cancel, Escape and a controller's Back close it and leave the player on
-the lobby page they pressed Join on. One attempt at a time: a new press replaces
-the old attempt. The window carries its attempt's id, and an attempt whose
-window is gone (or shows another attempt) is dropped unread; dropping it drops
-the channel's receiver, so a cancelled or replaced lookup's late answer has
-nowhere to land and can never start a join. Besides the lookup's own 10 s, an
-attempt whose worker never answers ends at `ATTEMPT_CAP` (12 s) with "Couldn't
-join <address>: the server couldn't be found in time." When the lookup answers,
-everything after it is the old path in the old order: the first endpoint, the
-join's arm asked again (D-R16), the dial under the sign-in generation the press
-was checked under (D-R13, D-R18), the visit's arm set on the client, My Servers
-written only on the verified `JoinAccept`; the world is then entered as a join
-on the lobby's next frame, as a Fray join is (`pending_online_world`). A failed
-lookup or a refusal shows the same `join_failure_notice` line as before. The
-dial itself never blocked (`ws_transport::connect_ws` connects on its own
+press hands the lookup to one worker thread, which keeps its own one-thread
+runtime for later lookups and runs one lookup at a time, and the game polls the
+answer channel once a frame (`GameState::poll_npub_join`, next to `poll_fray`).
+Meanwhile the lobby shows a "Connecting…" window (`MenuDialog::Connecting`):
+"Looking for <npub1…>'s server…", "This can take a few seconds." and Cancel. The
+operator is named by a short npub only, never a contact-book name: a book name
+can have come from a host (an invite's world name kept as the contact's name),
+and the row does not say which. Cancel, Escape and a controller's Back close it
+and leave the player on the lobby page they pressed Join on.
+
+One join at a time across every way in: a press while a Fray join, an online
+join or preparation, a seat or a world waiting to be entered is under way is
+refused ("Couldn't join <address>: something else is still connecting. Try
+again once it has finished."), and so is an answer that arrives once one of
+those has appeared, so this path never replaces another join's client. While
+an attempt runs, a tapped link waits (`launch_links::Busy::online`), and the
+modal window takes the lobby's input. A new attempt replaces the old one. The
+window carries its attempt's id, and an attempt whose window is gone (or shows
+another attempt) is dropped unread; dropping it drops the channel's receiver,
+so a cancelled or replaced lookup's late answer has nowhere to land and can
+never start a join, and sets the attempt's cancel flag, which the worker checks
+every 50 ms: the lookup future is dropped with its relay sockets and the worker
+moves on. (A DNS lookup tokio has handed to its blocking pool runs to its end
+there; nothing waits for it.) An answer is never acted on in the frame it is
+read: it is held and acted on at the next poll, and only if the window still
+shows that attempt, so the frame's input (an egui Cancel click, a controller's
+Back) always comes between and a Cancel pressed the frame an answer arrives
+wins. Besides the lookup's own 10 s, an attempt ends at `ATTEMPT_CAP` (12 s)
+with "Couldn't join <address>: the server couldn't be found in time."; the
+deadline is checked before an answer is read, so an answer read after it is not
+taken. When the lookup's answer is acted on, everything after it is the old
+path in the old order: the first endpoint, the join's arm asked again (D-R16),
+the dial under the sign-in generation the press was checked under (D-R13,
+D-R18), the visit's arm set on the client, My Servers written only on the
+verified `JoinAccept`; the world is then entered as a join on the lobby's next
+frame, as a Fray join is (`pending_online_world`). A failed lookup or a refusal
+shows the same `join_failure_notice` line as before.
+
+The dial itself never blocked (`ws_transport::connect_ws` connects on its own
 thread), but it had no bound: a server that accepted TCP and never finished
 the TLS or WebSocket upgrade held the join until the loading screen's 90 s
-`JOIN_ACCEPT_TIMEOUT_SECS`. The client's connect, TLS and upgrade now share
-`WS_HANDSHAKE_TIMEOUT` (10 s, the server's own bound on an upgrade); past it the
-transport closes and the loading screen says it could not reach the host. This
+`JOIN_ACCEPT_TIMEOUT_SECS`. The client's DNS lookup, TCP connect, TLS and
+upgrade now share `WS_CLIENT_CONNECT_TIMEOUT` (20 s, counted from the start of
+the dial; longer than the server's 10 s `WS_HANDSHAKE_TIMEOUT`, whose clock
+starts only once it holds the TCP connection, so a slow mobile or TLS link is
+not cut off). Past it the transport closes and the loading screen says it could
+not reach the host; the client thread shuts its runtime down without waiting
+for a DNS lookup still on the blocking pool, so the close is seen at once. This
 bound covers every native `ws://` / `wss://` join, not only joins by npub. The
 loading screen's 90 s wait for `JoinAccept` (which covers a signer approving on
-a phone) is unchanged.
+a phone) is unchanged and overlaps it.
 
 **Admission.** Contacts at Kin or Kith are admitted. A 16-byte invite bearer lets
 one person into this hosted world until it expires: the first persona admitted with

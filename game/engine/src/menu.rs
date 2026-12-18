@@ -77,7 +77,7 @@ pub enum MenuDialog {
     #[cfg(not(target_arch = "wasm32"))]
     JoinKeep { invite: crate::keeps::Invite },
     /// A join by a server operator's npub looking for its server: "Connecting…", naming the
-    /// operator as the player's own book does, with Cancel. `attempt` ties the window to the one
+    /// operator by a short npub, with Cancel. `attempt` ties the window to the one
     /// attempt it shows (`game_loop::npub_join`); closing it (Cancel, Escape, Back) lets that attempt
     /// go, and a late answer starts nothing. Native only.
     #[cfg(not(target_arch = "wasm32"))]
