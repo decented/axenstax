@@ -76,6 +76,12 @@ pub enum MenuDialog {
     /// identity to its maker without a yes. Native only. (`Invite`'s `Debug` hides the secret.)
     #[cfg(not(target_arch = "wasm32"))]
     JoinKeep { invite: crate::keeps::Invite },
+    /// A join by a server operator's npub looking for its server: "Connecting…", naming the
+    /// operator by a short npub, with Cancel. `attempt` ties the window to the one
+    /// attempt it shows (`game_loop::npub_join`); closing it (Cancel, Escape, Back) lets that attempt
+    /// go, and a late answer starts nothing. Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    Connecting { attempt: u64, name: String },
     /// Web-only: an explainer popup for a capability that lives in the native
     /// desktop app (Stash / Join / Host). The web build is a local sandbox, so
     /// these are shown as clickable explainers that point at the free app.
@@ -2447,6 +2453,29 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                             state.dialog = MenuDialog::None;
                         }
                     });
+                });
+            return action;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        MenuDialog::Connecting { name, .. } => {
+            use crate::game_loop::npub_join as words;
+            egui::Window::new(words::TITLE)
+                .max_width(crate::ui_safe_area::rect(ctx).width() - 24.0)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.set_max_width(380.0);
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(egui::RichText::new(words::looking_for(&name)).strong());
+                    });
+                    ui.add_space(6.0);
+                    ui.label(words::MAY_TAKE);
+                    ui.add_space(14.0);
+                    if ui.button(words::CANCEL).clicked() {
+                        state.dialog = MenuDialog::None;
+                    }
                 });
             return action;
         }

@@ -1755,6 +1755,10 @@ pub(crate) struct GameState {
     /// its host; `poll_fray` drives it from the lobby.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fray_join: Option<crate::fray_play::PendingJoin>,
+    /// A join by a server operator's npub looking for its server, while the lobby shows its
+    /// Connecting window; `poll_npub_join` drives it (`game_loop::npub_join`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) npub_join: crate::game_loop::npub_join::NpubJoins,
     /// The Keep the player is joining by its invite (a pasted link or a saved Keep),
     /// until they are seated and it is saved in My Keeps (`poll_keeps`).
     #[cfg(not(target_arch = "wasm32"))]
@@ -2721,6 +2725,8 @@ impl GameState {
             standing_deeds: crate::places::standing::DEFAULT_STANDING_DEEDS,
             #[cfg(not(target_arch = "wasm32"))]
             fray_join: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            npub_join: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pending_keep: None,
             #[cfg(not(target_arch = "wasm32"))]

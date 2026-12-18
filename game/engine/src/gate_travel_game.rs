@@ -538,13 +538,7 @@ impl crate::GameState {
         let join = self.online_join.take();
         let called = join.is_some();
         crate::online_prep::retire(join);
-        let client = if landed { self.remote_client.take() } else { None };
-        let attached = client.is_some();
-        drop(client);
-        if attached {
-            self.joined_host = None;
-            self.joined_continuation = None;
-        }
+        let attached = landed && self.drop_remote_client();
         if !(prep || called || attached) {
             return false;
         }
@@ -577,7 +571,9 @@ impl crate::GameState {
                 TravelPress::Cancel => {
                     // D8, D9 — the player stops it: nothing in flight is kept, and the screen offers Go back.
                     self.stop_online();
-                    self.remote_client = None;
+                    // A client that landed this frame goes with the host it verified (independent re-review,
+                    // blocker 2).
+                    self.drop_remote_client();
                     self.crossing = self.crossing.as_ref().map(|_| Crossing::Closed { why: None });
                 }
                 TravelPress::GoBack => {

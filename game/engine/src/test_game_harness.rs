@@ -236,6 +236,9 @@ mod tests {
     #[path = "launch_link.rs"]
     mod launch_link;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "npub_join.rs"]
+    mod npub_join;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "solo_hosted.rs"]
     mod solo_hosted;
     // Tier 3 S6a — the keep through the real game: each execution, the --no-lend flag, a commission.
