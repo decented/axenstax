@@ -18,9 +18,14 @@
 //! runs to the end on that pool; nothing waits for it.) The window is tied to its attempt by id: once the
 //! window is gone (Cancel, Escape, Back, the lobby left for a world) the attempt is let go unread.
 //!
-//! An answer is never acted on the frame it is read: it is held, and acted on at the next poll only if the
-//! window is still showing that attempt. The frame's input (a Cancel click, a controller's Back) comes
-//! between, so a Cancel pressed the frame an answer arrives always wins (independent review, blocker 1).
+//! The poll that can act on an answer runs only in a lobby frame that has handled its input: after the
+//! menu's egui pass (the Cancel click), the controller's Back (`pad::lobby_nav`) and the lobby's actions,
+//! never at the top of the frame, where the lobby's 50 ms frame cap can return before any input is read
+//! (independent re-review, blocker 1). Escape is handled as its key event arrives. Outside the lobby the
+//! attempt is let go at the top of the frame, unread ([`NpubJoins::let_go`]). An answer is also never acted
+//! on at the poll that reads it: it is held, and acted on at the next poll only if the window is still
+//! showing that attempt, so a whole frame's input comes between and a Cancel pressed the frame an answer
+//! arrives always wins (independent review, blocker 1).
 //!
 //! Everything after the lookup is the path the blocking join took, in the same order:
 //! [`super::join_resolved_server`] (the first endpoint, then the join's arm asked again, review fix D-R16,
@@ -50,6 +55,8 @@ pub(crate) const NOT_FOUND_IN_TIME: &str = "the server couldn't be found in time
 const LOOKUP_STOPPED: &str = "the search for the server stopped.";
 /// Why a join by npub was not started, or not finished: another join is under way.
 pub(crate) const ANOTHER_JOIN: &str = "something else is still connecting. Try again once it has finished.";
+/// The lobby's line when a room code, LAN room or Keep join was not started: another join is under way.
+pub(crate) const ANOTHER_JOIN_LINE: &str = "Something else is still connecting. Try again once it has finished.";
 
 /// The Connecting window's first line.
 pub(crate) fn looking_for(name: &str) -> String {
@@ -227,6 +234,12 @@ impl<R: Send + 'static> NpubJoins<R> {
         self.current.as_ref().map(|a| a.id)
     }
 
+    /// Let the attempt go unread (the player left the lobby): its receiver is dropped and its worker told to
+    /// stop. Returns whether there was one.
+    pub(crate) fn let_go(&mut self) -> bool {
+        self.current.take().is_some()
+    }
+
     /// Poll the attempt, once a frame. `shown` is the attempt the lobby's Connecting window is for (`None`
     /// with no such window): an attempt whose window is gone is let go unread. An answer is read at one poll
     /// and handed back at the next, so the frame's input comes between. A finished attempt is over.
@@ -257,20 +270,25 @@ impl<R: Send + 'static> NpubJoins<R> {
     }
 }
 
-/// Whether another way in is under way: a Fray join, an online join or preparation, a seat, or a world
-/// waiting to be entered. Generic so the menu arm (which holds the menu) can pass the fields themselves.
+/// Whether a join is under way: a Fray join, an online join or preparation, a seat, a world waiting to be
+/// entered, or a join by npub looking for its server (`npub_pending`, [`NpubJoins::current`]). Every press
+/// that starts a join asks it first (npub, address, room code, LAN room, Keep), so one join runs at a time
+/// (independent re-review, blocker 2). Generic so the menu arm (which holds the menu) can pass the fields
+/// themselves.
 pub(crate) fn others_pending<A, B, C, D, E>(
     fray_join: &Option<A>,
     online_join: &Option<B>,
     online_prep: &Option<C>,
     remote_client: &Option<D>,
     pending_online_world: &Option<E>,
+    npub_pending: bool,
 ) -> bool {
     fray_join.is_some()
         || online_join.is_some()
         || online_prep.is_some()
         || remote_client.is_some()
         || pending_online_world.is_some()
+        || npub_pending
 }
 
 /// What the Connecting window calls the operator: a short npub. Never a book name: a name in the book can
@@ -297,9 +315,19 @@ pub(crate) fn begin(joins: &mut NpubJoins, ctx: Ctx, relays: &[String], others: 
 }
 
 impl crate::GameState {
-    /// The join by npub under way, once a frame and never blocking: let go when its window is gone; once its
-    /// answer has been held over a frame with the window still up, the window closes and the join goes on
-    /// as a press did, or the lobby says why not.
+    /// Outside the lobby, at the top of every frame: the attempt belongs to the lobby's Connecting window, so
+    /// it is let go unread (nothing is ever acted on here).
+    pub(crate) fn let_go_of_npub_join_outside_lobby(&mut self) {
+        if !matches!(self.mode, GameMode::Menu(_)) && self.npub_join.let_go() {
+            log::info!("[join] the lobby was left, so the server search was let go");
+        }
+    }
+
+    /// The join by npub under way, never blocking. Called only in a lobby frame after its input has been
+    /// handled (the menu's egui pass, the controller's Back, the lobby's actions), never from a frame the
+    /// lobby's frame cap cut short. Let go when its window is gone; once its answer has been held over a
+    /// frame with the window still up, the window closes and the join goes on as a press did, or the lobby
+    /// says why not.
     pub(crate) fn poll_npub_join(&mut self) {
         let shown = match &self.mode {
             GameMode::Menu(menu) => match &menu.dialog {
@@ -327,6 +355,7 @@ impl crate::GameState {
             &self.online_prep,
             &self.remote_client,
             &self.pending_online_world,
+            self.npub_join.current().is_some(),
         ) {
             true => Err(ANOTHER_JOIN.to_string()),
             false => answer,
@@ -430,6 +459,68 @@ mod tests {
         assert_eq!(joins.poll(None, now), Poll::LetGo);
         assert!(cancel.load(Ordering::Relaxed), "its worker is told to stop");
         assert_eq!(joins.poll(None, now), Poll::Idle, "nothing comes of it");
+    }
+
+    /// One lobby frame in the order `update_and_render_frame` runs it: a frame the lobby's 50 ms cap cuts
+    /// short returns before the input and the poll (`None`); a full frame handles its input first
+    /// (`cancel` closes the window, as a Cancel click, a controller's Back or Escape does) and polls after.
+    fn lobby_frame(
+        joins: &mut NpubJoins<u32>,
+        shown: &mut Option<u64>,
+        capped: bool,
+        cancel: bool,
+        now: Instant,
+    ) -> Option<Poll<u32>> {
+        if capped {
+            return None;
+        }
+        if cancel {
+            *shown = None;
+        }
+        Some(joins.poll(*shown, now))
+    }
+
+    /// Independent re-review, blocker 1: an answer read at one full frame is never acted on in a frame the
+    /// lobby's cap cut short (it handled no input), and the next full frame's Cancel still wins.
+    #[test]
+    fn a_frame_cut_short_by_the_lobby_cap_never_acts_on_an_answer() {
+        let now = Instant::now();
+        let mut joins = NpubJoins::<u32>::default();
+        let (id, tx, cancel) = start(&mut joins, "axenstax://a", now);
+        let mut shown = Some(id);
+        tx.send(Ok(1)).unwrap();
+        assert_eq!(lobby_frame(&mut joins, &mut shown, false, false, now), Some(Poll::Waiting), "read and held");
+        for _ in 0..3 {
+            assert_eq!(lobby_frame(&mut joins, &mut shown, true, false, now), None, "a capped frame does nothing");
+        }
+        assert_eq!(joins.current(), Some(id), "still held through the capped frames");
+        assert_eq!(lobby_frame(&mut joins, &mut shown, false, true, now), Some(Poll::LetGo), "the Cancel wins");
+        assert!(cancel.load(Ordering::Relaxed));
+        assert_eq!(lobby_frame(&mut joins, &mut shown, false, false, now), Some(Poll::Idle), "no join starts");
+
+        // With no Cancel, the answer is acted on only at a full frame after the one that read it.
+        let (id, tx, _) = start(&mut joins, "axenstax://b", now);
+        let mut shown = Some(id);
+        tx.send(Ok(2)).unwrap();
+        assert_eq!(lobby_frame(&mut joins, &mut shown, false, false, now), Some(Poll::Waiting));
+        assert_eq!(lobby_frame(&mut joins, &mut shown, true, false, now), None);
+        assert_eq!(
+            lobby_frame(&mut joins, &mut shown, false, false, now),
+            Some(Poll::Done(ctx("axenstax://b"), Ok(2)))
+        );
+    }
+
+    /// Outside the lobby the attempt is let go unread, and its late answer has nowhere to land.
+    #[test]
+    fn letting_go_drops_the_attempt_unread() {
+        let now = Instant::now();
+        let mut joins = NpubJoins::<u32>::default();
+        assert!(!joins.let_go(), "nothing to let go");
+        let (id, tx, cancel) = start(&mut joins, "axenstax://a", now);
+        assert!(joins.let_go());
+        assert!(cancel.load(Ordering::Relaxed), "its worker is told to stop");
+        assert!(tx.send(Ok(1)).is_err(), "nobody is listening");
+        assert_eq!(joins.poll(Some(id), now), Poll::Idle);
     }
 
     #[test]
@@ -544,11 +635,12 @@ mod tests {
     fn a_press_while_another_join_is_under_way_starts_nothing() {
         let none: Option<()> = None;
         let some = Some(());
-        assert!(!others_pending(&none, &none, &none, &none, &none));
+        assert!(!others_pending(&none, &none, &none, &none, &none, false));
         for k in 0..5 {
             let pick = |i: usize| if i == k { &some } else { &none };
-            assert!(others_pending(pick(0), pick(1), pick(2), pick(3), pick(4)), "field {k}");
+            assert!(others_pending(pick(0), pick(1), pick(2), pick(3), pick(4), false), "field {k}");
         }
+        assert!(others_pending(&none, &none, &none, &none, &none, true), "a join by npub looking for its server");
         let mut joins = NpubJoins::default();
         assert_eq!(begin(&mut joins, ctx("axenstax://a"), &[], true).err(), Some(ANOTHER_JOIN));
         assert_eq!(joins.current(), None, "no attempt started");

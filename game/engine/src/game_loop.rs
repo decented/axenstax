@@ -10237,9 +10237,10 @@ impl super::GameState {
         // flight, every frame and in every mode (a join starts in the lobby).
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_fray();
-        // A join by a server operator's npub looking for its server (the Connecting window).
+        // A join by a server operator's npub belongs to the lobby's Connecting window: let go here once the
+        // lobby is left. Its answer is acted on only after a lobby frame's input (`poll_npub_join`, below).
         #[cfg(not(target_arch = "wasm32"))]
-        self.poll_npub_join();
+        self.let_go_of_npub_join_outside_lobby();
         // My Keeps: save a return pass a Keep sent, and a Keep joined by invite once seated.
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_keeps();
@@ -11593,9 +11594,22 @@ impl super::GameState {
             // replaces it, or this frame's own Join Game), never by its folder name, because a listed legacy
             // "remote_game" save is the player's own world.
             #[cfg(not(target_arch = "wasm32"))]
-            let staged_landing = self.pending_online_world.take();
+            let mut staged_landing = self.pending_online_world.take();
             #[cfg(not(target_arch = "wasm32"))]
             let mut joined_by_press = false;
+            // One join at a time, across every way in (independent re-review, blocker 2): a press that would
+            // start a join (npub, address, room code, LAN room, Keep) while another is under way is refused,
+            // after its own household and sign-in checks, before anything is dialled. A landing staged this
+            // frame has its client in `remote_client`.
+            #[cfg(not(target_arch = "wasm32"))]
+            let join_busy = npub_join::others_pending(
+                &self.fray_join,
+                &self.online_join,
+                &self.online_prep,
+                &self.remote_client,
+                &self.pending_online_world,
+                self.npub_join.current().is_some(),
+            );
 
             // Spec 40 — "Reset Workshop" enters the Workshop exactly like the normal
             // button, but flags a one-shot room-wipe applied once the world loads.
@@ -11800,6 +11814,9 @@ impl super::GameState {
                             menu_state.notice = None;
                             menu_state.dialog = crate::menu::MenuDialog::JoinKeep { invite };
                         }
+                        crate::keeps::JoinRoute::Join(_) if join_busy => {
+                            menu_state.notice = Some(npub_join::ANOTHER_JOIN_LINE.to_string());
+                        }
                         crate::keeps::JoinRoute::Join(invite) => {
                             let checked = gate.unwrap_or_default();
                             let join = crate::fray_play::PendingJoin::invite(&invite, &self.graphics.online_relays)
@@ -11820,6 +11837,7 @@ impl super::GameState {
                     } else {
                         match crate::join_rules::checked(crate::join_rules::Arm::Keep) {
                             Err(why) => menu_state.notice = Some(why.to_string()),
+                            Ok(_) if join_busy => menu_state.notice = Some(npub_join::ANOTHER_JOIN_LINE.to_string()),
                             Ok(checked) => {
                                 let join = crate::fray_play::PendingJoin::invite(&invite, &self.graphics.online_relays)
                                     .checked_at(checked);
@@ -11845,6 +11863,7 @@ impl super::GameState {
                     let gate = crate::join_rules::checked(crate::join_rules::Arm::RoomCode);
                     match decented_net::room::normalize_code(&text) {
                         Some(_) if gate.is_err() => menu_state.notice = gate.err().map(str::to_string),
+                        Some(_) if join_busy => menu_state.notice = Some(npub_join::ANOTHER_JOIN_LINE.to_string()),
                         Some(code) => {
                             log::info!("Joining room {code} over Fray");
                             let join = crate::fray_play::PendingJoin::code(&code, &self.graphics.online_relays)
@@ -11862,6 +11881,7 @@ impl super::GameState {
                     // Tier 3 S10a: refused where `LanPlay` is off; otherwise today's rule.
                     match crate::join_rules::checked(crate::join_rules::Arm::LanRoom) {
                         Err(why) => menu_state.notice = Some(why.to_string()),
+                        Ok(_) if join_busy => menu_state.notice = Some(npub_join::ANOTHER_JOIN_LINE.to_string()),
                         Ok(checked) => {
                             log::info!("Joining LAN room {} over Fray", room.code);
                             let join =
@@ -11903,6 +11923,8 @@ impl super::GameState {
                     let gate = crate::join_rules::checked(arm);
                     let checked = gate.unwrap_or_default();
                     let connect_result = match gate.map_err(str::to_string).and(parsed) {
+                        // One join at a time: nothing is dialled while another is under way.
+                        Ok(_) if join_busy => Some(Err(npub_join::ANOTHER_JOIN.to_string())),
                         Ok(crate::server_identity::connect::ConnectInfo::Direct {
                             url,
                             operator_npub,
@@ -11914,15 +11936,8 @@ impl super::GameState {
                             operator_npub,
                         }) => {
                             let ctx = npub_join::Ctx { operator_npub, address: address.clone(), arm, checked };
-                            // One join at a time, across every way in.
-                            let others = npub_join::others_pending(
-                                &self.fray_join,
-                                &self.online_join,
-                                &self.online_prep,
-                                &self.remote_client,
-                                &self.pending_online_world,
-                            );
-                            match npub_join::begin(&mut self.npub_join, ctx, &self.graphics.online_relays, others) {
+                            // `join_busy` refused this above; asked again inside `begin` all the same.
+                            match npub_join::begin(&mut self.npub_join, ctx, &self.graphics.online_relays, join_busy) {
                                 Ok(dialog) => {
                                     menu_state.notice = None;
                                     menu_state.dialog = dialog;
@@ -12403,6 +12418,19 @@ impl super::GameState {
                     }
                 }
                 crate::menu::MenuAction::None => {}
+            }
+
+            // A join by npub looking for its server: polled here, after this frame's Cancel click, controller
+            // Back and lobby actions, and never in a frame the 50 ms lobby cap cut short (it returns above
+            // before any input), so a Cancel always wins (independent re-review, blocker 1). Not when a
+            // press opened a world this frame: the attempt is let go at the next frame's top. A join it
+            // starts is entered as this frame's landing.
+            #[cfg(not(target_arch = "wasm32"))]
+            if load_world.is_none() {
+                self.poll_npub_join();
+                if staged_landing.is_none() {
+                    staged_landing = self.pending_online_world.take();
+                }
             }
 
             // S11b G2 (S12a-08) — a press that opened a world wins over a landing staged this frame; with no

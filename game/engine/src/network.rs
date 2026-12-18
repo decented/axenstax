@@ -525,15 +525,35 @@ async fn bridge_loop(
 }
 
 /// Client half of the stream handshake: open the game stream and write the
-/// zero-length hello frame that makes it visible to the server.
+/// zero-length hello frame that makes it visible to the server. Bounded by
+/// [`STREAM_OPEN_TIMEOUT`], the wait the server gives the same stream: a peer
+/// that completes the QUIC handshake but never grants a stream (or credit for
+/// the hello) would otherwise hold a contact join in its connection phase for
+/// ever, and with it the lobby's one-join-at-a-time guard (independent
+/// re-review of the join-by-npub lane). An error here is the join's ordinary
+/// "could not connect" failure.
 async fn open_game_stream(
     conn: &quinn::Connection,
 ) -> Result<(quinn::SendStream, quinn::RecvStream), String> {
-    let (mut send, recv) = conn.open_bi().await.map_err(|e| format!("open stream: {e}"))?;
-    send.write_all(&0u32.to_le_bytes())
-        .await
-        .map_err(|e| format!("stream hello: {e}"))?;
-    Ok((send, recv))
+    open_game_stream_within(conn, STREAM_OPEN_TIMEOUT).await
+}
+
+/// [`open_game_stream`] within `limit` (tests shorten it).
+async fn open_game_stream_within(
+    conn: &quinn::Connection,
+    limit: std::time::Duration,
+) -> Result<(quinn::SendStream, quinn::RecvStream), String> {
+    let open = async {
+        let (mut send, recv) = conn.open_bi().await.map_err(|e| format!("open stream: {e}"))?;
+        send.write_all(&0u32.to_le_bytes())
+            .await
+            .map_err(|e| format!("stream hello: {e}"))?;
+        Ok((send, recv))
+    };
+    match tokio::time::timeout(limit, open).await {
+        Ok(opened) => opened,
+        Err(_) => Err(format!("open stream: no stream within {limit:?}")),
+    }
 }
 
 /// Spawn a background tokio runtime that bridges a QUIC connection
@@ -913,6 +933,83 @@ mod tests {
         let client_b = channel_binding_of(&conn);
         let server_b = accept.await.unwrap();
         (server_b, client_b)
+    }
+
+    /// A loopback server that completes the QUIC handshake but grants a client no
+    /// stream (a stuck or hostile peer), and keeps every connection it accepts.
+    fn streamless_server(rt: &tokio::runtime::Runtime) -> (quinn::Endpoint, SocketAddr) {
+        let mut config = server_quinn_config().unwrap();
+        let mut t = quinn::TransportConfig::default();
+        t.max_concurrent_bidi_streams(0u32.into());
+        t.max_idle_timeout(Some(quinn::IdleTimeout::try_from(Liveness::DEFAULT.idle).unwrap()));
+        config.transport_config(Arc::new(t));
+        let server = rt
+            .block_on(async { quinn::Endpoint::server(config, "127.0.0.1:0".parse().unwrap()) })
+            .unwrap();
+        let addr = server.local_addr().unwrap();
+        let accepting = server.clone();
+        rt.spawn(async move {
+            let mut kept = Vec::new();
+            while let Some(incoming) = accepting.accept().await {
+                if let Ok(conn) = incoming.await {
+                    kept.push(conn);
+                }
+            }
+        });
+        (server, addr)
+    }
+
+    /// Independent re-review of the join-by-npub lane: a peer that never grants
+    /// the game stream ends the client's open at its limit, not for ever.
+    #[test]
+    fn a_game_stream_that_never_arrives_ends_the_open_at_its_limit() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (server, addr) = streamless_server(&rt);
+        let client = rt.block_on(async { create_client_endpoint() }).unwrap();
+        let conn = rt.block_on(async { client.connect(addr, "axenstax-server").unwrap().await.unwrap() });
+        let started = std::time::Instant::now();
+        let limit = std::time::Duration::from_millis(300);
+        let opened = rt.block_on(open_game_stream_within(&conn, limit));
+        let err = opened.err().expect("no stream was granted");
+        assert!(err.contains("no stream within"), "{err}");
+        assert!(started.elapsed() >= limit && started.elapsed() < limit * 10, "{:?}", started.elapsed());
+        assert!(STREAM_OPEN_TIMEOUT <= std::time::Duration::from_secs(30), "the bound is the server's own wait");
+        rt.block_on(async move {
+            drop(conn);
+            drop(client);
+            drop(server);
+        });
+    }
+
+    /// The same through the contact join's connection phase
+    /// (`connect_to_server_on_socket`, what `OnlineJoin` polls): the race is won
+    /// against a host that never grants the game stream, and the outcome is an
+    /// error within [`STREAM_OPEN_TIMEOUT`], which `OnlineJoin::poll` turns into
+    /// its ordinary "couldn't connect" failure (the lobby's busy guard clears).
+    #[test]
+    fn a_contact_join_whose_game_stream_never_arrives_fails_in_time() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (server, addr) = streamless_server(&rt);
+        let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let started = std::time::Instant::now();
+        let OnlineConnect { transport, outcome } =
+            connect_to_server_on_socket(socket, vec![addr], "streamless".to_string());
+        let answer = outcome
+            .recv_timeout(STREAM_OPEN_TIMEOUT + std::time::Duration::from_secs(10))
+            .expect("the connection phase answers in time");
+        let err = answer.err().expect("no stream, so no join");
+        assert!(err.contains("no stream within"), "{err}");
+        assert!(started.elapsed() >= STREAM_OPEN_TIMEOUT, "{:?}", started.elapsed());
+        drop(transport);
+        rt.block_on(async move { drop(server) });
     }
 
     /// Poll `f` until it yields `Some` or ten seconds pass.

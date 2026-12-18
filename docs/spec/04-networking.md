@@ -458,7 +458,12 @@ Until then the press waited on the lookup's channel on the game thread, so the
 window froze for up to 10 s. Now (`game_loop/npub_join.rs`, native only) the
 press hands the lookup to one worker thread, which keeps its own one-thread
 runtime for later lookups and runs one lookup at a time, and the game polls the
-answer channel once a frame (`GameState::poll_npub_join`, next to `poll_fray`).
+answer channel in every full lobby frame (`GameState::poll_npub_join`), after
+that frame's input: after the menu's egui pass (the Cancel click), the
+controller's Back (`pad::lobby_nav`) and the lobby's press, never at the top of
+the frame, where the lobby's 50 ms frame cap (`last_menu_frame`) returns before
+any input is read (independent re-review, blocker 1). Outside the lobby the
+attempt is let go unread at the top of the frame.
 Meanwhile the lobby shows a "Connecting…" window (`MenuDialog::Connecting`):
 "Looking for <npub1…>'s server…", "This can take a few seconds." and Cancel. The
 operator is named by a short npub only, never a contact-book name: a book name
@@ -466,10 +471,16 @@ can have come from a host (an invite's world name kept as the contact's name),
 and the row does not say which. Cancel, Escape and a controller's Back close it
 and leave the player on the lobby page they pressed Join on.
 
-One join at a time across every way in: a press while a Fray join, an online
-join or preparation, a seat or a world waiting to be entered is under way is
-refused ("Couldn't join <address>: something else is still connecting. Try
-again once it has finished."), and so is an answer that arrives once one of
+One join at a time across every way in: a join by npub, an address (`ws://`,
+`wss://`, `axenstax://` URL), a room code, a LAN room or a Keep pressed while a
+Fray join, an online join or preparation, a seat, a world waiting to be entered
+or a join by npub is under way is refused after its own household and sign-in
+checks and before anything is dialled ("Couldn't join <address>: something else
+is still connecting. Try again once it has finished." for an address or npub;
+"Something else is still connecting. Try again once it has finished." for a
+room code, LAN room or Keep, whose link is never shown). A contact or invite
+join (`start_online_prep`) keeps its own one-preparation-at-a-time rule. An
+answer that arrives once one of
 those has appeared, so this path never replaces another join's client. While
 an attempt runs, a tapped link waits (`launch_links::Busy::online`), and the
 modal window takes the lobby's input. A new attempt replaces the old one. The
@@ -480,10 +491,10 @@ never start a join, and sets the attempt's cancel flag, which the worker checks
 every 50 ms: the lookup future is dropped with its relay sockets and the worker
 moves on. (A DNS lookup tokio has handed to its blocking pool runs to its end
 there; nothing waits for it.) An answer is never acted on in the frame it is
-read: it is held and acted on at the next poll, and only if the window still
-shows that attempt, so the frame's input (an egui Cancel click, a controller's
-Back) always comes between and a Cancel pressed the frame an answer arrives
-wins. Besides the lookup's own 10 s, an attempt ends at `ATTEMPT_CAP` (12 s)
+read: it is held and acted on at the next full lobby frame's poll, and only if
+the window still shows that attempt, so a whole frame's input (an egui Cancel
+click, a controller's Back, Escape) always comes between and a Cancel pressed
+the frame an answer arrives wins; a frame the cap cut short acts on nothing. Besides the lookup's own 10 s, an attempt ends at `ATTEMPT_CAP` (12 s)
 with "Couldn't join <address>: the server couldn't be found in time."; the
 deadline is checked before an answer is read, so an answer read after it is not
 taken. When the lookup's answer is acted on, everything after it is the old
@@ -491,7 +502,8 @@ path in the old order: the first endpoint, the join's arm asked again (D-R16),
 the dial under the sign-in generation the press was checked under (D-R13,
 D-R18), the visit's arm set on the client, My Servers written only on the
 verified `JoinAccept`; the world is then entered as a join on the lobby's next
-frame, as a Fray join is (`pending_online_world`). A failed lookup or a refusal
+frame, as a Fray join is (`pending_online_world`; it is taken as that same
+frame's landing, and no poll runs in a frame whose press opened a world). A failed lookup or a refusal
 shows the same `join_failure_notice` line as before.
 
 The dial itself never blocked (`ws_transport::connect_ws` connects on its own
@@ -507,6 +519,22 @@ for a DNS lookup still on the blocking pool, so the close is seen at once. This
 bound covers every native `ws://` / `wss://` join, not only joins by npub. The
 loading screen's 90 s wait for `JoinAccept` (which covers a signer approving on
 a phone) is unchanged and overlaps it.
+
+**A Gate Cancel drops a landed client with its host.** The Travelling screen's
+Cancel drops the joined client (`GameState::drop_remote_client`) and, with it,
+the host that client verified (`joined_host`) and that host's continuation, as
+letting a lobby join go already did; before, a Cancel taken the frame a contact
+landed left the old host identity for a later join to inherit.
+
+**The contact join's stream open is bounded.** After the connect race is won,
+the client opens its game stream and writes the hello (`network::open_game_stream`).
+That wait had no bound: a peer that finished the QUIC handshake but never granted
+a stream (or credit for the hello) held the contact join in its connection phase
+for ever (keep-alives kept the connection open), and with it the one-join-at-a-time
+guard. It now ends at `STREAM_OPEN_TIMEOUT` (10 s, the wait the server gives the
+same stream) with an error, which `OnlineJoin::poll` turns into its ordinary
+"couldn't connect" failure; the other QUIC client path
+(`network::connect_to_server_with`) shares the bound.
 
 **Admission.** Contacts at Kin or Kith are admitted. A 16-byte invite bearer lets
 one person into this hosted world until it expires: the first persona admitted with

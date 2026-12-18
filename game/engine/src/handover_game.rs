@@ -988,6 +988,18 @@ impl crate::GameState {
         self.joined_continuation = None;
         self.joined_host = (persona != [0; 32]).then_some(JoinedHost { persona, runtime });
     }
+
+    /// Drop the joined client, if any, and with it the host it verified and that host's continuation, so a
+    /// later join never inherits them (independent re-review, blocker 2: a Gate Cancel taken the frame a
+    /// contact landed). Returns whether there was a client.
+    pub(crate) fn drop_remote_client(&mut self) -> bool {
+        let dropped = self.remote_client.take().is_some();
+        if dropped {
+            self.joined_host = None;
+            self.joined_continuation = None;
+        }
+        dropped
+    }
 }
 
 /// L4: the transfer copy of the world's settings carries the LIVE world's
