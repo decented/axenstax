@@ -3769,36 +3769,25 @@ against the slice before allocating.
 
     **Why a native save failed, by cause** (As built, 2026-12-17). A refused or failed
     save is shown through the same toast as the size refusal
-    (`world_exit::save_failed_toast`), worded by `save_failure::Cause`. The cause is read at
-    the source from the `io::Error` (`Cause::of_io`: `ErrorKind::StorageFull`/`QuotaExceeded`/
-    `PermissionDenied`/`ReadOnlyFilesystem`, else the raw code: ENOSPC, EDQUOT, EACCES, EPERM,
-    EROFS; Windows 112/39 and 5/19) and left in the reason as a tag (`save_failure::Io`), so it
-    survives the `String` the writers return and no word of a translated error or a path is read.
-    Only a reason with no tag falls back to the operating system's English phrases, the journal's
-    own `save transaction` prefix and the joiner stage's fixed sentences. Five classes: disk full,
-    permission denied, a joiner record refused, the save journal or a deletion failing, and
-    anything else. The first four are one plain sentence that also says the world is still open,
-    the last save is safe and one thing to try (the joiner one: save again, and if it fails again
-    leave and open the world again, which settles the record). Anything else reads `Couldn't save:
-    <reason>. The world is still open and your last save is safe.` The size refusal is told apart
-    first and keeps its own wording. The log keeps the full reason.
+    (`world_exit::save_failed_toast`), worded by `save_failure::Cause::of`. The writers return a
+    `String`, and an I/O error's text ends with the operating system's own code, `(os error N)`,
+    which is the same in every language. The last such code in the reason decides: ENOSPC and
+    EDQUOT are a full disk, EACCES, EPERM and EROFS a refused folder (Windows: 112 and 39, 5 and
+    19). The journal's own `save transaction` prefix and the joiner stage's fixed sentences count
+    only at the start of a reason. Nothing else is read: no English phrase and no path, so a
+    folder's name can never change the class, and an error with no code is "anything else".
+    Five classes: disk full, permission denied, a joiner record refused, the save journal or a
+    deletion failing, and anything else. The first four are one plain sentence that also says
+    the world is still open, the last save is safe and one thing to try ("Free some disk space,
+    then save again."; "Try saving again." for a joiner record). Anything else reads `Couldn't
+    save: <reason>. The world is still open and your last save is safe. Try saving again.` The
+    size refusal is told apart first and keeps its own wording. The log keeps the full reason.
 
-    **A full disk** (As built, 2026-12-17; native only). The journal checks the disk before it
-    writes any save data. `save_transaction::write` totals only what the save newly writes (the
-    encoded `world.dat`, every section that differs from the file on disk, 64 KiB for metadata
-    when the save writes it), adds a 1 MiB margin and compares that with the space the
-    filesystem reports to a normal user (`save_headroom::check_free_space`, `statvfs` through
-    `libc` on unix). The journal's backups are not counted: they are hard links where the
-    filesystem has them, and the preflight never refuses a save for room it might not need. A
-    probe that cannot be read, a filesystem that reports no fragment size, no blocks or none
-    available (`save_headroom::usable`), and any platform without a probe (a BRIDGE: only unix
-    reads it now) let the save go ahead, because the journal already makes a save that then fails
-    leave the last save as it was. A refusal is "No space left on device: ... Nothing was written",
-    told as the disk-full message. Order: it runs after the size guard and before the undo folder,
-    the section folder and every write of save data. The lock file beside the world and, for an
-    orphaned autosave, the quarantine rename of its sections (it keeps every byte; a test pins
-    that) can come first. The lint `the_free_disk_preflight_runs_before_the_journal_starts` pins
-    the order. The seam is `save_headroom::with_free_bytes` (per thread).
+    **A full disk** (As built, 2026-12-17; native only). There is deliberately no free-space
+    check before a save: the journal already makes a save that runs out of room leave the last
+    save and the autosave byte for byte as they were (below), the player is told it was the
+    disk, and an estimate of the room could refuse a save that would have fitted (backups are
+    links, filesystems report room in different ways).
 
     **A full disk inside the save** (tests only, `save_transaction_disk_tests.rs`).
     `fsync::tests::inject_enospc` fails the nth of these boundaries a save reaches with the
@@ -3807,13 +3796,13 @@ against the slice before allocating.
     file and the commit. Not injected: standalone file syncs (`sync_file`, `sync_regular`), and
     renames that bypass the journal's helpers (such as a Plan mark's own write). For each of
     manual, superseding, autosave and dedicated saves, and for every boundary in turn, the test asserts the error
-    is told as a full disk, the world folder (last save, autosave, folders) is byte for byte as it
-    was (after the open-time recovery for the one boundary that can leave the journal behind, the
-    final rename), no temporary file or undo folder remains, and a retry with room commits the new
-    generation once. The one exception is a failed last directory sync after the commit is
-    visible: the world is whole in one generation or the other and the next save finishes the
-    cleanup. The fixture has no joiners and links backups rather than copying them. No boundary
-    lost data; none needed a fix.
+    is told as a full disk, no temporary file or undo folder remains, the world folder (last save,
+    autosave, folders) is byte for byte as it was, and a retry with room commits the new generation
+    once. Two cases need the open-time recovery first: the rename that publishes the undo folder
+    and the folder sync straight after it leave the journal behind with nothing else changed. One
+    case lands the new save: the folder's last sync, after the commit rename. The tree is then the
+    landed save's and the retry changes nothing in it. The fixture has no joiners and links
+    backups rather than copying them. No boundary lost data; none needed a fix.
 
     **Warning and recovery.** A successful local save at 90% or more of
     the reader's limit shows the remaining space and recommends saving

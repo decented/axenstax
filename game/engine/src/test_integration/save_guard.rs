@@ -533,20 +533,6 @@ fn body(src: &str, name: &str) -> String {
     src[open..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
 }
 
-/// Lint: the journal's free-disk preflight runs before the save makes its undo folder or touches a file.
-#[test]
-fn the_free_disk_preflight_runs_before_the_journal_starts() {
-    let src = include_str!("../save_transaction.rs");
-    let b = body(src, "write");
-    let size = b.find("check_world_dat_size(").expect("size guard");
-    let room = b.find("check_free_space(").expect("no free-disk preflight in the save journal");
-    assert!(size < room, "the size guard comes first");
-    for step in ["create_dir_all", "prepare(root,", "before_commit(", "finish(root", "remove(&path)"] {
-        let at = b.find(step).unwrap_or_else(|| panic!("`{step}` not found in write"));
-        assert!(room < at, "`{step}` runs before the free-disk preflight");
-    }
-}
-
 /// Lint: each `world.dat` writer calls the guard before its first destructive step.
 /// A new writer, or a step moved above the check, fails here.
 #[test]

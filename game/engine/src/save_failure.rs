@@ -74,63 +74,57 @@ pub(crate) enum Cause {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Cause {
-    /// The cause of an I/O error, from its kind and the operating system's own code (never its words, which
-    /// are translated and carry paths).
-    pub(crate) fn of_io(e: &std::io::Error) -> Self {
-        use std::io::ErrorKind as K;
-        match e.kind() {
-            K::StorageFull | K::QuotaExceeded => return Cause::DiskFull,
-            K::PermissionDenied | K::ReadOnlyFilesystem => return Cause::Permission,
-            _ => {}
-        }
-        match e.raw_os_error() {
-            #[cfg(unix)]
-            Some(code) if code == libc::ENOSPC || code == libc::EDQUOT => Cause::DiskFull,
-            #[cfg(unix)]
-            Some(code) if code == libc::EACCES || code == libc::EPERM || code == libc::EROFS => Cause::Permission,
-            // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL; ERROR_ACCESS_DENIED, ERROR_WRITE_PROTECT.
-            #[cfg(windows)]
-            Some(112 | 39) => Cause::DiskFull,
-            #[cfg(windows)]
-            Some(5 | 19) => Cause::Permission,
-            _ => Cause::Other,
-        }
-    }
-
-    /// The tag [`Io`] leaves in a reason, so the cause survives the plain `String` the writers return.
-    fn tag(self) -> &'static str {
-        match self {
-            Cause::DiskFull => " [cause: disk full]",
-            Cause::Permission => " [cause: permission]",
-            _ => "",
-        }
-    }
-
-    /// The tag for a refusal that is not an I/O error but means a full disk (the free-space check).
-    pub(crate) const DISK_FULL_TAG: &'static str = " [cause: disk full]";
-
-    /// The cause behind `why`, the writer's own words. A tag left at the source by [`Io`] decides first; the
-    /// journal's own prefix and the joiner stage's fixed sentences come next. Only when a reason reached here
-    /// with no tag (an error with no `io::Error` behind it) are the operating system's English phrases read.
-    /// Paths are never read.
+    /// The cause behind `why`, the writer's own words. An I/O error's text ends with the operating system's own
+    /// code, `(os error N)`, which is the same in every language: the last such code in the reason decides. The
+    /// journal's `save transaction` prefix and the joiner stage's fixed sentences count only at the very start of
+    /// the reason. Nothing else is read, and no path is.
     pub(crate) fn of(why: &str) -> Self {
-        if why.contains("[cause: disk full]") {
-            return Cause::DiskFull;
+        if let Some(code) = last_os_error(why) {
+            match Self::of_code(code) {
+                Cause::Other => {}
+                cause => return cause,
+            }
         }
-        if why.contains("[cause: permission]") {
-            return Cause::Permission;
-        }
-        let lower = why.to_lowercase();
-        let has = |words: &[&str]| words.iter().any(|w| lower.contains(w));
-        if has(&["no space left on device", "disk quota exceeded"]) {
-            Cause::DiskFull
-        } else if has(&["permission denied", "read-only file system"]) {
-            Cause::Permission
-        } else if has(&["joiner records ", "joiner recovery", "joiner record belongs", "transferred player record", "too many joiner records"]) {
+        const JOINER: &[&str] = &[
+            "The joiner records ",
+            "The joiner recovery data ",
+            "A joiner record belongs ",
+            "Too many joiner records",
+            "Too many joiner recovery records",
+            "Missing transferred player record",
+            "Unbound transferred player record",
+        ];
+        if JOINER.iter().any(|lead| why.starts_with(lead)) {
             Cause::Joiner
-        } else if why.starts_with("save transaction ") || why.contains("Recovery pending: ") || why.contains("an earlier save needs recovery") {
+        } else if why.starts_with("save transaction ") || why.contains(". Recovery pending: ") || why.ends_with("an earlier save needs recovery") {
             Cause::Journal
         } else {
+            Cause::Other
+        }
+    }
+
+    /// What an operating system error code means for a save.
+    fn of_code(code: i32) -> Self {
+        #[cfg(unix)]
+        {
+            match code {
+                c if c == libc::ENOSPC || c == libc::EDQUOT => Cause::DiskFull,
+                c if c == libc::EACCES || c == libc::EPERM || c == libc::EROFS => Cause::Permission,
+                _ => Cause::Other,
+            }
+        }
+        #[cfg(windows)]
+        {
+            match code {
+                // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL; ERROR_ACCESS_DENIED, ERROR_WRITE_PROTECT.
+                112 | 39 => Cause::DiskFull,
+                5 | 19 => Cause::Permission,
+                _ => Cause::Other,
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = code;
             Cause::Other
         }
     }
@@ -146,7 +140,7 @@ impl Cause {
                 "The game isn't allowed to write to this world's folder, so it couldn't be saved. Your world is still open and your last save is safe. Check that the folder isn't read-only, then save again."
             }
             Cause::Joiner => {
-                "A visitor's record couldn't be saved with the world. Your world is still open and your last save is safe. Save again; if it fails again, leave and open the world again to put the record right."
+                "A visitor's record couldn't be saved. The world is still open and your last save is safe. Try saving again."
             }
             Cause::Journal => {
                 "The game couldn't finish its safety copy while saving. Your world is still open and your last save is safe. Close anything else using the world's folder, then save again."
@@ -170,12 +164,11 @@ mod tests {
         assert!(!toast.contains("os error"), "{toast}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_full_disk_is_named_with_what_to_try() {
-        for why in [
-            "write /w/world.dat.tmp: No space left on device (os error 28)",
-            "create /w/chunks/x.tmp: Disk quota exceeded (os error 122)",
-        ] {
+        for code in [libc::ENOSPC, libc::EDQUOT] {
+            let why = &format!("write /w/world.dat.tmp: {}", std::io::Error::from_raw_os_error(code));
             assert_eq!(Cause::of(why), Cause::DiskFull, "{why}");
             let toast = told(why);
             assert!(toast.contains("disk is full"), "{toast}");
@@ -184,9 +177,11 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_refused_folder_is_named_with_what_to_try() {
-        for why in ["create /w/a.tmp: Permission denied (os error 13)", "save transaction /w: Read-only file system (os error 30)"] {
+        for code in [libc::EACCES, libc::EROFS] {
+            let why = &format!("save transaction /w: {}", std::io::Error::from_raw_os_error(code));
             assert_eq!(Cause::of(why), Cause::Permission, "{why}");
             let toast = told(why);
             assert!(toast.contains("isn't allowed to write"), "{toast}");
@@ -216,7 +211,7 @@ mod tests {
             assert_eq!(Cause::of(why), Cause::Joiner, "{why}");
             let toast = told(why);
             assert!(toast.contains("visitor's record"), "{toast}");
-            assert!(toast.contains("open the world again"), "{toast}");
+            assert!(toast.contains("Try saving again."), "{toast}");
             says_it_all(&toast);
         }
     }
@@ -225,25 +220,34 @@ mod tests {
     fn anything_else_keeps_its_own_reason() {
         let why = "refusing to write: existing world_meta.json is damaged";
         assert_eq!(Cause::of(why), Cause::Other);
-        assert_eq!(told(why), "Couldn't save: refusing to write: existing world_meta.json is damaged. The world is still open and your last save is safe.");
+        assert_eq!(told(why), "Couldn't save: refusing to write: existing world_meta.json is damaged. The world is still open and your last save is safe. Try saving again.");
     }
 
     #[test]
-    fn the_cause_is_read_from_the_io_error_and_never_from_a_path() {
-        let full = std::io::Error::from_raw_os_error(libc::ENOSPC);
-        let denied = std::io::Error::from_raw_os_error(libc::EACCES);
-        let other = std::io::Error::other("busy");
-        let at = |e: &std::io::Error, folder: &str| format!("write /w/{folder}/a.tmp: {}", Io(e));
-        for folder in ["chunks", "joiner records", "save transaction undo"] {
-            assert_eq!(Cause::of(&at(&full, folder)), Cause::DiskFull, "{folder}");
-            assert_eq!(Cause::of(&at(&denied, folder)), Cause::Permission, "{folder}");
-            assert_eq!(Cause::of(&at(&other, folder)), Cause::Other, "{folder}");
+    fn the_cause_is_the_last_os_code_and_never_a_path_or_words() {
+        let say = |code: i32, folder: &str| format!("write /w/{folder}/a.tmp: {}", std::io::Error::from_raw_os_error(code));
+        for folder in ["chunks", "The joiner records x", "save transaction undo", "No space left on device"] {
+            #[cfg(unix)]
+            {
+                assert_eq!(Cause::of(&say(libc::ENOSPC, folder)), Cause::DiskFull, "{folder}");
+                assert_eq!(Cause::of(&say(libc::EDQUOT, folder)), Cause::DiskFull, "{folder}");
+                assert_eq!(Cause::of(&say(libc::EACCES, folder)), Cause::Permission, "{folder}");
+                assert_eq!(Cause::of(&say(libc::EROFS, folder)), Cause::Permission, "{folder}");
+                assert_eq!(Cause::of(&say(libc::EBUSY, folder)), Cause::Other, "{folder}");
+            }
+            #[cfg(windows)]
+            {
+                assert_eq!(Cause::of(&say(112, folder)), Cause::DiskFull, "{folder}");
+                assert_eq!(Cause::of(&say(5, folder)), Cause::Permission, "{folder}");
+                assert_eq!(Cause::of(&say(32, folder)), Cause::Other, "{folder}");
+            }
         }
+        // A code earlier in the text, or only words, tell nothing.
+        assert_eq!(Cause::of("No space left on device"), Cause::Other);
+        assert_eq!(Cause::of("write /w/(os error 28)/a.tmp: busy"), Cause::Other);
         // Words in another language still tell: the code does.
-        let why = format!("write /w/a.tmp: Aucun espace disponible sur le périphérique{}", Cause::DiskFull.tag());
-        assert_eq!(Cause::of(&why), Cause::DiskFull);
-        assert_eq!(Cause::of_io(&std::io::Error::from(std::io::ErrorKind::StorageFull)), Cause::DiskFull);
-        assert_eq!(Cause::of_io(&std::io::Error::from_raw_os_error(libc::EROFS)), Cause::Permission);
+        #[cfg(unix)]
+        assert_eq!(Cause::of(&format!("write a: Aucun espace disponible (os error {})", libc::ENOSPC)), Cause::DiskFull);
     }
 
     #[test]
@@ -254,15 +258,14 @@ mod tests {
     }
 }
 
-/// An I/O error as a reason: the operating system's words, then a tag naming the cause when it is one the player
-/// is told about ([`Cause::of_io`]). Every write in a save journals through this, so the cause is read from
-/// the error and not from its words.
+/// The last `(os error N)` in `why`: how `std` ends the text of an error that has an operating system code.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) struct Io<'a>(pub &'a std::io::Error);
-
-#[cfg(not(target_arch = "wasm32"))]
-impl std::fmt::Display for Io<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}{}", self.0, Cause::of_io(self.0).tag())
-    }
+fn last_os_error(why: &str) -> Option<i32> {
+    const OPEN: &str = "(os error ";
+    let from = why.rfind(OPEN)? + OPEN.len();
+    let digits = &why[from..];
+    let end = digits.find(')')?;
+    // `std` puts the code last, or just before a sentence of ours: a code inside a path is followed by more path.
+    matches!(digits[end + 1..].chars().next(), None | Some('.')).then_some(())?;
+    digits[..end].parse().ok()
 }

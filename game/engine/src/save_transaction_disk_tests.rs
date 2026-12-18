@@ -1,6 +1,5 @@
-//! A full disk, met before a save starts (the free-space preflight) and at every write boundary inside it
-//! (Spec 02 §8.4, "A full disk"). Either way the last save and the autosave stay byte for byte, the player is
-//! told it is the disk, and a retry once there is room commits exactly once.
+//! A full disk at every write boundary inside a save (Spec 02 §8.4, "A full disk"). The last save and the
+//! autosave stay byte for byte, the player is told it is the disk, and a retry once there is room commits once.
 use super::*;
 use crate::{block, player_slot::PlayerSlot, save_failure::Cause, world::World};
 use std::collections::BTreeMap;
@@ -87,77 +86,6 @@ fn no_leftovers(root: &Path) {
 }
 
 #[test]
-fn too_little_free_space_refuses_every_save_before_it_changes_anything() {
-    for target in TARGETS {
-        let _guard = save::WorldsRootGuard::new("disk-preflight");
-        let root = save::world_dir("w");
-        let w = setup("w");
-        let before = tree(&root);
-        let why = crate::save_headroom::with_free_bytes(Some(0), || write_as("w", &w, target)).unwrap_err();
-        told(&why);
-        assert_eq!(tree(&root), before, "{target:?}: a refused save changed the world folder");
-        // Room for the save, once it is counted with its backup, is room enough.
-        crate::save_headroom::with_free_bytes(Some(1 << 40), || write_as("w", &w, target)).unwrap();
-        assert_eq!(loaded("w", target).get_block(3, 65, 3), block::GLASS, "{target:?}");
-        no_leftovers(&root);
-    }
-}
-
-#[test]
-fn a_save_that_just_fits_goes_ahead_and_one_byte_short_does_not() {
-    let _guard = save::WorldsRootGuard::new("disk-preflight-edge");
-    let root = save::world_dir("w");
-    let w = setup("w");
-    let before = tree(&root);
-    // What the save asks for, read from a refusal.
-    crate::save_headroom::with_free_bytes(Some(0), || write_as("w", &w, Target::Manual)).unwrap_err();
-    let need = crate::save_headroom::last_need().unwrap();
-    let why = crate::save_headroom::with_free_bytes(Some(need - 1), || write_as("w", &w, Target::Manual)).unwrap_err();
-    told(&why);
-    assert_eq!(tree(&root), before);
-    crate::save_headroom::with_free_bytes(Some(need), || write_as("w", &w, Target::Manual)).unwrap();
-    assert_eq!(loaded("w", Target::Manual).get_block(3, 65, 3), block::GLASS);
-}
-
-#[test]
-fn the_journals_backups_are_not_counted_as_room_the_save_needs() {
-    let _guard = save::WorldsRootGuard::new("disk-preflight-backups");
-    let root = save::world_dir("w");
-    let w = setup("w");
-    let live: usize = tree(&root).iter().filter(|(k, _)| !k.starts_with("autosave")).map(|(_, v)| v.len()).sum();
-    // A dedicated save writes no metadata: it needs the new files, margin aside, and not the old ones as well.
-    crate::save_headroom::with_free_bytes(Some(0), || write_as("w", &w, Target::Dedicated)).unwrap_err();
-    let need = crate::save_headroom::last_need().unwrap() - (1 << 20);
-    assert!(need <= live as u64 + 1024, "need {need} for {live} live bytes: the backups were counted");
-}
-
-#[test]
-fn a_refused_save_over_an_orphaned_autosave_keeps_every_byte_of_it() {
-    let _guard = save::WorldsRootGuard::new("disk-preflight-orphan");
-    let root = save::world_dir("w");
-    let w = setup("w");
-    // An autosave whose record is gone: its sections are quarantined before any save of it begins.
-    fs::remove_file(root.join("autosave/world.dat")).unwrap();
-    let contents = |t: BTreeMap<String, Vec<u8>>| {
-        let mut all: Vec<Vec<u8>> = t.into_iter().filter(|(k, v)| !k.ends_with('/') && !v.is_empty()).map(|(_, v)| v).collect();
-        all.sort();
-        all
-    };
-    let before = contents(tree(&root));
-    let why = crate::save_headroom::with_free_bytes(Some(0), || write_as("w", &w, Target::Autosave)).unwrap_err();
-    told(&why);
-    assert_eq!(contents(tree(&root)), before, "a refused save lost or changed saved bytes");
-}
-
-#[test]
-fn a_free_space_probe_that_fails_never_blocks_a_save() {
-    let _guard = save::WorldsRootGuard::new("disk-preflight-probe");
-    let w = setup("w");
-    crate::save_headroom::with_free_bytes(None, || write_as("w", &w, Target::Manual)).unwrap();
-    assert_eq!(loaded("w", Target::Manual).get_block(3, 65, 3), block::GLASS);
-}
-
-#[test]
 fn a_full_disk_at_each_write_boundary_leaves_the_last_save_alone_and_a_retry_commits_once() {
     for target in TARGETS {
         let mut boundaries = std::collections::BTreeSet::new();
@@ -175,29 +103,38 @@ fn a_full_disk_at_each_write_boundary_leaves_the_last_save_alone_and_a_retry_com
             };
             boundaries.insert(boundary);
             told(&result.unwrap_err());
-            if boundary == "directory sync" {
-                // The new generation is already live when the folder's last sync fails: the world is whole,
-                // either generation, and the next save finishes the cleanup.
-                if pending(&root).unwrap() {
-                    // The folder's sync after the undo folder was published: the journal is live, nothing
-                    // else is, and the next open or save puts the last save back.
-                    recover(&root).unwrap();
-                }
-                let back = loaded("w", target);
-                let first = back.get_block(3, 65, 3);
-                assert!(first == block::STONE || first == block::GLASS, "{target:?} {nth}");
-                for i in 0..SECTIONS {
-                    assert_eq!(back.get_block(i * 16 + 3, 65, 3), first, "{target:?} {nth} section {i}");
-                }
+            if boundary == "directory sync" && !pending(&root).unwrap() && root.join(PREP).exists() {
+                // Only the folder's last sync, after the commit rename, can leave the NEW generation live. The
+                // next save finishes the cleanup, and changes nothing else: the whole tree is the retry's.
+                let landed = tree(&root);
                 write_as("w", &w, target).unwrap();
                 no_leftovers(&root);
+                let mut settled = landed;
+                settled.retain(|k, _| !k.starts_with(PREP));
+                let mut after = tree(&root);
+                after.retain(|k, _| !k.starts_with(PREP));
+                if target == Target::Supersede {
+                    // Retiring the autosave comes after the commit; the retry is what finishes it.
+                    settled.retain(|k, _| !k.starts_with("autosave"));
+                    after.retain(|k, _| !k.starts_with("autosave"));
+                }
+                // The same files, byte for byte. The world record and its metadata carry the time they were
+                // written, so those two are judged by what they load as, and no other file may differ.
+                assert_eq!(after.keys().collect::<Vec<_>>(), settled.keys().collect::<Vec<_>>(), "{target:?} {nth}");
+                let changed: Vec<_> = after.iter().filter(|(k, v)| settled[*k] != **v).map(|(k, _)| k.as_str()).collect();
+                assert!(
+                    changed.iter().all(|k| k.ends_with("world.dat") || *k == "world_meta.json"),
+                    "{target:?} {nth}: the retry changed {changed:?}"
+                );
+                serde_json::from_slice::<serde_json::Value>(&after["world_meta.json"]).unwrap();
                 assert_eq!(loaded("w", target).get_block(3, 65, 3), block::GLASS, "{target:?} {nth}");
                 continue;
             }
             if pending(&root).unwrap() {
-                // Only the last rename, the one that publishes the new generation, can leave the journal
-                // behind: the next open or save puts the last save back (Spec 02 §8.2.1).
-                assert_eq!(boundary, "rename", "{target:?} {nth}");
+                // A failure while publishing the undo folder, or in the folder sync straight after it, leaves the
+                // journal behind with nothing else changed: the next open or save puts the last save back
+                // (Spec 02 §8.2.1). Every other failure before the commit rolls back on the spot.
+                assert!(["rename", "directory sync"].contains(&boundary), "{target:?} {nth}: {boundary}");
                 recover(&root).unwrap();
             }
             no_leftovers(&root);
