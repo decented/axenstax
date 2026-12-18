@@ -2915,8 +2915,9 @@ fn save_world_at(
 ///
 /// Every element is also charged to this decode's allocation budget ([`WORLD_DECODE_RESIDENT`], through
 /// `charged_decode`, the handover reader's decoder, at `Budget::WORLD` rates): bytes alone do not bound
-/// memory, because a one-byte empty slot becomes a 208-byte `Option<ItemStack>` (the 2026-12 security
-/// review: a 64 MiB file of empty chest slots decoded to over 10 GB).
+/// memory, because a one-byte empty slot becomes an `Option<ItemStack>` in memory (208 bytes when the 2026-12
+/// security review found a 64 MiB file of empty chest slots decoding to over 10 GB; 24 bytes since a Plan's
+/// and a Book's bodies are boxed, and those bodies are charged on their own).
 fn decode_bounded<T: serde::de::DeserializeOwned>(
     cur: &mut std::io::Cursor<&[u8]>,
 ) -> Result<T, bincode::Error> {

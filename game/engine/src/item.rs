@@ -1917,7 +1917,7 @@ mod tests {
                 };
                 let (scale, node, _) = rates;
                 let decode = |left: usize| {
-                    let options = bincode::DefaultOptions::new().with_fixint_encoding().with_limit(bytes.len() as u64);
+                    let options = bincode::DefaultOptions::new().with_fixint_encoding();
                     let b = Budget::new(left, rates);
                     let mut d = bincode::Deserializer::from_slice(&bytes, options);
                     let got = Item::deserialize(B { d: &mut d, b: &b });
@@ -1927,8 +1927,20 @@ mod tests {
                 let (got, left) = decode(1 << 30);
                 assert_eq!(got.unwrap(), item);
                 let used = (1 << 30) - left;
-                // The body's own block is in the charge, at its profile's rate.
-                assert!(used >= body * scale + node, "charged {used}, the body alone is {}", body * scale + node);
+                // Independently: the body decoded on its own (the bytes after the 4-byte variant tag) charges
+                // its nested buffers only; the item must charge exactly that plus the body's own block once.
+                let nested = {
+                    let options = bincode::DefaultOptions::new().with_fixint_encoding();
+                    let b = Budget::new(1 << 30, rates);
+                    let mut d = bincode::Deserializer::from_slice(&bytes[4..], options);
+                    match &item {
+                        Item::Plan(_) => drop(crate::plan::PlanData::deserialize(B { d: &mut d, b: &b }).unwrap()),
+                        _ => drop(crate::book::BookData::deserialize(B { d: &mut d, b: &b }).unwrap()),
+                    }
+                    let left = b.borrow().remaining;
+                    (1 << 30) - left
+                };
+                assert_eq!(used, nested + body * scale + node, "the body's own block is charged exactly once");
                 assert_eq!(decode(used).0.expect("fits exactly"), item);
                 assert!(decode(used - 1).0.is_err(), "one byte short is refused");
             }

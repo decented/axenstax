@@ -1679,8 +1679,8 @@ fn sites_past_the_bound_put_their_materials_down_and_no_start_passes_it() {
     .is_ok(), "with room again it starts");
 }
 
-/// The 2026-12 security review: a `world.dat` of empty chest slots (one byte each in the file, ~48 bytes each
-/// in memory) is refused once its decode passes the allocation budget, on open and on import, instead of
+/// The 2026-12 security review: a `world.dat` of empty chest slots (one byte each in the file, a 24-byte slot
+/// in memory, charged at the world budget's rate of two, so 48 bytes each) is refused once its decode passes the allocation budget, on open and on import, instead of
 /// decoding to gigabytes. The budget is lowered on this thread so the test builds megabytes, not a gigabyte.
 #[test]
 fn a_world_of_empty_chest_slots_is_refused_within_the_decode_budget() {
