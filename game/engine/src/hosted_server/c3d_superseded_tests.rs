@@ -233,7 +233,7 @@ fn c3d_strict_open_of_a_chest_holding_a_large_plan_counts_its_placeholder() {
     body.cells = vec![cell0; 3 * 1024 * 1024 / std::mem::size_of_val(&body.cells[0]).max(1)];
     assert!(crate::body_residency::allocated_body_bytes(&body).unwrap() > 2 * 1024 * 1024, "a body past the budget");
     let marker = crate::plan::marker(&body);
-    let cell = place_chest(&mut hs, j.i, &[(0, ItemStack { item: Item::Plan(body), count: 1 })]);
+    let cell = place_chest(&mut hs, j.i, &[(0, ItemStack { item: Item::Plan(Box::new(body)), count: 1 })]);
     let digest = Joiner::digest(&hs, j.i);
     let open = j.op(&mut hs, protocol::WireWindowOp::OpenContainer { cell }, digest, true);
     let (heard, opens) = heard_with_opens(&j.client);

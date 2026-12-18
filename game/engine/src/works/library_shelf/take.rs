@@ -32,7 +32,7 @@ pub fn take_local(world: &mut World, library: &Library, seat: Seat<'_>, design: 
     if let Some(at) = paper {
         debit(slot, at);
     }
-    let left = slot.inventory.add_item(ItemStack { item: Item::Plan(copy.clone()), count: 1 });
+    let left = slot.inventory.add_item(ItemStack { item: Item::Plan(Box::new(copy.clone())), count: 1 });
     debug_assert!(left.is_none(), "room was judged before payment");
     Ok(copy)
 }

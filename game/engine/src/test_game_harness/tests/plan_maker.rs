@@ -41,7 +41,7 @@ pub(super) fn capture_at_seat_0(hg: &mut HeadlessGame, x0: i32) -> usize {
 
 pub(super) fn held(hg: &HeadlessGame, slot: usize) -> crate::plan::PlanData {
     match &hg.state.players[0].inventory.slot(slot).expect("held").item {
-        Item::Plan(p) => p.clone(),
+        Item::Plan(p) => *p.clone(),
         _ => panic!("a Plan"),
     }
 }

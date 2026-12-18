@@ -4156,6 +4156,30 @@ Close. The visitor's files stay on that device. Their host record can only
 restore such a Plan by marker. Losing the visitor's store after the check, or
 returning on another device without the file, can still leave a stub.
 
+#### The size of an item, and the handover checkpoint's ceiling (measured 2026-12-17, no format or protocol change)
+
+- **`Item` is 16 bytes (it was 200).** A Plan's and a Book's bodies are boxed (`Item::Plan(Box<PlanData>)`,
+  `Item::Book(Box<BookData>)`), so an `Option<ItemStack>` slot is 24 bytes (it was 208). The decode budgets charge
+  every sequence element at its in-memory size, so a chest slot used to cost over 200 bytes whatever it held. A
+  `Box<T>` is written as `T`: the save and wire bytes are unchanged (`boxing_a_plan_or_a_book_leaves_every_byte_where_it_was`
+  builds the old bytes by hand; the size bound is `an_item_and_its_slots_stay_small`). A boxed body itself is not
+  charged per slot (its bytes are bounded by the file size cap, and a minimal Plan is about 70 bytes on disk for
+  a 200-byte struct).
+- **World open (1 GiB budget).** A full 72-slot chest now charges about 3.6 KB (it was about 30 KB): 50,000 full
+  chests (a 30 MB `world.dat`) charge 180 MB and open (`fifty_thousand_full_chests_open_inside_the_budget`); about
+  298,000 full chests fit in 1 GiB where about 35,000 did before.
+- **The handover checkpoint reader** (`handover::checkpoint::bounded_decode::world`) keeps its own stricter budget:
+  128 MiB at four times an element's size plus 128 bytes per element. That, not the 64 MiB `WORLD_DATA_BYTES` cap,
+  is the ceiling for a world of many small rows. Measured with
+  `handover_checkpoint_ceiling_measurement` (an `#[ignore]` test; i5-1235U, 30 GB RAM, **debug build**, one
+  thread): a world of full Satori chests is read up to 7,769 chests (a 4.4 MB `world.dat`; about 1,900 chests,
+  1.1 MB, before the item change), a world of block-state rows up to 654,601 rows (8.1 MB). 1 MB: encode 4 ms,
+  decode 30 ms; 4 MB: encode 14 ms, decode 108 ms (full chests); the process's peak resident set was 67 MB at
+  4 MB and 281 MB by the 64 MB encode. Past the ceiling the reader refuses within about 30 ms
+  ("strict bounded payload"), before it has allocated more than the budget; a file over 64 MiB is refused
+  by length alone. So a world over roughly 4 to 8 MB of dense rows cannot be handed over at all today; the
+  budget, not time or memory, is the limit.
+
 ### 8.5 Sleeping Worlds (Personal Tier)
 
 When a personal world has no connected players:

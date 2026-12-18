@@ -214,7 +214,7 @@ mod tests {
         book.write_page(0, "mine", Some(&[6; 32])).unwrap();
         save.inventory = vec![SavedSlot::Book { data: book.clone() }];
         let mut chest = ChestData::new();
-        chest.slots[0] = Some(ItemStack { item: Item::Book(book), count: 1 });
+        chest.slots[0] = Some(ItemStack { item: Item::Book(Box::new(book)), count: 1 });
         save.chests = vec![crate::save::SavedChest { x: 0, y: 0, z: 0, data: chest }];
         save.sign_writers = vec![
             SavedSignWriter { x: 1, y: 1, z: 1, writer: Writer::Persona([6; 32]) },

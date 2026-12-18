@@ -261,7 +261,7 @@ fn an_answer_is_judged_as_things_are_now() {
 /// The Plan a seat holding `held` would be offered as the parent of a capture of `n` blocks of stone at `x0`.
 fn offered_parent(w: &mut World, x0: i32, n: i32, held: &PlanData) -> Option<PendingCapture> {
     let mut bag = crate::inventory::Inventory::new_client();
-    bag.add_item(crate::item::ItemStack { item: crate::item::Item::Plan(held.clone()), count: 1 });
+    bag.add_item(crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(held.clone())), count: 1 });
     let pending = PendingCapture::begin(lay(w, x0, n, block::STONE).candidate, &bag);
     pending.parent_match.is_some().then_some(pending)
 }
@@ -291,7 +291,7 @@ fn a_library_copy_can_be_a_parent_and_a_plaque_copy_cannot() {
     let mut pending = offered_parent(&mut w, 20, 4, &copy).expect("the Library copy is offered as the parent");
     assert!(pending.mark_as_derivative);
     let mut bag = crate::inventory::Inventory::new_client();
-    bag.add_item(crate::item::ItemStack { item: crate::item::Item::Plan(copy.clone()), count: 1 });
+    bag.add_item(crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(copy.clone())), count: 1 });
     let parent = pending.take_parent(&bag).expect("still held");
     let pending = PendingCapture { mark_as_derivative: true, ..pending };
     let child = commit(&mut w, &mut bag, pending, Some(&parent), &dir, Owner::Persona(visitor)).committed_plan;

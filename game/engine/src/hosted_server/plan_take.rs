@@ -132,5 +132,5 @@ impl HostedServer {
 
 /// One Plan placeholder naming `marker` (the server never holds a joiner's Plan body).
 fn plan_stack(marker: [u8; 32]) -> crate::item::ItemStack {
-    crate::item::ItemStack { item: crate::item::Item::Plan(crate::plan::PlanData::marker_placeholder(marker, true)), count: 1 }
+    crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(marker, true))), count: 1 }
 }

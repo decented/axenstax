@@ -887,6 +887,8 @@ pub struct SavedHive {
 /// HP-2 (2026-05-22) — one serialised Chest. Position + ChestData
 /// (27-slot inventory).
 #[derive(Serialize, Deserialize, Clone)]
+#[derive(Debug)]
+#[derive(PartialEq)]
 pub struct SavedChest {
     pub x: i32,
     pub y: i32,
@@ -2141,13 +2143,13 @@ fn saved_slot_of(stack: Option<&ItemStack>) -> SavedSlot {
                 material_id: *mat_id,
                 count: stack.count,
             },
-            Item::Plan(data) => SavedSlot::Plan { data: data.clone() },
+            Item::Plan(data) => SavedSlot::Plan { data: *data.clone() },
             Item::Armour(a) => SavedSlot::Armour {
                 slot: a.slot,
                 material: a.material,
                 durability: a.durability,
             },
-            Item::Book(b) => SavedSlot::Book { data: b.clone() },
+            Item::Book(b) => SavedSlot::Book { data: *b.clone() },
         },
         None => SavedSlot::Empty,
     }
@@ -4191,13 +4193,13 @@ fn stack_from_saved(slot: &SavedSlot) -> Option<ItemStack> {
             s.count = s.count.min(s.item.max_stack());
             Some(s)
         }
-        SavedSlot::Plan { data } => Some(ItemStack { item: Item::Plan(data.clone()), count: 1 }),
+        SavedSlot::Plan { data } => Some(ItemStack { item: Item::Plan(Box::new(data.clone())), count: 1 }),
         SavedSlot::Armour { slot, material, durability } => {
             let mut piece = crate::armour::ArmourItem::new(*slot, *material);
             piece.durability = *durability;
             Some(ItemStack { item: Item::Armour(piece), count: 1 })
         }
-        SavedSlot::Book { data } => Some(ItemStack { item: Item::Book(data.clone().clamped()), count: 1 }),
+        SavedSlot::Book { data } => Some(ItemStack { item: Item::Book(Box::new(data.clone().clamped())), count: 1 }),
     }
 }
 
@@ -9675,7 +9677,7 @@ mod book_save_tests {
     #[test]
     fn a_written_book_round_trips_through_its_saved_slot() {
         for book in [BookData::blank(), written()] {
-            let stack = ItemStack { item: Item::Book(book.clone()), count: 1 };
+            let stack = ItemStack { item: Item::Book(Box::new(book.clone())), count: 1 };
             let saved = saved_slot_of(Some(&stack));
             let bytes = bincode::serialize(&saved).unwrap();
             let back: SavedSlot = bincode::deserialize(&bytes).unwrap();
@@ -9745,6 +9747,32 @@ mod book_save_tests {
         let used = WORLD_DECODE_RESIDENT - DECODE_LEFT.with(std::cell::Cell::get);
         eprintln!("decode budget: a {} byte world charged {used}", bytes.len());
         assert!(used < WORLD_DECODE_RESIDENT / 2, "charged {used}");
+    }
+
+    /// Fifty thousand full chests (3.6 million slots, about 30 MB of `world.dat`) open inside the decode
+    /// budget. A slot is charged at its in-memory size, and a Plan or a Book used to make every slot over two
+    /// hundred bytes, so a world of this many chests was refused as too big to open (2026-12 security review,
+    /// R2-M1); boxing them makes a slot a few words (`item::tests::an_item_and_its_slots_stay_small`).
+    #[test]
+    fn fifty_thousand_full_chests_open_inside_the_budget() {
+        let full = |i: i32| crate::chest::ChestData {
+            slots: vec![Some(crate::item::ItemStack { item: crate::item::Item::Block(1 + (i % 200) as u16), count: 64 }); 72],
+            tier: crate::chest::ChestTier::Satori,
+        };
+        let mut w = crate::world_archive::tests::minimal_world_save(1);
+        w.chests = (0..50_000).map(|i| SavedChest { x: i % 4096, y: 40 + i / 4096, z: 0, data: full(i) }).collect();
+        let bytes = crate::save_format::encode_world_save(&w).unwrap();
+        let charge = world_dat_open_charge(&bytes).expect("fifty thousand chests did not open");
+        eprintln!(
+            "decode budget: {} chests, a {} byte world.dat, charged {charge} of {WORLD_DECODE_RESIDENT} ({} a chest, so about {} chests fit)",
+            w.chests.len(),
+            bytes.len(),
+            charge / w.chests.len(),
+            WORLD_DECODE_RESIDENT / (charge / w.chests.len()),
+        );
+        assert!(charge < WORLD_DECODE_RESIDENT, "charged {charge}");
+        let back = read_world_save(&bytes).unwrap();
+        assert_eq!(back.chests, w.chests);
     }
 
     /// A dense honest world near the 64 MiB save guard: real chunk files, 20,000 chests (Satori to wood, two

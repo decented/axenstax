@@ -501,7 +501,7 @@ fn draw_plan_buyer_view(
 
     // Read the plan out of the slot; defensive on a malformed listing.
     let plan = match data.slot.as_ref().and_then(|s| match &s.item {
-        Item::Plan(p) => Some(p),
+        Item::Plan(p) => Some(&**p),
         _ => None,
     }) {
         Some(p) => p,

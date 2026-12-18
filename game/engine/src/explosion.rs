@@ -121,7 +121,7 @@ pub fn spill_block_contents(
         spill.extend(frame.take());
     }
     if let Some(lp) = world.latent_print_at(p).cloned() {
-        spill.push(ItemStack { item: Item::Plan(lp.plan_data), count: 1 });
+        spill.push(ItemStack { item: Item::Plan(Box::new(lp.plan_data)), count: 1 });
     }
     if let Some(c) = world.composter_at_mut(p) {
         spill.extend(c.input.take());

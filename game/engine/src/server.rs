@@ -5296,7 +5296,7 @@ mod tests {
     #[test]
     fn server_pickup_never_grants_plans() {
         let mut server = pickup_server_with_drop(crate::item::ItemStack {
-            item: crate::item::Item::Plan(crate::plan::PlanData::debug_3x3_stone()),
+            item: crate::item::Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())),
             count: 1,
         });
         server.players[0].server_simulated = true;

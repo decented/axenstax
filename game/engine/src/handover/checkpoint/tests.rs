@@ -2729,3 +2729,75 @@ fn a_checkpoint_carries_the_shelves_and_drops_a_row_with_no_body() {
     let got = crate::save::read_world_save(&fs::read(receipt.received_world().join("world.dat")).unwrap()).unwrap();
     assert_eq!(got.library_shelves, whole, "the drawing that stands up, alone");
 }
+
+/// The peak resident set of this process so far, in bytes (Linux `VmHWM`; 0 elsewhere).
+fn peak_resident_bytes() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines().find_map(|l| l.strip_prefix("VmHWM:").and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok()))
+        })
+        .map_or(0, |kb| kb * 1024)
+}
+
+/// A neutral world holding `n` full Satori chests (72 Block slots each, about 600 bytes of `world.dat`).
+fn world_of_chests(n: i32) -> WorldSave {
+    let mut w = neutral_save(1);
+    let chest = |i: i32| crate::chest::ChestData {
+        slots: vec![Some(crate::item::ItemStack { item: crate::item::Item::Block(1 + (i % 200) as u16), count: 64 }); 72],
+        tier: crate::chest::ChestTier::Satori,
+    };
+    w.chests = (0..n).map(|i| crate::save::SavedChest { x: i % 4096, y: 40 + i / 4096, z: 0, data: chest(i) }).collect();
+    w
+}
+
+/// A neutral world holding `n` rows of block state (13 bytes each in `world.dat`).
+fn world_of_block_meta(n: i32) -> WorldSave {
+    let mut w = neutral_save(1);
+    w.block_meta = (0..n).map(|i| (i % 2048, 64 + i / (2048 * 64), (i / 2048) % 64, (i % 5) as u8)).collect();
+    w
+}
+
+/// How the handover checkpoint's `world.dat` reader scales with world size (measurement, not a gate):
+/// encode and decode time, the process's peak resident set, and the most a world of each shape can hold
+/// before the reader refuses it. Run by hand: `cargo test --release --lib handover_checkpoint_ceiling --
+/// --ignored --nocapture`. The figures are recorded in Spec 02 §8.4 "The handover checkpoint's ceiling".
+#[test]
+#[ignore = "a measurement; run by hand with --nocapture"]
+fn handover_checkpoint_ceiling_measurement() {
+    use std::time::Instant;
+    let mb = 1024 * 1024;
+    let profiles: [(&str, fn(i32) -> WorldSave, f64); 2] =
+        [("full chests", world_of_chests, 600.0), ("block state rows", world_of_block_meta, 13.0)];
+    for (name, make, bytes_each) in profiles {
+        eprintln!("--- {name}");
+        for target_mb in [1usize, 4, 16, 32, 48, 64] {
+            let n = (target_mb as f64 * mb as f64 / bytes_each) as i32;
+            let save = make(n);
+            let t = Instant::now();
+            let bytes = crate::save_format::encode_world_save(&save).unwrap();
+            let encode = t.elapsed();
+            drop(save);
+            let t = Instant::now();
+            let outcome = decode_world_for_tests(&bytes);
+            let decode = t.elapsed();
+            eprintln!(
+                "{target_mb:>3} MB target: {n:>9} rows, world.dat {:>9} bytes, encode {:>7.0?}, decode {:>7.0?} -> {}, peak RSS so far {} MB",
+                bytes.len(),
+                encode,
+                decode,
+                outcome.as_ref().map_or_else(|e| e.clone(), |_| "ok".to_string()),
+                peak_resident_bytes() / mb as u64,
+            );
+        }
+        // The most rows that decode: bisect on the row count.
+        let (mut lo, mut hi) = (1i32, (64.0 * mb as f64 / bytes_each) as i32);
+        while lo + 1 < hi {
+            let mid = lo + (hi - lo) / 2;
+            let bytes = crate::save_format::encode_world_save(&make(mid)).unwrap();
+            if bytes.len() <= WORLD_DATA_BYTES && decode_world_for_tests(&bytes).is_ok() { lo = mid } else { hi = mid }
+        }
+        let bytes = crate::save_format::encode_world_save(&make(lo)).unwrap();
+        eprintln!("ceiling for {name}: {lo} rows, world.dat {} bytes ({:.1} MB)", bytes.len(), bytes.len() as f64 / mb as f64);
+    }
+}

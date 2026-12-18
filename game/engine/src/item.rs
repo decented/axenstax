@@ -622,7 +622,7 @@ pub enum Item {
     /// Schematics). Per-instance content; never stacks. Holds the
     /// plan's name, author, licence, derivation chain, and captured
     /// cells. See `plan::PlanData`.
-    Plan(crate::plan::PlanData),
+    Plan(Box<crate::plan::PlanData>),
     /// Spec 28e — armour piece. Per-instance durability so each
     /// helmet/chestplate/etc. wears independently. Never stacks. See
     /// `armour::ArmourItem` for the slot + material + durability.
@@ -630,7 +630,7 @@ pub enum Item {
     /// Tier 3 books — a Book and Quill (unsigned) or a Written Book (signed). Per-instance pages and
     /// writer; never stacks. Writing in one is gated like typed chat (`writing.rs`); its pages never
     /// cross the wire (a joiner's copy of a window holds a body-less stand-in). See `book::BookData`.
-    Book(crate::book::BookData),
+    Book(Box<crate::book::BookData>),
 }
 
 impl Item {
@@ -1790,6 +1790,77 @@ mod dye_palette_tests {
 mod tests {
     use super::*;
 
+    /// The in-memory size of an item and of what holds one. A Plan and a Book keep their bodies on the
+    /// heap (`Box`), so every slot of every chest costs a few words, not a whole Plan: the `world.dat`
+    /// decode budget charges each slot at its size (the 2026-12 security review). `OldItem` is the layout
+    /// before the change, kept here to print what it cost.
+    #[test]
+    fn an_item_and_its_slots_stay_small() {
+        use std::mem::size_of;
+        #[allow(dead_code)]
+        enum OldItem {
+            Block(BlockId),
+            Tool(Tool),
+            Material(MaterialId),
+            Plan(crate::plan::PlanData),
+            Armour(crate::armour::ArmourItem),
+            Book(crate::book::BookData),
+        }
+        #[allow(dead_code)]
+        struct OldStack {
+            item: OldItem,
+            count: u8,
+        }
+        eprintln!(
+            "sizes before: Item {} Option<Item> {} ItemStack {} Option<ItemStack> {}",
+            size_of::<OldItem>(),
+            size_of::<Option<OldItem>>(),
+            size_of::<OldStack>(),
+            size_of::<Option<OldStack>>(),
+        );
+        eprintln!(
+            "sizes after: Item {} Option<Item> {} ItemStack {} Option<ItemStack> {} (PlanData {} BookData {} Tool {} ArmourItem {})",
+            size_of::<Item>(),
+            size_of::<Option<Item>>(),
+            size_of::<ItemStack>(),
+            size_of::<Option<ItemStack>>(),
+            size_of::<crate::plan::PlanData>(),
+            size_of::<crate::book::BookData>(),
+            size_of::<Tool>(),
+            size_of::<crate::armour::ArmourItem>(),
+        );
+        assert!(size_of::<Item>() <= 32, "Item is {} bytes", size_of::<Item>());
+        assert!(size_of::<Option<ItemStack>>() <= 40, "Option<ItemStack> is {} bytes", size_of::<Option<ItemStack>>());
+    }
+
+    /// Boxing a Plan or a Book changes no byte: a `Box<T>` is written as `T`, so an item is its variant index
+    /// (a little-endian `u32`: Plan 3, Book 5) then the body, exactly as when the body sat inline. This
+    /// builds the old bytes by hand and compares, in the save's own encoding and the wire's.
+    #[test]
+    fn boxing_a_plan_or_a_book_leaves_every_byte_where_it_was() {
+        let plan = crate::plan::PlanData::debug_3x3_stone();
+        let mut book = crate::book::BookData::blank();
+        book.pages.push("A page of words.".to_string());
+        let by_hand = |index: u32, body: Vec<u8>| {
+            let mut out = index.to_le_bytes().to_vec();
+            out.extend(body);
+            out
+        };
+        let plan_bytes = by_hand(3, bincode::serialize(&plan).unwrap());
+        let book_bytes = by_hand(5, bincode::serialize(&book).unwrap());
+        assert_eq!(bincode::serialize(&Item::Plan(Box::new(plan.clone()))).unwrap(), plan_bytes);
+        assert_eq!(bincode::serialize(&Item::Book(Box::new(book.clone()))).unwrap(), book_bytes);
+        // Stacks and chests carry them the same way, and read them back.
+        let stack = ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 };
+        let mut stack_bytes = plan_bytes.clone();
+        stack_bytes.push(1);
+        assert_eq!(bincode::serialize(&stack).unwrap(), stack_bytes);
+        let back: Item = bincode::deserialize(&book_bytes).unwrap();
+        assert_eq!(back, Item::Book(Box::new(book)));
+        let back: ItemStack = bincode::deserialize(&stack_bytes).unwrap();
+        assert_eq!(back, stack);
+    }
+
     #[test]
     fn material_id_try_from_round_trips_with_as_u16() {
         // The wire encodes `material as u16`; TryFrom must be its exact
@@ -1886,7 +1957,7 @@ mod tests {
         let hostile = format!("Evil\nName\u{202E}{}", "\u{3042}".repeat(200));
         let plan = crate::plan::PlanData { name: hostile.clone(), ..crate::plan::PlanData::render_stub(true) };
         let hash = crate::plan::content_hash(&plan);
-        let shown = Item::Plan(plan.clone()).name(&registry);
+        let shown = Item::Plan(Box::new(plan.clone())).name(&registry);
         assert!(shown.starts_with("EvilName"), "hidden characters out: {shown:?}");
         assert!(shown.chars().all(|c| !c.is_control() && c != '\u{202E}'), "{shown:?}");
         assert!(shown.chars().count() <= crate::display_text::LINE_MAX_CHARS, "{shown:?}");

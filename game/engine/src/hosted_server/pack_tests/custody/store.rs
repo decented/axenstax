@@ -129,7 +129,7 @@ fn d2c2_joined_pack_preflight_checks_actual_holdings_before_reserving_a_move() {
     let held = [
         stranger.stack(false),
         ItemStack {
-            item: Item::Plan(bundled),
+            item: Item::Plan(Box::new(bundled)),
             count: 1,
         },
         visitor.stack(true),

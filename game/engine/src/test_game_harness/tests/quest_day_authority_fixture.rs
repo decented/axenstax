@@ -438,7 +438,7 @@ pub(super) fn private_body_refusal_day(rig: &mut DayRig) {
     let previous = rig.game.state.players[0]
         .crafting_ui
         .cursor_item
-        .replace(crate::item::ItemStack { item: crate::item::Item::Plan(body), count: 1 });
+        .replace(crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(body)), count: 1 });
     let directory = crate::save::world_dir(&rig.game.state.world_name);
     let files = || {
         ["world.dat", "world_meta.json", "autosave/world.dat", "autosave/world_meta.json"]

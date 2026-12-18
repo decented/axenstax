@@ -56,7 +56,7 @@ fn masters(slot: &PlayerSlot) -> Vec<(usize, MarkKey)> {
 /// The Plan in `slot`'s bag at `at`.
 pub(crate) fn plan_at(slot: &PlayerSlot, at: usize) -> Option<&PlanData> {
     match &slot.inventory.slot(at)?.item {
-        crate::item::Item::Plan(p) => Some(p),
+        crate::item::Item::Plan(p) => Some(&**p),
         _ => None,
     }
 }

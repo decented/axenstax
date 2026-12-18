@@ -35,7 +35,7 @@ impl SavedItemSlot {
     pub(crate) fn restore(&self) -> Result<Option<ItemStack>, String> {
         match self {
             Self::Plan { marker, developed } => Ok(Some(ItemStack {
-                item: Item::Plan(crate::plan::PlanData::marker_placeholder(*marker, *developed)), count: 1,
+                item: Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(*marker, *developed))), count: 1,
             })),
             Self::Saved(SavedSlot::Plan { .. }) => Err("sidecar contains a Plan body".into()),
             Self::Saved(saved) => {
@@ -57,7 +57,7 @@ impl SavedItemSlot {
         {
             // The marker hashes development too: changing the resolved body
             // under the old marker would invent a different Plan identity.
-            stack.item = Item::Plan(body);
+            stack.item = Item::Plan(Box::new(body));
         }
         Ok(stack)
     }

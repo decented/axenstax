@@ -34,7 +34,7 @@ fn checkpoint_refuses_a_seat_with_waiting_window_events() {
 fn checkpoint_refuses_a_seat_with_a_plan_in_a_joined_bag() {
     let _root = WorldsRootGuard::new("carrier-ckpt-plan");
     let mut h = fixture("carrier-ckpt-plan", 1);
-    h.server.players[1].inventory.set_slot(4, Some(ItemStack { item: Item::Plan(crate::plan::PlanData::debug_3x3_stone()), count: 1 }));
+    h.server.players[1].inventory.set_slot(4, Some(ItemStack { item: Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())), count: 1 }));
     let why = refused(&mut h);
     assert!(why.contains("Plan"), "{why}");
 }
@@ -57,7 +57,7 @@ fn checkpoint_of_a_quiet_joined_seat_still_succeeds() {
 fn an_older_image_with_a_plan_in_a_joined_seat_restores_byte_for_byte() {
     let _root = WorldsRootGuard::new("carrier-ckpt-old-plan");
     let mut h = fixture("carrier-ckpt-old-plan", 1);
-    let plan = ItemStack { item: Item::Plan(crate::plan::PlanData::debug_3x3_stone()), count: 1 };
+    let plan = ItemStack { item: Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())), count: 1 };
     h.server.players[1].inventory.set_slot(4, Some(plan));
     settle(&mut h);
     h.server.persist_authority().expect("the fixture persists");

@@ -773,10 +773,10 @@ fn game_harness_d2c3_native_payment_refusals_and_full_bag_preserve_original_cust
         .unwrap()
         .0;
     let plan = |name: &str| ItemStack {
-        item: crate::item::Item::Plan(crate::plan::PlanData {
+        item: crate::item::Item::Plan(Box::new(crate::plan::PlanData {
             name: name.into(),
             ..crate::plan::PlanData::debug_3x3_stone()
-        }),
+        })),
         count: 1,
     };
     {

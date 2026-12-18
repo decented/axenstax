@@ -118,10 +118,10 @@ fn stale_post_respawn_placements_and_hang_uses_are_refused_and_undone() {
     let at = stand_on_floor(&mut hs, slot);
     let stone = ItemStack::new_block(block::STONE, 6);
     let plan = ItemStack {
-        item: Item::Plan(crate::plan::PlanData::marker_placeholder(
+        item: Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(
             crate::plan::marker(&crate::satoshi::starter_hut_plan()),
             true,
-        )),
+        ))),
         count: 1,
     };
     hs.server.players[slot].inventory.set_slot(0, Some(stone));

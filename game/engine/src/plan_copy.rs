@@ -293,7 +293,7 @@ pub fn take_local(
     if let Some(at) = paper {
         debit(slot, at);
     }
-    let left = slot.inventory.add_item(ItemStack { item: Item::Plan(body), count: 1 });
+    let left = slot.inventory.add_item(ItemStack { item: Item::Plan(Box::new(body)), count: 1 });
     debug_assert!(left.is_none(), "room was judged before payment");
     Ok(())
 }

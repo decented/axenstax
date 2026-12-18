@@ -224,12 +224,12 @@ mod tests {
         let mut copy = client.clone();
         // The client (`game_loop`'s art-capture arm).
         let plan = latent();
-        assert!(client.add_item(ItemStack { item: Item::Plan(plan.clone()), count: 1 }).is_none());
+        assert!(client.add_item(ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 }).is_none());
         assert!(client.take_one_from_hotbar(2).is_some());
         assert!(matches!(client.slot(4).map(|s| &s.item), Some(Item::Plan(_))), "the first empty slot");
         assert!(client.slot(2).is_none(), "the paper's slot is free");
         // The server, from the report.
-        let wire = crate::inventory::item_to_wire_full(&Item::Plan(plan));
+        let wire = crate::inventory::item_to_wire_full(&Item::Plan(Box::new(plan)));
         let placeholder = crate::inventory::plan_from_wire(&wire);
         let m = mirror_mint(&mut copy, &mut None, 2, crate::hands::Hand::Main, placeholder, Some(&paper(1).item));
         assert!(m.clean());
@@ -264,7 +264,7 @@ mod tests {
     /// counted, and a placeholder with no room is dropped, not spilled.
     #[test]
     fn a_mint_with_a_shortfall_is_counted_not_refused() {
-        let plan = Item::Plan(PlanData::marker_placeholder(marker(&latent()), false));
+        let plan = Item::Plan(Box::new(PlanData::marker_placeholder(marker(&latent()), false)));
         let mut inv = Inventory::new();
         assert!(mirror_mint(&mut inv, &mut None, 0, crate::hands::Hand::Main, Some(plan.clone()), None).clean(), "a commit spends nothing");
         let m = mirror_mint(&mut inv, &mut None, 0, crate::hands::Hand::Main, Some(plan.clone()), Some(&paper(1).item));
@@ -287,7 +287,7 @@ mod tests {
     #[test]
     fn a_mint_paid_from_the_off_hand_takes_the_off_hand_paper() {
         use crate::hands::Hand;
-        let plan = Item::Plan(PlanData::marker_placeholder(marker(&latent()), false));
+        let plan = Item::Plan(Box::new(PlanData::marker_placeholder(marker(&latent()), false)));
         // No paper in the bag: only the off-hand holds it.
         let mut inv = Inventory::new();
         let mut off = Some(paper(1));

@@ -689,7 +689,7 @@ mod tests {
         let mut book = crate::book::BookData::blank();
         book.write_page(0, "a note", Some(&[6; 32])).unwrap();
         let mut chest = crate::chest::ChestData::new();
-        chest.slots[0] = Some(crate::item::ItemStack { item: crate::item::Item::Book(book), count: 1 });
+        chest.slots[0] = Some(crate::item::ItemStack { item: crate::item::Item::Book(Box::new(book)), count: 1 });
         s.chests = vec![crate::save::SavedChest { x: 0, y: 64, z: 0, data: chest }];
         s.sign_writers = vec![crate::save::SavedSignWriter { x: 1, y: 64, z: 1, writer: crate::writing::Writer::Persona([6; 32]) }];
         let mut before = crate::save::minimal_world_save_for_tests(1);

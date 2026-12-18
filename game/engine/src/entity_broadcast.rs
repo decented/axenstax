@@ -935,7 +935,7 @@ mod tests {
         entity::spawn_item(
             &mut ecs,
             Vec3::new(1.0, 65.0, 2.0),
-            crate::item::ItemStack { item: crate::item::Item::Plan(data.clone()), count: 1 },
+            crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(data.clone())), count: 1 },
             0,
         );
         let hashes = crate::plan::MARKER_HASHES.with(std::cell::Cell::get);

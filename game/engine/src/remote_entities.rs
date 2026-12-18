@@ -242,7 +242,7 @@ pub fn apply_inventory_grant(
     let decoded = if kind == crate::protocol::item_kind::PLAN {
         crate::inventory::plan_from_wire(&full_item).map(|item| {
             let crate::item::Item::Plan(stub) = item else { unreachable!() };
-            crate::item::Item::Plan(crate::plan_store::resolve(crate::plan::marker(&stub)).unwrap_or_else(|| { log::warn!("Private Plan grant has no local body"); stub }))
+            crate::item::Item::Plan(Box::new(crate::plan_store::resolve(crate::plan::marker(&stub)).unwrap_or_else(|| { log::warn!("Private Plan grant has no local body"); *stub })))
         })
     } else if full_item == crate::protocol::WireItem::None {
         crate::inventory::item_from_ref(kind, id, registry)

@@ -341,7 +341,7 @@ impl GameState {
                 let _ = tx.send(res);
             })
             .map_err(|_| crate::plan_name::NOT_SIGNED)?;
-        self.plan_files.naming = Some(NameJob { ask, plan, owner, design, mark, rx });
+        self.plan_files.naming = Some(NameJob { ask, plan: *plan, owner, design, mark, rx });
         self.toast = Some((crate::plan_name::ASKING_THE_PHONE.to_string(), Instant::now() + Duration::from_secs(8)));
         Ok(())
     }

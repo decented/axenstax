@@ -555,7 +555,7 @@ fn a_mirror_hung_print_above_a_free_plank_is_not_a_door_top_and_is_not_stamped_f
     assert!(rig.world().is_free_cell(FLOOR[0], FLOOR[1], FLOOR[2]), "control: the plank below is free");
     rig.set([ABOVE[0] + 1, ABOVE[1], ABOVE[2]], block::STONE);
     let plan = super::developed_plan("Hung");
-    rig.c.inv.set_slot(0, Some(crate::item::ItemStack { item: Item::Plan(plan.clone()), count: 1 }));
+    rig.c.inv.set_slot(0, Some(crate::item::ItemStack { item: Item::Plan(Box::new(plan.clone())), count: 1 }));
     rig.sp().inventory.set_slot(0, Some(crate::item::ItemStack { item: super::placeholder_of(&plan), count: 1 }));
     rig.use_at(UseKind::HangPrint, ABOVE, block::CYANOTYPE_PRINT, 0);
     assert_eq!(rig.block(ABOVE), block::CYANOTYPE_PRINT, "the print is hung");

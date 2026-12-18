@@ -236,7 +236,7 @@ fn handheld_orientation_review_shots() {
                 exposure_ticks: stage * crate::plan::DEVELOP_THRESHOLD_TICKS.div_ceil(4),
             }
         };
-        items.push((Item::Plan(plan), format!("Plan stage {stage}")));
+        items.push((Item::Plan(Box::new(plan)), format!("Plan stage {stage}")));
     }
     // Capture directional equipment first so individual tools can be reviewed during the run.
     items.sort_by_key(|(item, _)| (!matches!(item, Item::Tool(_)), item_key(item)));

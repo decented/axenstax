@@ -298,7 +298,7 @@ fn a_parent_mark_verifies_with_different_cells_in_a_world_that_never_saw_the_par
 
     let child_mark = row.mark(held.mark.unwrap());
     let mut inv = crate::inventory::Inventory::new();
-    assert!(inv.add_item(ItemStack { item: Item::Plan(held.clone()), count: 1 }).is_none());
+    assert!(inv.add_item(ItemStack { item: Item::Plan(Box::new(held.clone())), count: 1 }).is_none());
     let mut pending = lay(&mut b, 20, 4, block::GLASS);
     pending.mark_as_derivative = true;
     let grandchild = commit(&mut b, &mut inv, pending, Some(&held), &dir, Owner::SignedOut).committed_plan;

@@ -20,13 +20,13 @@ pub struct StrictWindowStage { pub raw: StagedClick }
 
 fn marker_item(item: &Item) -> Item {
     match item {
-        Item::Plan(body) => Item::Plan(crate::plan::PlanData::marker_placeholder(crate::plan::marker(body), body.develop_state.is_developed())),
+        Item::Plan(body) => Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(crate::plan::marker(body), body.develop_state.is_developed()))),
         Item::Block(block) => Item::Block(*block),
         Item::Material(material) => Item::Material(*material),
         Item::Tool(tool) => Item::Tool(*tool),
         Item::Armour(armour) => Item::Armour(*armour),
         // Tier 3 books: the body-less stand-in, as the wire carries it.
-        Item::Book(b) => Item::Book(crate::book::BookData::stand_in(b.is_signed())),
+        Item::Book(b) => Item::Book(Box::new(crate::book::BookData::stand_in(b.is_signed()))),
     }
 }
 

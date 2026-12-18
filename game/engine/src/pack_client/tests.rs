@@ -25,15 +25,15 @@ fn d2c2_canonical_pack_moves_held_body_and_retains_pending_use_body_in_both_mode
         let mut window = empty();
         window.inv.auto_refill = false;
         window.inv.set_locked_from(&[3]);
-        window.inv.set_slot(3, Some(ItemStack { item: Item::Plan(held), count: 1 }));
+        window.inv.set_slot(3, Some(ItemStack { item: Item::Plan(Box::new(held)), count: 1 }));
         let mut history = crate::use_edits::SentUses::default();
         let mut pending = crate::plan::PlanData::debug_3x3_stone();
         pending.name = "Pending use remains owned across pack fence".into();
         let pending_encoded = bincode::serialize(&pending).unwrap();
         let pending_marker = crate::plan::marker(&pending);
-        history.record(crate::use_edits::UseRecord { cell: [1, 2, 3], kind: 0, slot: 0, cost: Some(Item::Plan(pending)), landed: None, made_at: 1, hand: crate::hands::Hand::Main });
+        history.record(crate::use_edits::UseRecord { cell: [1, 2, 3], kind: 0, slot: 0, cost: Some(Item::Plan(Box::new(pending))), landed: None, made_at: 1, hand: crate::hands::Hand::Main });
         let mut canonical = empty();
-        canonical.cursor = Some(ItemStack { item: Item::Plan(crate::plan::PlanData::marker_placeholder(marker, true)), count: 1 });
+        canonical.cursor = Some(ItemStack { item: Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(marker, true))), count: 1 });
         let packet = PackWindow::capture(&canonical, &CorrectionDebt::default(), &crate::block::BlockRegistry::new()).unwrap();
         apply(&mut window, &packet, &history, &mut CorrectionDebt::default(), mode).unwrap();
         let actual = plan(window.cursor.as_ref().unwrap());
@@ -63,8 +63,8 @@ fn d2c2_canonical_unknown_marker_and_wrong_develop_state_stay_honest_stubs() {
     let marker = crate::plan::marker(&body);
     for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
         let mut canonical = empty();
-        canonical.inv.set_slot(2, Some(ItemStack { item: Item::Plan(crate::plan::PlanData::marker_placeholder([0xD2; 32], true)), count: 1 }));
-        canonical.cursor = Some(ItemStack { item: Item::Plan(crate::plan::PlanData::marker_placeholder(marker, false)), count: 1 });
+        canonical.inv.set_slot(2, Some(ItemStack { item: Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder([0xD2; 32], true))), count: 1 }));
+        canonical.cursor = Some(ItemStack { item: Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(marker, false))), count: 1 });
         let packet = PackWindow::capture(&canonical, &CorrectionDebt::default(), &crate::block::BlockRegistry::new()).unwrap();
         let mut window = empty();
         apply(&mut window, &packet, &Default::default(), &mut Default::default(), mode).unwrap();
@@ -85,7 +85,7 @@ fn d2c2_canonical_retention_failure_leaves_every_physical_place_unchanged() {
         let mut body = crate::plan::PlanData::debug_3x3_stone();
         body.name = "x".repeat(crate::action_capacity::MAX_PRIVATE_BODY_BYTES + 1);
         let mut window = empty();
-        window.inv.set_slot(7, Some(ItemStack { item: Item::Plan(body), count: 1 }));
+        window.inv.set_slot(7, Some(ItemStack { item: Item::Plan(Box::new(body)), count: 1 }));
         window.cursor = Some(ItemStack::new_block(crate::block::STONE, 3));
         let before = bincode::serialize(&(window.inv.slots_iter().collect::<Vec<_>>(), &window.cursor, &window.grid, &window.armour)).unwrap();
         let packet = PackWindow::capture(&empty(), &Default::default(), &crate::block::BlockRegistry::new()).unwrap();
@@ -119,9 +119,9 @@ fn a_canonical_window_installs_the_off_hand_and_moves_its_plan_body() {
         let marker = crate::plan::marker(&held);
         let allocation = held.cells.as_ptr();
         let mut window = empty();
-        window.offhand = Some(ItemStack { item: Item::Plan(held), count: 1 });
+        window.offhand = Some(ItemStack { item: Item::Plan(Box::new(held)), count: 1 });
         let mut canonical = empty();
-        canonical.cursor = Some(ItemStack { item: Item::Plan(crate::plan::PlanData::marker_placeholder(marker, true)), count: 1 });
+        canonical.cursor = Some(ItemStack { item: Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(marker, true))), count: 1 });
         let packet = PackWindow::capture(&canonical, &CorrectionDebt::default(), &registry).unwrap();
         apply(&mut window, &packet, &Default::default(), &mut CorrectionDebt::default(), mode).unwrap();
         assert!(window.offhand.is_none());
@@ -130,7 +130,7 @@ fn a_canonical_window_installs_the_off_hand_and_moves_its_plan_body() {
         assert_eq!(bincode::serialize(moved).unwrap(), encoded);
         // And back into the off-hand.
         let mut canonical = empty();
-        canonical.offhand = Some(ItemStack { item: Item::Plan(crate::plan::PlanData::marker_placeholder(marker, true)), count: 1 });
+        canonical.offhand = Some(ItemStack { item: Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(marker, true))), count: 1 });
         let packet = PackWindow::capture(&canonical, &CorrectionDebt::default(), &registry).unwrap();
         apply(&mut window, &packet, &Default::default(), &mut CorrectionDebt::default(), mode).unwrap();
         assert!(window.cursor.is_none());
@@ -165,12 +165,12 @@ fn d2c2_blocked_close_requires_a_matching_destination_for_each_held_plan() {
         let id = crate::plan::marker(&held);
         let stack = |body| ItemStack { item: Item::Plan(body), count: 1 };
         let mut bag = empty();
-        bag.inv.set_slot(8, Some(stack(held.clone())));
-        bag.offhand = Some(stack(held.clone()));
+        bag.inv.set_slot(8, Some(stack(Box::new(held.clone()))));
+        bag.offhand = Some(stack(Box::new(held.clone())));
         let original = plan(bag.inv.slot(8).unwrap()).cells.as_ptr();
         let answer = |second| {
             let mut canonical = empty();
-            canonical.cursor = Some(stack(PlanData::marker_placeholder(id, true)));
+            canonical.cursor = Some(stack(Box::new(PlanData::marker_placeholder(id, true))));
             canonical.grid[0][1] = second;
             PackWindow::capture(&canonical, &CorrectionDebt::default(), &registry).unwrap()
         };
@@ -183,7 +183,7 @@ fn d2c2_blocked_close_requires_a_matching_destination_for_each_held_plan() {
         let path = plan_store::root_for_test().join(hex::encode(id));
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        let swapped = answer(Some(stack(PlanData::marker_placeholder([35; 32], true))));
+        let swapped = answer(Some(stack(Box::new(PlanData::marker_placeholder([35; 32], true)))));
         // Even an ordinary Accepted carrier must recheck before releasing a
         // body. This stale cache hit would otherwise accept a swapped marker.
         assert!(install(&mut bag, &swapped, ActionFate::Accepted, Carrier::Pack, &Default::default()).is_err());
@@ -191,17 +191,17 @@ fn d2c2_blocked_close_requires_a_matching_destination_for_each_held_plan() {
         retain_pack_holdings(bag.inv.slots_iter().flatten(), &PackOperation::Close { incarnation: 1 }).unwrap();
         let refused = install(&mut bag, &swapped, ActionFate::Refused, Carrier::PackClose, &Default::default());
         if mode == InventoryMode::Mirror { assert!(!refused.unwrap()); } else { assert!(refused.is_err()); }
-        for invalid in [swapped, answer(None), answer(Some(stack(PlanData::marker_placeholder(id, false))))] {
+        for invalid in [swapped, answer(None), answer(Some(stack(Box::new(PlanData::marker_placeholder(id, false)))))] {
             assert!(install(&mut bag, &invalid, ActionFate::Accepted, Carrier::PackClose, &Default::default()).is_err());
             assert_eq!(plan(bag.inv.slot(8).unwrap()).cells.as_ptr(), original);
             assert_eq!(plan(bag.offhand.as_ref().unwrap()), &held);
         }
 
-        let both = answer(Some(stack(PlanData::marker_placeholder(id, true))));
+        let both = answer(Some(stack(Box::new(PlanData::marker_placeholder(id, true)))));
         assert!(!can_move_all(&[(id, true, 2)], &both.decode_window(&registry).unwrap().window),
             "two single destinations cannot receive one stack of two");
         let mut history = crate::use_edits::SentUses::default();
-        history.record(crate::use_edits::UseRecord { cell: [1, 2, 3], kind: 0, slot: 0, cost: Some(Item::Plan(held.clone())), landed: None, made_at: 1, hand: crate::hands::Hand::Main });
+        history.record(crate::use_edits::UseRecord { cell: [1, 2, 3], kind: 0, slot: 0, cost: Some(Item::Plan(Box::new(held.clone()))), landed: None, made_at: 1, hand: crate::hands::Hand::Main });
         assert!(install(&mut bag, &both, ActionFate::Accepted, Carrier::PackClose, &history).is_err());
         assert_eq!(history.private_plans().next(), Some(&held));
         assert!(install(&mut bag, &both, ActionFate::Accepted, Carrier::PackClose, &Default::default()).unwrap());

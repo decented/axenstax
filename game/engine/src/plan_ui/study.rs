@@ -226,7 +226,7 @@ mod tests {
         bag.set_slot(
             slot,
             Some(ItemStack {
-                item: Item::Plan(plan),
+                item: Item::Plan(Box::new(plan)),
                 count: 1,
             }),
         );

@@ -146,7 +146,7 @@ fn d2c3_quest_reward_plan_and_mismatched_view_identity_refuse() {
     let mut bad = view();
     let plan = crate::plan::PlanData::marker_placeholder([31; 32], false);
     let stack = crate::item::ItemStack {
-        item: crate::item::Item::Plan(plan),
+        item: crate::item::Item::Plan(Box::new(plan)),
         count: 1,
     };
     bad.terms.as_mut().unwrap().rewards =

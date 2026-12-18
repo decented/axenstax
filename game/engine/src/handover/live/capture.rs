@@ -69,7 +69,7 @@ pub(super) fn local0_plan_items(slot: &PlayerSlot) -> Vec<&crate::plan::PlanData
         .chain(slot.crafting_ui.cursor_item.iter())
         .chain(slot.crafting_ui.grid.iter().flatten().flatten())
         .filter_map(|stack| match &stack.item {
-            crate::item::Item::Plan(body) if body.marker.is_none() => Some(body),
+            crate::item::Item::Plan(body) if body.marker.is_none() => Some(&**body),
             _ => None,
         })
         .collect()

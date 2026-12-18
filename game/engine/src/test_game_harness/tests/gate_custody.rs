@@ -23,7 +23,7 @@ pub(super) fn equip(h: &mut Home) -> plan::PlanData {
     seat.inventory.set_slot(
         slot,
         Some(ItemStack {
-            item: Item::Plan(design.clone()),
+            item: Item::Plan(Box::new(design.clone())),
             count: 1,
         }),
     );

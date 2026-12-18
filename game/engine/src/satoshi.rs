@@ -723,7 +723,7 @@ pub fn give_schematic(state: &mut SatoshiState, inv: &mut crate::inventory::Inve
     // flag unless it actually landed. A full inventory hands the stack back; set
     // the flag only when nothing comes back, so the gift can be re-offered.
     let leftover = inv.add_item(crate::item::ItemStack {
-        item: crate::item::Item::Plan(starter_hut_plan()),
+        item: crate::item::Item::Plan(Box::new(starter_hut_plan())),
         count: 1,
     });
     if leftover.is_some() {

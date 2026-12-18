@@ -6437,7 +6437,7 @@ impl HostedServer {
                             if let Some(stack) = kit.inv.slot(at).cloned()
                                 && let crate::item::Item::Plan(body) = stack.item {
                                 kit.inv.set_slot(at, Some(crate::item::ItemStack { item: crate::item::Item::Plan(
-                                    crate::plan::PlanData::marker_placeholder(crate::plan::marker(&body), matches!(body.develop_state, crate::plan::DevelopState::Developed))), count: stack.count }));
+                                    Box::new(crate::plan::PlanData::marker_placeholder(crate::plan::marker(&body), matches!(body.develop_state, crate::plan::DevelopState::Developed)))), count: stack.count }));
                             }
                         }
                         if has_personal_state || saved_joiner.is_some() || (0..36).any(|at| kit.inv.slot(at).is_some()) {
@@ -10470,7 +10470,7 @@ pub(crate) mod tests {
         // Plans stay floor-bound by design — `PlanData` has no wire form,
         // so a plan grant must be dropped, not garbled.
         let plan = crate::item::ItemStack {
-            item: crate::item::Item::Plan(crate::plan::PlanData::debug_3x3_stone()),
+            item: crate::item::Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())),
             count: 1,
         };
         assert!(grant_packet(&plan, 1).is_none(), "only the wire-encodable grant survives");
@@ -12703,7 +12703,7 @@ pub(crate) mod tests {
         let mut hs=start_room_test_server("sidecar-plan-count",0); hs.server.play_mode=crate::play_mode::PlayMode::Creative;
         let client=hs.attach_test_remote_with_binding(Some([17;32])); send_signed_join(&client,[66;32],Some([17;32])); hs.tick();
         let i=hs.server.players.len()-1;
-        let mut wire=crate::inventory::stack_to_wire(&crate::item::ItemStack {item:crate::item::Item::Plan(crate::plan::PlanData::debug_3x3_stone()),count:1}); wire.count=2;
+        let mut wire=crate::inventory::stack_to_wire(&crate::item::ItemStack {item:crate::item::Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())),count:1}); wire.count=2;
         let before=crate::inventory_sync::packet(&crate::window_events::effective_window(&hs.server.players[i]),&Default::default(),1);
         client.send_to_server(&protocol::serialize_packet(protocol::PacketType::ItemAction,&protocol::ItemActionPacket {seq:1,action:protocol::ItemAction::CreativeGive {item:wire},events_applied:0, hand: crate::hands::Hand::Main })); hs.tick();
         let mut outcome=None; let mut grants=0;
@@ -12768,7 +12768,7 @@ pub(crate) mod tests {
         let i = hs.server.players.len()-1;
         let mut body = crate::plan::PlanData::debug_3x3_stone(); body.name = "Creative local Plan".into();
         crate::plan_store::remember(&body);
-        let wire = crate::inventory::stack_to_wire(&crate::item::ItemStack { item: crate::item::Item::Plan(body.clone()), count:1 });
+        let wire = crate::inventory::stack_to_wire(&crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(body.clone())), count:1 });
         hs.serve_creative_give(i,1,&wire);
         let mut grant = None;
         while let Some(pkt) = client.try_recv_from_server() { if let Some((protocol::PacketType::InventoryGrant,bytes)) = protocol::deserialize_header(&pkt) { grant = Some(protocol::safe_deserialize::<protocol::InventoryGrantPacket>(bytes).unwrap()); } }

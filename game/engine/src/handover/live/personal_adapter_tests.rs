@@ -756,7 +756,7 @@ fn a_developed_plan_in_a_bound_seats_off_hand_survives_a_save_and_reload_with_it
     let marker = crate::plan::marker(&body);
     assert!(crate::plan_store::resolve(marker).is_none(), "not a built-in, not remembered yet");
     let mut slot = bound_seat(scope, key);
-    slot.offhand = Some(ItemStack { item: crate::item::Item::Plan(body), count: 1 });
+    slot.offhand = Some(ItemStack { item: crate::item::Item::Plan(Box::new(body)), count: 1 });
     assert_eq!(super::super::capture::local0_plan_items(&slot).len(), 1, "the off-hand's Plan is one of the seat's private bodies");
     super::super::capture::remember_local0_plans(&slot).unwrap();
     let world = crate::world::World::new();

@@ -44,7 +44,7 @@ pub fn grant_fresh_kit(inv: &mut Inventory, world_type: &str, creative: bool, wo
         }
         let _ = inv.add_item(ItemStack::new_material(MaterialId::Bread, 8));
         let _ = inv.add_item(ItemStack {
-            item: Item::Plan(crate::satoshi::starter_hut_plan()),
+            item: Item::Plan(Box::new(crate::satoshi::starter_hut_plan())),
             count: 1,
         });
     }

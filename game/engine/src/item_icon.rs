@@ -385,7 +385,7 @@ mod tests {
 
     #[test]
     fn a_plan_is_a_scroll_in_its_stage_colour() {
-        let plan = Item::Plan(crate::plan::PlanData::debug_3x3_stone());
+        let plan = Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone()));
         assert!(shapes_of(&plan).len() >= 8);
     }
 

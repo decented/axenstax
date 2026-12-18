@@ -1425,10 +1425,10 @@ pub(crate) mod tests {
         let meta = WorldMeta::new("book");
         let mut seat = crate::player_slot::PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
         let item = ItemStack {
-            item: Item::Book(crate::book::BookData {
+            item: Item::Book(Box::new(crate::book::BookData {
                 pages: vec!["a".repeat(crate::book::PAGE_MAX_CHARS); 4],
                 ..Default::default()
-            }),
+            })),
             count: 1,
         };
         seat.inventory.set_slot(9, Some(item.clone()));

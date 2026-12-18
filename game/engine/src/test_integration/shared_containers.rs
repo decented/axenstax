@@ -525,7 +525,7 @@ fn stone(n: u8) -> ItemStack {
 }
 
 fn a_plan() -> ItemStack {
-    ItemStack { item: Item::Plan(crate::plan::PlanData::debug_3x3_stone()), count: 1 }
+    ItemStack { item: Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())), count: 1 }
 }
 
 /// The brief's scripted session on a dedicated server: a chest (withdraw by

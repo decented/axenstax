@@ -1491,7 +1491,7 @@ fn push_gap_close_cards(out: &mut Vec<RecipeCard>) {
     ));
     out.push(card(
         "Book and Quill",
-        ItemStack { item: Item::Book(crate::book::BookData::blank()), count: 1 },
+        ItemStack { item: Item::Book(Box::new(crate::book::BookData::blank())), count: 1 },
         bill_of_grid(&crate::crafting::BOOK_AND_QUILL_PATTERN),
         crate::crafting::BOOK_AND_QUILL_PATTERN,
         RecipeCategory::Decoration,

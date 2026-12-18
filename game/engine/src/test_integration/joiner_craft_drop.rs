@@ -613,7 +613,7 @@ fn a_joiner_never_picks_up_a_book() {
     let mut book = crate::book::BookData::blank();
     book.write_page(0, "for the host only", Some(&[8; 32])).unwrap();
     book.sign("Note", Some(&[8; 32])).unwrap();
-    let item = Item::Book(book);
+    let item = Item::Book(Box::new(book));
     crate::entity::spawn_item(
         match rig.host.as_mut() {
             Some(h) => &mut h.ecs,

@@ -61,7 +61,7 @@ pub(super) fn resolve_known(name: &str, count: u8) -> Result<Option<ItemStack>, 
     // is ignored.
     if matches!(key.as_str(), "debug_plan" | "plan" | "test_plan") {
         return Ok(Some(crate::item::ItemStack {
-            item: crate::item::Item::Plan(crate::plan::PlanData::debug_3x3_stone()),
+            item: crate::item::Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())),
             count: 1,
         }));
     }
@@ -70,21 +70,21 @@ pub(super) fn resolve_known(name: &str, count: u8) -> Result<Option<ItemStack>, 
     // count is ignored here too.
     if matches!(key.as_str(), "hut_plan" | "house_plan" | "small_house") {
         return Ok(Some(crate::item::ItemStack {
-            item: crate::item::Item::Plan(crate::plan::PlanData::small_hut()),
+            item: crate::item::Item::Plan(Box::new(crate::plan::PlanData::small_hut())),
             count: 1,
         }));
     }
     // Spec B §5.8 — the ready-made Railway Station (also drawn at a Drafting Table).
     if matches!(key.as_str(), "station_plan" | "railway_station") {
         return Ok(Some(crate::item::ItemStack {
-            item: crate::item::Item::Plan(crate::station_plan::railway_station_plan()),
+            item: crate::item::Item::Plan(Box::new(crate::station_plan::railway_station_plan())),
             count: 1,
         }));
     }
     // Tier 3 books — a blank Book and Quill (`book` is the plain Book, a material, by its registry name). A
     // Written Book is not given: it is a Book and Quill someone signed, and it names its writer.
     if matches!(key.as_str(), "book_and_quill" | "book_quill" | "writable_book") {
-        return Ok(Some(crate::item::ItemStack { item: crate::item::Item::Book(crate::book::BookData::blank()), count: 1 }));
+        return Ok(Some(crate::item::ItemStack { item: crate::item::Item::Book(Box::new(crate::book::BookData::blank())), count: 1 }));
     }
     // Last resort before the typo rule: any registered block or material by its display name
     // or registry name (`Spruce Planks`, `genesis:spruce_planks`).

@@ -226,7 +226,7 @@ mod table {
     fn stations(s: &PlayerSlot) -> usize {
         (0..36)
             .filter_map(|i| s.inventory.slot(i))
-            .filter(|st| st.item == Item::Plan(railway_station_plan()))
+            .filter(|st| st.item == Item::Plan(Box::new(railway_station_plan())))
             .count()
     }
 

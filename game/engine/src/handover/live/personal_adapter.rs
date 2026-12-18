@@ -587,7 +587,7 @@ pub(crate) fn install(
                 matches!(p.develop_state, crate::plan::DevelopState::Developed)
             };
             if developed(body) == developed(&resolved) {
-                *body = resolved;
+                **body = resolved;
             }
         }
     }

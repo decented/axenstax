@@ -113,7 +113,7 @@ mod tests {
         let plan = crate::plan::PlanData::debug_3x3_stone();
         let original_body = bincode::serialize(&plan).unwrap();
         let mut pack = ChestData::new();
-        pack.slots[8] = Some(crate::item::ItemStack { item: crate::item::Item::Plan(plan), count: 1 });
+        pack.slots[8] = Some(crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(plan)), count: 1 });
         let old_steed = bincode::serialize(&(4.0f32, 80.0f32, 3.0f32, 4u32, crate::mob::MobType::Donkey, old_horse)).unwrap();
         let old_packed = bincode::serialize(&(4.0f32, 80.0f32, 3.0f32, 6u32, crate::mob::MobType::Donkey, old_horse, Some(pack))).unwrap();
         for (bytes, packed) in [(old_steed, false), (old_packed, true)] {
@@ -164,7 +164,7 @@ mod tests {
         pack.slots[4] = Some(crate::item::ItemStack::new_material(crate::item::MaterialId::Bread, 7));
         let plan = crate::plan::PlanData::debug_3x3_stone();
         let marker = crate::plan::marker(&plan);
-        pack.slots[8] = Some(crate::item::ItemStack { item: crate::item::Item::Plan(plan), count: 1 });
+        pack.slots[8] = Some(crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(plan)), count: 1 });
         data.pack = Some(pack);
         drop(data);
         let saved = crate::save::tamed_mobs_to_saved(&ecs).unwrap();
@@ -191,7 +191,7 @@ mod tests {
         body.name = "x".repeat(crate::action_capacity::MAX_PRIVATE_BODY_BYTES + 1);
         let marker = crate::plan::marker(&body);
         let mut pack = ChestData::new();
-        pack.slots[0] = Some(crate::item::ItemStack { item: crate::item::Item::Plan(body), count: 1 });
+        pack.slots[0] = Some(crate::item::ItemStack { item: crate::item::Item::Plan(Box::new(body)), count: 1 });
         assert!(capture_pack(&pack).is_err(), "a failed checked body retention cannot become a successful marker save");
         let crate::item::Item::Plan(held) = &pack.slots[0].as_ref().unwrap().item else { panic!("held Plan") };
         assert!(!held.cells.is_empty(), "the caller retains the actual private body");

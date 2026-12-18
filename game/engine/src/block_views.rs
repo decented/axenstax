@@ -478,7 +478,7 @@ mod tests {
         w.set_block(cell.0, cell.1, cell.2, block::ITEM_FRAME);
         let mut framed = crate::item_frame::ItemFrameData::new();
         framed.try_insert(ItemStack {
-            item: crate::item::Item::Plan(crate::plan::PlanData::debug_3x3_stone()),
+            item: crate::item::Item::Plan(Box::new(crate::plan::PlanData::debug_3x3_stone())),
             count: 1,
         });
         w.insert_item_frame(cell, framed);

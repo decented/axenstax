@@ -163,7 +163,7 @@ fn stock(sp: &mut crate::server::ServerPlayer) {
     let plan = crate::plan::PlanData::marker_placeholder([9; 32], true);
     sp.inventory.set_slot(0, Some(ItemStack { item: worn_pickaxe(), count: 1 }));
     sp.inventory.set_slot(1, Some(ItemStack::new_block(crate::block::STONE, 10)));
-    sp.inventory.set_slot(9, Some(ItemStack { item: Item::Plan(plan), count: 1 }));
+    sp.inventory.set_slot(9, Some(ItemStack { item: Item::Plan(Box::new(plan)), count: 1 }));
     let chestplate = crate::armour::ArmourItem { slot: crate::armour::ArmourSlot::Chestplate, material: crate::armour::ArmourMaterial::Iron, durability: 77 };
     sp.inventory.set_slot(10, Some(ItemStack { item: Item::Armour(chestplate), count: 1 }));
 }
@@ -428,7 +428,7 @@ fn c3d_strict_shot_at_the_byte_and_receipt_caps_has_zero_external_effect() {
     body.marker = None;
     body.name = "p".repeat(crate::action_journal::MAX_RETAINED_BYTES);
     let sp = &mut r.hs.server.players[r.i];
-    crate::window_events::queue(sp, crate::window_events::WindowEvent::Grant(ItemStack { item: Item::Plan(body), count: 1 }), 0);
+    crate::window_events::queue(sp, crate::window_events::WindowEvent::Grant(ItemStack { item: Item::Plan(Box::new(body)), count: 1 }), 0);
     assert_zero_effect_shot(r, "byte cap", "Whole shot event reservation is unavailable: the pending-event byte cap or allocation");
 
     let mut r = strict_rig("shot-receipts");

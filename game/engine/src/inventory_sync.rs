@@ -77,7 +77,7 @@ pub fn apply(
                 if let Item::Plan(p) = s.item
                     && p.marker.is_none()
                 {
-                    Some((at, p))
+                    Some((at, *p))
                 } else {
                     None
                 }
@@ -106,13 +106,13 @@ pub fn apply(
                         .chain(std::iter::once(&builtin))
                         .find(|p| crate::plan::marker(p) == marker)
                     {
-                        s.item = Item::Plan(body.clone());
+                        s.item = Item::Plan(Box::new(body.clone()));
                     } else if let Some(body) = crate::plan_store::resolve(marker) {
                         // Tier 3 S6b-1 fix round 2: a Plan in the bag settles a take of it left pinned as sent
                         // (it was paid for): its body is held for good.
                         #[cfg(not(target_arch = "wasm32"))]
                         crate::plan_store::settle_present(marker);
-                        s.item = Item::Plan(body);
+                        s.item = Item::Plan(Box::new(body));
                     } else {
                         log::warn!("Inventory sync received a Plan marker without a local body");
                     }
@@ -168,10 +168,10 @@ mod tests {
         inv.set_slot(
             15,
             Some(crate::item::ItemStack {
-                item: Item::Plan(crate::plan::PlanData::marker_placeholder(
+                item: Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(
                     crate::plan::marker(&crate::satoshi::starter_hut_plan()),
                     true,
-                )),
+                ))),
                 count: 1,
             }),
         );
@@ -234,7 +234,7 @@ mod tests {
         w.inv.set_slot(
             2,
             Some(crate::item::ItemStack {
-                item: Item::Plan(crate::plan::PlanData::marker_placeholder(marker, true)),
+                item: Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(marker, true))),
                 count: 1,
             }),
         );
@@ -242,7 +242,7 @@ mod tests {
         inv.set_slot(
             1,
             Some(crate::item::ItemStack {
-                item: Item::Plan(body.clone()),
+                item: Item::Plan(Box::new(body.clone())),
                 count: 1,
             }),
         );
@@ -343,7 +343,7 @@ mod prediction_tests {
                 cell: [1, 80, 1],
                 kind: UseKind::HangPrint.to_wire(),
                 slot: 0,
-                cost: Some(Item::Plan(body.clone())),
+                cost: Some(Item::Plan(Box::new(body.clone()))),
                 landed: None,
                 made_at: 1, hand: crate::hands::Hand::Main,
             });
@@ -386,10 +386,10 @@ mod prediction_tests {
             w.inv.set_slot(
                 2,
                 Some(ItemStack {
-                    item: Item::Plan(crate::plan::PlanData::marker_placeholder(
+                    item: Item::Plan(Box::new(crate::plan::PlanData::marker_placeholder(
                         crate::plan::marker(&body),
                         true,
-                    )),
+                    ))),
                     count: 1,
                 }),
             );

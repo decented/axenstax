@@ -389,7 +389,7 @@ mod tests {
         let plan = crate::item::Item::Plan({
             let mut p = crate::plan::PlanData::debug_3x3_stone();
             p.name = "bum face".into();
-            p
+            Box::new(p)
         });
         assert_eq!(plan.name(&crate::block::BlockRegistry::new()), PLAN_LABEL, "a framed or bagged Plan too");
         set_plan_names_hidden(false);

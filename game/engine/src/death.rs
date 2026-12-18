@@ -62,7 +62,7 @@ mod tests {
         inv.set_slot(
             8,
             Some(ItemStack {
-                item: Item::Plan(crate::satoshi::starter_hut_plan()),
+                item: Item::Plan(Box::new(crate::satoshi::starter_hut_plan())),
                 count: 1,
             }),
         );
@@ -102,7 +102,7 @@ mod tests {
 
     #[test]
     fn a_joiner_keeps_a_plan_held_in_the_off_hand() {
-        let plan = ItemStack { item: Item::Plan(crate::satoshi::starter_hut_plan()), count: 1 };
+        let plan = ItemStack { item: Item::Plan(Box::new(crate::satoshi::starter_hut_plan())), count: 1 };
         let mut inv = Inventory::new();
         let mut off = Some(plan.clone());
         let grave = bury(&mut inv, &mut off, true);
