@@ -223,3 +223,4 @@ pub(crate) mod works_raise; // Tier 3 S9-7: the Raise (holds), the two sizes, ra
 mod works_sofa; // Tier 3: each local seat is a person of its own in a Great Work (Keystones, holds, thanks, saves, boundaries).
 mod works_site; // Tier 3 S9-3: keys and the participant rule, the site, the pick, the stone window's holder, the works phase.
 mod save_guard; // The save guard: every world.dat writer refuses a world too big for its opener, before touching anything (Spec 02 §8.4, the save guard).
+mod save_guard_sidecar; // The save guard over a selected-player open: a refused snapshot leaves the frozen seed sidecar (Spec 02 §8.4).

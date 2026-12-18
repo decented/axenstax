@@ -14,7 +14,7 @@ use crate::save_format::{TOO_BIG_TO_SAVE, with_world_dat_cap};
 use crate::world::World;
 
 /// Every file under `dir` with its bytes (an absent `dir` is empty).
-fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(root: &Path, at: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
         let Ok(entries) = fs::read_dir(at) else { return };
         for e in entries.flatten() {
@@ -512,7 +512,7 @@ fn the_player_is_told_plainly() {
 }
 
 /// The body of `fn name(` in `src`, braces matched from its first `{`, comment lines dropped.
-fn body(src: &str, name: &str) -> String {
+pub(super) fn body(src: &str, name: &str) -> String {
     let at = src.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("fn {name} not found"));
     let open = at + src[at..].find('{').unwrap();
     let mut depth = 0usize;

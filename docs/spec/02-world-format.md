@@ -3753,7 +3753,13 @@ against the slice before allocating.
     - `GameServer::ready_save`, behind `save_in_background`, `try_save` and `try_save_returning` (the dedicated server, first save included;
       the encode moved up, ahead of `finish_staged_first_save`, the joiner settle and
       the stage);
-    - `personal_adapter::write_world_snapshot` (the selected-player snapshot);
+    - `personal_adapter::write_world_snapshot` (the selected-player snapshot). The saved
+      host's first entry into a handed-over world (`personal_adapter::establish_selected_snapshot`,
+      from `chunk_stream`) adds the player's record to the snapshot and writes it through this
+      guard BEFORE it replaces a frozen joiner seed sidecar with the current record. Until
+      2026-12-17 the seed was replaced first (`load_or_bootstrap`), so an entry the guard
+      refused left the sidecar changed; stopped between the two writes now, the next entry
+      finds the record in the snapshot and writes the sidecar from it;
     - a fork: `scrubbed_fork_saves` reads, scrubs, encodes and checks both saves it
       carries before anything is made; the fork's folder is then reserved by
       `reserve_world_folder` (a create that fails when the folder is there, taking
@@ -3829,6 +3835,10 @@ against the slice before allocating.
     fork's folder of the same name, keeps a stale autosave until the entry's clear,
     and lints that each writer (and each host save arm, and `chunk_stream`'s clear)
     runs the guard before its first destructive step.
+    `test_integration/save_guard_sidecar.rs` opens a handed-over world whose sidecar is
+    the frozen seed: one byte over, the folder stays byte-identical, seed included; at
+    exactly the bound the seed is replaced by the record the snapshot carries; and a lint
+    keeps the snapshot write ahead of the sidecar write.
     `joiner_stage_tests::a_host_save_too_big_to_save_leaves_a_pending_stage_untouched`
     runs the real hosted save and autosave over a stage cut short after its commit.
     `save_headroom` and `save_guard` check the threshold and retries, including
@@ -3837,12 +3847,8 @@ against the slice before allocating.
     a book after an off-hand retry. `menu_phone_panels_tests` checks the
     warning and Save on phones and a 4:3 tablet.
 
-    **Known limits:** opening a world with a selected player
-    (`personal_adapter::load_or_bootstrap`) may replace a frozen joiner seed sidecar
-    before the guarded snapshot write refuses, if adding the player's record takes a
-    near-limit `world.dat` past the bound (the entry then fails; the autosave is
-    kept); a retained handover copy refused the same way reports uncertain durability
-    rather than the guard's words. The order lint reads fixed function bodies and
+    **Known limits:** a retained handover copy refused by the guard reports
+    uncertain durability rather than the guard's words. The order lint reads fixed function bodies and
     spellings, so it catches a moved step, not every bypass. The native
     guard counts `world.dat` only. Chunk files, sidecars and `exhibits.json`
     have separate reads. A browser save or export may fit its archive

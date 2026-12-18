@@ -380,25 +380,11 @@ impl super::GameState {
                 let key = self.handover_signed_in().ok_or("Sign in as this world's saved host before opening it.")?;
                 if key != proof.local_owner() { return Err("Sign in as this world's saved host before opening it.".into()); }
                 proof.confirm_authority_durable(&directory)?;
-                if let Some(snapshot) = load_result.as_ref().and_then(|(save, _)| save.local_personal.as_ref()) {
-                    let saved = crate::joiner_save::JoinerSave::decode(&snapshot.0)?;
-                    let bound = saved.personal.as_ref().ok_or("selected personal snapshot has no authority binding")?;
-                    if bound.binding.imported() != Some(&proof.binding(key)) { return Err("selected personal snapshot belongs to another player or transfer".into()); }
-                    crate::handover::live::personal_adapter::confirm_durable(&selected_personal_directory.join("world.dat"))?;
-                    // This selected primary/autosave owns the local window and
-                    // maps together. Refresh its remote canonical mirror only
-                    // after complete validation, before exposing gameplay.
-                    crate::handover::live::personal_adapter::write(&directory, key, &saved)?;
-                    return Ok(Some(saved));
-                }
-                let saved = crate::handover::live::personal_adapter::load_or_bootstrap(&directory, key, &proof)?
-                    .ok_or_else(|| "This world's saved player record is missing. Nothing was changed.".to_string())?;
-                let snapshot = &mut load_result.as_mut().ok_or("imported world has no selected snapshot")?.0;
-                // Establish the initial selected snapshot before first play:
+                // A snapshot that already carries the player wins (and repairs the sidecar);
+                // otherwise the initial selected snapshot is established before first play:
                 // explicit discard must have a personal baseline to restore.
-                snapshot.local_personal = Some(crate::personal_value::LocalPersonalSave(saved.encode()?));
-                crate::handover::live::personal_adapter::write_world_snapshot(&directory, &selected_personal_directory, snapshot)?;
-                Ok(Some(saved))
+                let snapshot = load_result.as_mut().map(|(save, _)| save);
+                crate::handover::live::personal_adapter::select_on_open(&directory, &selected_personal_directory, key, &proof, snapshot).map(Some)
             })();
             match selected {
                 Ok(value) => value,
