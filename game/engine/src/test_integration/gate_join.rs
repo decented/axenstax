@@ -244,6 +244,95 @@ fn a_line_needs_an_arch_at_both_ends() {
     assert_eq!(out.refused().0, gates::NO_LINE, "the arch that named the rider is gone");
 }
 
+/// A lending host restarted over its saved world still holds its line, and seats the rider under it. The
+/// fixture's owning server loads the file with its keep asleep (an owning server with a local seat is a
+/// `--no-lend` host's), so the rows it carried must be woken when the world is lent, as the host client's
+/// own load (keep role `Keeps`) would install them.
+#[test]
+fn a_lent_hosts_line_survives_its_restart() {
+    let _g = WorldsRootGuard::new("gate-join-restart");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    let keystone = {
+        let (hs, mut host) = start_lent("gate-restart");
+        let keystone = build_arch(&mut host.world, BUFFER);
+        set_line(&mut host.world, keystone, RIDER, &book);
+        let quests = crate::quest_npcs::capture(host.world.quest_scope, &host.ecs).unwrap();
+        let seat = crate::player_slot::PlayerSlot::new(0, hs.server.players[0].player.pos, 1.0);
+        crate::save::save_world_superseding_autosave(
+            &hs.server.world_name,
+            &host.world,
+            std::slice::from_ref(&seat),
+            hs.server.seed,
+            &[],
+            &[],
+            quests.as_ref(),
+            None,
+        )
+        .expect("the host saves its world");
+        keystone
+    };
+    let (mut hs, mut host) = start_lent("gate-restart");
+    assert_eq!(
+        host.world.gates.line_at(keystone).map(|l| l.destination),
+        Some(persona_of(RIDER)),
+        "the saved line is the lent world's after the restart"
+    );
+    push(&mut hs, &book, known());
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 15, true);
+    assert!(out.seated().spawn().distance(under_arch(run_up(2))) < 1.0, "seated under the arch after the restart");
+}
+
+/// A rider who left a lending host, saved with the world the host saves, comes back after the host's
+/// restart to the window they left with: the record and the reopened world agree.
+#[test]
+fn a_departed_riders_window_is_theirs_again_after_the_hosts_restart() {
+    use crate::save;
+    let _g = WorldsRootGuard::new("gate-join-restart-window");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    let obsidian = crate::item::ItemStack::new_block(crate::block::OBSIDIAN, 13);
+    {
+        let (mut hs, mut host) = start_lent("gate-restart-window");
+        push(&mut hs, &book, known());
+        let (c, out) = join(&mut hs, &mut host, RIDER, 61, false);
+        let slot = out.seated().slot();
+        hs.server.players[slot].inventory.set_slot(0, Some(obsidian.clone()));
+        drop(c);
+        for _ in 0..200 {
+            if hs.remote_connections() == 0 {
+                break;
+            }
+            host.lend_tick(&mut hs);
+        }
+        assert_eq!(hs.remote_connections(), 0, "the rider left");
+        let s = &hs.server;
+        let seats = [crate::player_slot::PlayerSlot::new(0, s.players[0].player.pos, 1.0)];
+        let quests = crate::quest_npcs::capture(host.world.quest_scope, &host.ecs).unwrap();
+        s.save_with_joiners(
+            || save::check_world_save_size(&host.world, &seats, s.seed, &[], &[], quests.as_ref(), None),
+            |hook| {
+                save::save_world_superseding_autosave_with(
+                    &s.world_name, &host.world, &seats, s.seed, &[], &[], quests.as_ref(), None, hook,
+                )
+            },
+        )
+        .expect("the host saves its world with the departed rider");
+        let bytes = std::fs::read(s.joiner_path(persona_of(RIDER))).unwrap();
+        let window = crate::joiner_save::JoinerSave::decode(&bytes).unwrap().window().unwrap();
+        assert!(save::serialize_inventory_raw(&window.inv).contains(&save::SavedSlot::Block {
+            block_id: crate::block::OBSIDIAN,
+            count: 13
+        }), "the record holds the stack");
+    }
+    let (mut hs, mut host) = start_lent("gate-restart-window");
+    push(&mut hs, &book, known());
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 62, false);
+    let slot = out.seated().slot();
+    let sp = &hs.server.players[slot];
+    assert!(!sp.personal_read_failed, "the record was read");
+    let held = crate::window_events::effective_inventory(sp);
+    assert_eq!(held.slot(0), Some(&obsidian), "the window is the one the rider left with");
+}
+
 /// D6 [R2-m1, R-J1b-1, R-J1b-2] — whatever the cause, a refused Gate join gets the same bytes, and the
 /// rider's client shows the one sentence: the working arch naming somebody else (the control), the rider
 /// not in the host's book, a Ken contact, Signet blocks the host cannot read, and a guest. A refused rider

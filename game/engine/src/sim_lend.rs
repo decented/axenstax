@@ -471,6 +471,39 @@ pub(crate) struct OwnedSimParts {
     pub events: Vec<crate::sim_mobs::SimEvent>,
 }
 
+/// Make the world [`OwnedSimParts::take_from`] took a keeping world, as a lending host client's own load
+/// makes it (`GameState::fix_keep_role` fixes `Keeps` before the restore).
+///
+/// The owning server that loaded it had a local seat, so its keep slept (`HostedServer::start_inner`): the
+/// restore of a saved world carried fields 65 to 69 and 71 untouched instead of installing them. Flipping the
+/// role alone left those rows carried and never read, so a fixture restarted over its own save had lost its
+/// Gate lines, Plan tables, kept bodies and Works. Here the carried fields are handed back to the same restores,
+/// in `restore_world_save_state`'s order, under `Keeps`. A world the server generated restored nothing and
+/// carries nothing: only its role changes.
+#[cfg(test)]
+fn wake_keep(world: &mut World) {
+    use crate::plan_keep::KeepRole;
+    let restored = world.plan_keep.role() == KeepRole::Asleep && world.plan_keep.carried().is_some();
+    let save = restored.then(|| {
+        let mut save = crate::save::minimal_world_save_for_tests(0);
+        save.plan_keep = crate::plan_keep_save::capture(world);
+        save.plan_makers = crate::plan_tables::capture_makers(world);
+        save.plan_marks = crate::plan_tables::capture_marks(world);
+        save.gates = crate::gates::capture(world);
+        save.works = crate::works::save::capture(world);
+        save.library_shelves = crate::works::library_shelf::save::capture(world);
+        save
+    });
+    world.plan_keep.set_role(KeepRole::Keeps);
+    if let Some(save) = save {
+        crate::works::save::restore_rows(world, &save);
+        crate::plan_keep_save::restore(world, &save);
+        crate::plan_tables::restore(world, &save);
+        crate::gates::restore(world, &save);
+        crate::works::save::reconcile(world);
+    }
+}
+
 #[cfg(test)]
 impl OwnedSimParts {
     /// Take the world an OWNING server loaded (terrain, scattered mobs) out of
@@ -504,7 +537,7 @@ impl OwnedSimParts {
         // Tier 3 S6a — the owning server with a local seat that loaded this world slept its keep; a lending
         // host client's own world keeps (`GameState::fix_keep_role`).
         let mut parts = parts;
-        parts.world.plan_keep.set_role(crate::plan_keep::KeepRole::Keeps);
+        wake_keep(&mut parts.world);
         parts
     }
 
