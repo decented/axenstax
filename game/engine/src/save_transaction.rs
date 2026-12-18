@@ -11,7 +11,7 @@
 //! orders may not be merged: the undo directory is durable before the first
 //! live change, and every live change is durable before it is released.
 
-use crate::{fsync, joiner_stage, save, save_busy, save_fence};
+use crate::{fsync, joiner_stage, save, save_busy, save_failure, save_fence};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -200,7 +200,7 @@ fn err(path: &Path, e: impl std::fmt::Display) -> String {
 }
 
 fn sync(dir: &Path) -> Result<(), String> {
-    fsync::sync_dir(dir).map_err(|e| err(dir, e))
+    fsync::sync_dir(dir).map_err(|e| err(dir, save_failure::Io(&e)))
 }
 
 fn exists(path: &Path, directory: bool) -> Result<bool, String> {
@@ -208,7 +208,7 @@ fn exists(path: &Path, directory: bool) -> Result<bool, String> {
         Ok(m) if (directory && m.is_dir()) || (!directory && m.is_file()) => Ok(true),
         Ok(_) => Err(err(path, "unexpected file type")),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(err(path, e)),
+        Err(e) => Err(err(path, save_failure::Io(&e))),
     }
 }
 
@@ -232,7 +232,7 @@ fn pin(from: &Path, to: &Path) -> Result<Option<Copied>, String> {
         dst.set_permissions(info.permissions())?;
         Ok(dst)
     };
-    copy().map(|file| Some(Copied(to.to_owned(), file))).map_err(|e| err(to, e))
+    copy().map(|file| Some(Copied(to.to_owned(), file))).map_err(|e| err(to, save_failure::Io(&e)))
 }
 
 fn link(from: &Path, to: &Path) -> io::Result<()> {
@@ -248,12 +248,12 @@ fn link(from: &Path, to: &Path) -> io::Result<()> {
 /// an open file in it.
 fn sync_copies(files: Vec<Copied>) -> Result<(), String> {
     let handles: Vec<_> = files.iter().map(|f| &f.1).collect();
-    fsync::sync_batch(&handles).map_err(|(i, e)| err(&files[i].0, e))
+    fsync::sync_batch(&handles).map_err(|(i, e)| err(&files[i].0, save_failure::Io(&e)))
 }
 
 fn remove(path: &Path) -> Result<(), String> {
     match fs::remove_file(path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(err(path, e)),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(err(path, save_failure::Io(&e))),
         _ => Ok(()),
     }
 }
@@ -265,7 +265,7 @@ fn prepare(root: &Path, target: Target, keys: impl Iterator<Item = Key>) -> Resu
     // Also check the fence before creating a directory in a world being handed over.
     save_fence::commit(&prep, || {
         if exists(&prep, true)? {
-            fs::remove_dir_all(&prep).map_err(|e| err(&prep, e))?;
+            fs::remove_dir_all(&prep).map_err(|e| err(&prep, save_failure::Io(&e)))?;
         }
         joiner_stage::create_private_dir(&prep)
     })?;
@@ -288,8 +288,8 @@ fn prepare(root: &Path, target: Target, keys: impl Iterator<Item = Key>) -> Resu
     // own name at once. Renaming it into place as well cost another disk wait.
     let path = prep.join("manifest");
     save_fence::check(&path)?;
-    let mut file = fsync::open_written(fs::OpenOptions::new().create_new(true), &path).map_err(|e| err(&path, e))?;
-    file.write_all(&bytes).map_err(|e| format!("write {}: {e}", path.display()))?;
+    let mut file = fsync::open_written(fs::OpenOptions::new().create_new(true), &path).map_err(|e| err(&path, save_failure::Io(&e)))?;
+    file.write_all(&bytes).map_err(|e| format!("write {}: {}", path.display(), save_failure::Io(&e)))?;
     written.push(Copied(path, file));
     sync_copies(written)?;
     sync(&prep)?;
@@ -297,8 +297,8 @@ fn prepare(root: &Path, target: Target, keys: impl Iterator<Item = Key>) -> Resu
     interrupt(Cut::Pinned)?;
     save_fence::commit(&pending, || {
         #[cfg(test)]
-        fsync::tests::maybe_enospc("rename").map_err(|e| err(&pending, e))?;
-        fs::rename(&prep, &pending).map_err(|e| err(&pending, e))
+        fsync::tests::maybe_enospc("rename").map_err(|e| err(&pending, save_failure::Io(&e)))?;
+        fs::rename(&prep, &pending).map_err(|e| err(&pending, save_failure::Io(&e)))
     })?;
     sync(root)?;
     Ok(journal)
@@ -310,8 +310,8 @@ fn finish(root: &Path, on_visible: impl FnOnce()) -> Result<(), String> {
     let prep = root.join(PREP);
     save_fence::commit(&prep, || {
         #[cfg(test)]
-        fsync::tests::maybe_enospc("rename").map_err(|e| err(root, e))?;
-        fs::rename(root.join(UNDO), &prep).map_err(|e| err(root, e))
+        fsync::tests::maybe_enospc("rename").map_err(|e| err(root, save_failure::Io(&e)))?;
+        fs::rename(root.join(UNDO), &prep).map_err(|e| err(root, save_failure::Io(&e)))
     })?;
     on_visible();
     sync(root)?;
@@ -386,7 +386,7 @@ fn rollback(root: &Path, journal: &Journal) -> Result<(), String> {
             }
             remove(&scratch)?;
             sync_copies(pin(&old, &scratch)?.into_iter().collect())?;
-            fs::rename(&scratch, &path).map_err(|e| err(&path, e))
+            fs::rename(&scratch, &path).map_err(|e| err(&path, save_failure::Io(&e)))
         })?;
         #[cfg(test)]
         interrupt(Cut::Restored(i + 1))?;
@@ -398,7 +398,7 @@ fn rollback(root: &Path, journal: &Journal) -> Result<(), String> {
 fn lock(root: &Path) -> Result<fs::File, String> {
     let until = Instant::now() + LAST_SAVE_WAIT.get();
     loop {
-        if let Some(held) = save::try_lock_beside(root).map_err(|e| err(root, e))? {
+        if let Some(held) = save::try_lock_beside(root).map_err(|e| err(root, save_failure::Io(&e)))? {
             return Ok(held);
         }
         if Instant::now() >= until {
@@ -557,21 +557,19 @@ pub(crate) fn write(
     // the complete record, including the free-cell and authorship data.
     #[cfg(test)]
     let sections = rehearsal_timing::span("compare sections");
-    let mut need = encoded.len() as u64 + META_ALLOWANCE;
-    for entry in [Entry::Data, Entry::Meta] {
-        need += fs::metadata(entry.path(root, target)).map_or(0, |m| m.len());
-    }
+    // Only what this save newly writes. The journal's backups are hard links where the filesystem has them
+    // and cost nothing, and a save must never be refused for room it could do without.
+    let mut need = encoded.len() as u64 + if meta.is_some() { META_ALLOWANCE } else { 0 };
     let writes: Vec<_> = save::chunks_to_write(world, which)
         .filter(|(_, c)| !c.is_empty())
         .chain(keep_air)
         .map(|(key, chunk)| {
             let path = Entry::Chunk(key).path(root, target);
             let bytes = world.chunk_record_bytes(key, chunk);
-            let old_len = fs::metadata(&path).map_or(0, |m| m.len());
             let same =
                 matches!(crate::bounded::read_regular_file(&path, bytes.len() as u64), Ok(Some(old)) if old == bytes);
             if !same {
-                need += bytes.len() as u64 + old_len;
+                need += bytes.len() as u64;
             }
             (key, chunk, !same)
         })
@@ -582,10 +580,11 @@ pub(crate) fn write(
         .iter()
         .filter_map(|(key, _, changed)| changed.then_some(*key))
         .chain(deletes.iter().copied());
-    // The free-disk preflight: nothing is created, moved or written above this line that a refusal would
-    // need to undo. Counted: the new record and sections, and the journal's copy of what they replace.
+    // The free-disk preflight: no save data is written above this line. The lock file and, for an orphaned
+    // autosave, the quarantine rename (which keeps every byte) can come first. Counted: only the new record and
+    // sections, since the journal's backups are links.
     crate::save_headroom::check_free_space(root, need)?;
-    fs::create_dir_all(&chunks).map_err(|e| err(&chunks, e))?;
+    fs::create_dir_all(&chunks).map_err(|e| err(&chunks, save_failure::Io(&e)))?;
     #[cfg(test)]
     let preparing = rehearsal_timing::span("prepare recovery");
     let journal = match prepare(root, target, keys) {

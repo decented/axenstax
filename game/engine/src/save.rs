@@ -1716,10 +1716,10 @@ impl StagedFile {
         // Handover late-save fence: nothing is written into a frozen world.
         crate::save_fence::check(path)?;
         let file = crate::fsync::open_written(fs::OpenOptions::new().create(true).truncate(true), &tmp)
-            .map_err(|e| format!("create {}: {e}", tmp.display()))?;
+            .map_err(|e| format!("create {}: {}", tmp.display(), crate::save_failure::Io(&e)))?;
         let mut staged = Self { path: path.to_owned(), tmp, file: Some(file), committed: false };
         if let Some(f) = staged.file.as_mut() {
-            f.write_all(bytes).map_err(|e| format!("write {}: {e}", staged.tmp.display()))?;
+            f.write_all(bytes).map_err(|e| format!("write {}: {}", staged.tmp.display(), crate::save_failure::Io(&e)))?;
         }
         if let Ok(replaced) = fs::metadata(path) {
             keep_mode(&staged.tmp, &replaced.permissions(), strict_mode)?;
@@ -1756,7 +1756,7 @@ impl Drop for StagedFile {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn sync_staged<'a>(staged: impl IntoIterator<Item = &'a StagedFile>) -> Result<(), String> {
     let (tmps, files): (Vec<_>, Vec<_>) = staged.into_iter().filter_map(|s| Some((&s.tmp, s.file.as_ref()?))).unzip();
-    crate::fsync::sync_batch(&files).map_err(|(i, e)| format!("fsync {}: {e}", tmps[i].display()))
+    crate::fsync::sync_batch(&files).map_err(|(i, e)| format!("fsync {}: {}", tmps[i].display(), crate::save_failure::Io(&e)))
 }
 
 #[cfg(all(not(target_arch = "wasm32"), test))]
@@ -1801,8 +1801,8 @@ fn set_mode(tmp: &std::path::Path, mode: fs::Permissions) -> std::io::Result<()>
 fn commit_rename(tmp: &std::path::Path, path: &std::path::Path) -> Result<(), String> {
     let committed = crate::save_fence::commit(path, || {
         #[cfg(test)]
-        crate::fsync::tests::maybe_enospc("rename").map_err(|e| format!("rename {} -> {}: {e}", tmp.display(), path.display()))?;
-        fs::rename(tmp, path).map_err(|e| format!("rename {} -> {}: {e}", tmp.display(), path.display()))
+        crate::fsync::tests::maybe_enospc("rename").map_err(|e| format!("rename {} -> {}: {}", tmp.display(), path.display(), crate::save_failure::Io(&e)))?;
+        fs::rename(tmp, path).map_err(|e| format!("rename {} -> {}: {}", tmp.display(), path.display(), crate::save_failure::Io(&e)))
     });
     if committed.as_ref().is_err_and(|e| crate::save_fence::refused(e)) {
         let _ = fs::remove_file(tmp);

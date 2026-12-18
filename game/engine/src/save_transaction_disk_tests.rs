@@ -59,7 +59,6 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 fn told(why: &str) {
-    assert!(why.to_lowercase().contains("no space left"), "{why}");
     assert_eq!(Cause::of(why), Cause::DiskFull, "{why}");
     let toast = crate::world_exit::save_failed_toast(why);
     assert!(toast.contains("still open") && toast.contains("last save is safe"), "{toast}");
@@ -110,19 +109,44 @@ fn a_save_that_just_fits_goes_ahead_and_one_byte_short_does_not() {
     let root = save::world_dir("w");
     let w = setup("w");
     let before = tree(&root);
-    // Find the need by refusing at ever larger free space; it must be monotonic and the save then land.
-    let mut free = 0u64;
-    loop {
-        match crate::save_headroom::with_free_bytes(Some(free), || write_as("w", &w, Target::Manual)) {
-            Err(_) => {
-                assert_eq!(tree(&root), before);
-                free += 4096;
-                assert!(free < 64 * 1024 * 1024, "never fitted");
-            }
-            Ok(()) => break,
-        }
-    }
+    // What the save asks for, read from a refusal.
+    crate::save_headroom::with_free_bytes(Some(0), || write_as("w", &w, Target::Manual)).unwrap_err();
+    let need = crate::save_headroom::last_need().unwrap();
+    let why = crate::save_headroom::with_free_bytes(Some(need - 1), || write_as("w", &w, Target::Manual)).unwrap_err();
+    told(&why);
+    assert_eq!(tree(&root), before);
+    crate::save_headroom::with_free_bytes(Some(need), || write_as("w", &w, Target::Manual)).unwrap();
     assert_eq!(loaded("w", Target::Manual).get_block(3, 65, 3), block::GLASS);
+}
+
+#[test]
+fn the_journals_backups_are_not_counted_as_room_the_save_needs() {
+    let _guard = save::WorldsRootGuard::new("disk-preflight-backups");
+    let root = save::world_dir("w");
+    let w = setup("w");
+    let live: usize = tree(&root).iter().filter(|(k, _)| !k.starts_with("autosave")).map(|(_, v)| v.len()).sum();
+    // A dedicated save writes no metadata: it needs the new files, margin aside, and not the old ones as well.
+    crate::save_headroom::with_free_bytes(Some(0), || write_as("w", &w, Target::Dedicated)).unwrap_err();
+    let need = crate::save_headroom::last_need().unwrap() - (1 << 20);
+    assert!(need <= live as u64 + 1024, "need {need} for {live} live bytes: the backups were counted");
+}
+
+#[test]
+fn a_refused_save_over_an_orphaned_autosave_keeps_every_byte_of_it() {
+    let _guard = save::WorldsRootGuard::new("disk-preflight-orphan");
+    let root = save::world_dir("w");
+    let w = setup("w");
+    // An autosave whose record is gone: its sections are quarantined before any save of it begins.
+    fs::remove_file(root.join("autosave/world.dat")).unwrap();
+    let contents = |t: BTreeMap<String, Vec<u8>>| {
+        let mut all: Vec<Vec<u8>> = t.into_iter().filter(|(k, v)| !k.ends_with('/') && !v.is_empty()).map(|(_, v)| v).collect();
+        all.sort();
+        all
+    };
+    let before = contents(tree(&root));
+    let why = crate::save_headroom::with_free_bytes(Some(0), || write_as("w", &w, Target::Autosave)).unwrap_err();
+    told(&why);
+    assert_eq!(contents(tree(&root)), before, "a refused save lost or changed saved bytes");
 }
 
 #[test]
@@ -151,6 +175,25 @@ fn a_full_disk_at_each_write_boundary_leaves_the_last_save_alone_and_a_retry_com
             };
             boundaries.insert(boundary);
             told(&result.unwrap_err());
+            if boundary == "directory sync" {
+                // The new generation is already live when the folder's last sync fails: the world is whole,
+                // either generation, and the next save finishes the cleanup.
+                if pending(&root).unwrap() {
+                    // The folder's sync after the undo folder was published: the journal is live, nothing
+                    // else is, and the next open or save puts the last save back.
+                    recover(&root).unwrap();
+                }
+                let back = loaded("w", target);
+                let first = back.get_block(3, 65, 3);
+                assert!(first == block::STONE || first == block::GLASS, "{target:?} {nth}");
+                for i in 0..SECTIONS {
+                    assert_eq!(back.get_block(i * 16 + 3, 65, 3), first, "{target:?} {nth} section {i}");
+                }
+                write_as("w", &w, target).unwrap();
+                no_leftovers(&root);
+                assert_eq!(loaded("w", target).get_block(3, 65, 3), block::GLASS, "{target:?} {nth}");
+                continue;
+            }
             if pending(&root).unwrap() {
                 // Only the last rename, the one that publishes the new generation, can leave the journal
                 // behind: the next open or save puts the last save back (Spec 02 §8.2.1).
@@ -167,7 +210,7 @@ fn a_full_disk_at_each_write_boundary_leaves_the_last_save_alone_and_a_retry_com
                 assert_eq!(back.get_block(i * 16 + 3, 65, 3), block::GLASS, "{target:?} {nth} section {i}");
             }
         }
-        for boundary in ["create", "write", "sync", "rename"] {
+        for boundary in ["create", "write", "sync", "rename", "directory sync"] {
             assert!(boundaries.contains(boundary), "{target:?}: no {boundary} boundary was tried: {boundaries:?}");
         }
     }

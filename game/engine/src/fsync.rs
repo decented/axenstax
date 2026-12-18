@@ -214,6 +214,7 @@ pub fn sync_dir(path: &Path) -> std::io::Result<()> {
     {
         tests::record_sync();
         tests::before_directory_sync(path)?;
+        tests::maybe_enospc("directory sync")?;
     }
     #[cfg(windows)]
     let _ = path;

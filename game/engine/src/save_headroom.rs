@@ -51,6 +51,18 @@ thread_local! {
     static FREE_FOR_TESTS: std::cell::Cell<Option<Option<u64>>> = const { std::cell::Cell::new(None) };
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    /// What the last free-space check on this thread asked for, margin included (it asks only when the probe read).
+    static LAST_NEED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// The bytes the last free-space check on this thread wanted free, margin included.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn last_need() -> Option<u64> {
+    LAST_NEED.with(|c| c.get())
+}
+
 /// Test hook: run `body` with the free space the save sees fixed at `free` on this thread
 /// (`None`: the probe fails), so a test can fill a disk without filling one.
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -63,6 +75,17 @@ pub(crate) fn with_free_bytes<T>(free: Option<u64>, body: impl FnOnce() -> T) ->
     }
     let _reset = Reset(FREE_FOR_TESTS.with(|c| c.replace(Some(free))));
     body()
+}
+
+/// What a filesystem's `statvfs` figures say a normal user can still write, or `None` when they say nothing
+/// useful: a network or FUSE mount that reports no fragment size, no blocks or none available is not shown to be
+/// full, so it is never taken for full (the journal protects a save that then fails).
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+pub(crate) fn usable(unit: u64, blocks: u64, available: u64) -> Option<u64> {
+    if unit == 0 || blocks == 0 || available == 0 {
+        return None;
+    }
+    Some(available.saturating_mul(unit))
 }
 
 /// Bytes a normal user can still write on the filesystem holding `path`, or `None` when that cannot be read.
@@ -87,8 +110,8 @@ pub(crate) fn free_bytes(path: &std::path::Path) -> Option<u64> {
         };
         // The field types differ by platform (u32 on some, u64 on Linux), so the conversion is not useless everywhere.
         #[allow(clippy::useless_conversion)]
-        let free = u64::from(stats.f_bavail).saturating_mul(u64::from(stats.f_frsize));
-        Some(free)
+        let (unit, blocks, available) = (u64::from(stats.f_frsize), u64::from(stats.f_blocks), u64::from(stats.f_bavail));
+        usable(unit, blocks, available)
     }
     #[cfg(not(unix))]
     {
@@ -106,13 +129,16 @@ pub(crate) fn free_bytes(path: &std::path::Path) -> Option<u64> {
 pub(crate) fn check_free_space(dir: &std::path::Path, need: u64) -> Result<(), String> {
     let Some(free) = free_bytes(dir) else { return Ok(()) };
     let need = need.saturating_add(FREE_MARGIN);
+    #[cfg(test)]
+    LAST_NEED.with(|c| c.set(Some(need)));
     if free >= need {
         return Ok(());
     }
     Err(format!(
-        "No space left on device: {} is free where the world is saved and this save needs {}. Nothing was written",
+        "No space left on device: {} is free where the world is saved and this save needs {}. Nothing was written{}",
         amount(free),
-        amount(need)
+        amount(need),
+        crate::save_failure::Cause::DISK_FULL_TAG
     ))
 }
 
@@ -271,6 +297,16 @@ mod tests {
         assert!(why.starts_with("No space left on device"), "{why}");
         assert_eq!(crate::save_failure::Cause::of(&why), crate::save_failure::Cause::DiskFull);
         assert!(with_free_bytes(None, || check_free_space(dir, u64::MAX)).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_filesystem_that_reports_nothing_useful_is_never_taken_for_full() {
+        assert_eq!(usable(4096, 100, 10), Some(40960));
+        assert_eq!(usable(0, 100, 10), None);
+        assert_eq!(usable(4096, 0, 10), None);
+        assert_eq!(usable(4096, 100, 0), None);
+        assert_eq!(usable(u64::MAX, 100, 10), Some(u64::MAX));
     }
 
     #[cfg(unix)]

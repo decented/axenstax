@@ -270,7 +270,7 @@ pub(crate) fn save_failed_toast(why: &str) -> String {
     if let Some(plain) = crate::save_failure::Cause::of(why).plain() {
         return plain.to_string();
     }
-    format!("Couldn't save: {why}. Your last save is safe.")
+    format!("Couldn't save: {why}. The world is still open and your last save is safe.")
 }
 
 /// How long the save-failure toast stays up.
@@ -1394,7 +1394,7 @@ mod tests {
         assert_eq!(
             save_failed_toast("refusing to write: existing world_meta.json is damaged"),
             "Couldn't save: refusing to write: existing world_meta.json is damaged. \
-             Your last save is safe."
+             The world is still open and your last save is safe."
         );
     }
 
