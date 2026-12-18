@@ -171,7 +171,16 @@ fn hex(b: &[u8]) -> String {
 }
 
 /// The watchdog: a call that has not returned in [`HANG`] aborts the process after printing its input.
-static CURRENT: Mutex<Option<(String, Instant, String)>> = Mutex::new(None);
+static CURRENT: Mutex<Vec<(std::thread::ThreadId, String, Instant, String)>> = Mutex::new(Vec::new());
+
+fn set_current(entry: Option<(String, Instant, String)>) {
+    let me = std::thread::current().id();
+    let mut all = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|e| e.0 != me);
+    if let Some((a, b, c)) = entry {
+        all.push((me, a, b, c));
+    }
+}
 const HANG: Duration = Duration::from_secs(30);
 
 fn start_watchdog() {
@@ -180,7 +189,7 @@ fn start_watchdog() {
         std::thread::spawn(|| loop {
             std::thread::sleep(Duration::from_secs(2));
             let cur = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            if let Some((who, since, input)) = cur {
+            for (_, who, since, input) in cur {
                 if since.elapsed() > HANG {
                     eprintln!("FUZZ HANG: {who} has not returned in {HANG:?}; input hex: {input}");
                     std::process::abort();
@@ -198,7 +207,7 @@ fn fuzz(t: &Target, base_seed: u64, iters: usize) -> Vec<String> {
     let mut failures: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut call = |input: &[u8], label: String, failures: &mut Vec<String>| {
-        *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = Some((format!("{} {label}", t.name), Instant::now(), hex(input)));
+        set_current(Some((format!("{} {label}", t.name), Instant::now(), hex(input))));
         ARMED.with(|a| a.set(true));
         BIGGEST.with(|b| b.set(0));
         let started = Instant::now();
@@ -247,6 +256,7 @@ fn fuzz(t: &Target, base_seed: u64, iters: usize) -> Vec<String> {
         }
         call(&data, format!("base_seed {base_seed} iter {i}"), &mut failures);
     }
+    set_current(None);
     failures
 }
 
