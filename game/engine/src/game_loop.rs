@@ -6570,20 +6570,8 @@ impl super::GameState {
     /// this client's own power pass, or — on a lent world — by the server's
     /// (`tick_hosted_server`).
     fn fire_power_challenges(&mut self, changes: &[crate::protocol::BlockChange]) {
-        if changes.iter().any(|bc| bc.new_block == crate::block::ELECTRIC_LAMP_LIT) {
-            self.fire_challenge(crate::scenario::ChallengeEvent::PowerDevice);
-        }
-        for bc in changes {
-            let kind = match bc.new_block {
-                crate::block::WATER_WHEEL_TURNING => {
-                    Some(crate::scenario::TurningSource::WaterWheel)
-                }
-                crate::block::WINDMILL_TURNING => Some(crate::scenario::TurningSource::Windmill),
-                _ => None,
-            };
-            if let Some(kind) = kind {
-                self.fire_challenge(crate::scenario::ChallengeEvent::SourceTurned { kind });
-            }
+        for ev in crate::scenario::power_challenge_events(changes) {
+            self.fire_challenge(ev);
         }
     }
 

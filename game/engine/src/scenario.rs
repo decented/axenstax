@@ -28,6 +28,8 @@ mod content_tests;
 mod machine_trials_tests;
 pub(crate) mod stand_on;
 mod arena_pad;
+mod power_events;
+pub use power_events::power_challenge_events;
 pub use arena_pad::{ArenaPad, MAX_PAD_COLUMNS, MAX_PAD_FILL_DEPTH};
 #[cfg(test)]
 pub(crate) use arena_pad::{MAX_PAD_BLEND, MAX_PAD_CLEAR};
