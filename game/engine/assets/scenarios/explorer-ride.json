@@ -12,9 +12,11 @@
     { "block": "oak_fence_gate", "at": [0, 1, 1] }
   ],
   "objective": {
-    "Action": {
-      "event": "RideEntity",
-      "count": 1
+    "Sequence": {
+      "steps": [
+        { "Action": { "event": "RideEntity", "count": 1 } },
+        { "Action": { "event": { "StandOn": { "block": 73 } }, "count": 1 } }
+      ]
     }
   },
   "game_mode": "survival",
@@ -23,65 +25,22 @@
   "mobs_enabled": false,
   "arena": {
     "blocks": [
-      {
-        "at": [
-          2,
-          -1,
-          -2
-        ],
-        "block": "fence_post"
-      },
-      {
-        "at": [
-          6,
-          -1,
-          -2
-        ],
-        "block": "fence_post"
-      },
-      {
-        "at": [
-          2,
-          -1,
-          3
-        ],
-        "block": "fence_post"
-      },
-      {
-        "at": [
-          6,
-          -1,
-          3
-        ],
-        "block": "fence_post"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          3
-        ],
-        "block": "gate"
-      }
+      { "at": [2, 0, -2], "block": "fence_post" },
+      { "at": [6, 0, -2], "block": "fence_post" },
+      { "at": [2, 0, 3], "block": "fence_post" },
+      { "at": [6, 0, 3], "block": "fence_post" },
+      { "at": [4, 0, 3], "block": "gate" },
+      { "at": [1, 0, -2], "block": "hay_bale" },
+      { "at": [27, 0, 0], "block": "fence_post" },
+      { "at": [27, 1, 0], "block": "fence_post" },
+      { "at": [27, 2, 0], "block": "lantern" }
+    ],
+    "fills": [
+      { "from": [24, -1, -1], "to": [26, -1, 1], "block": "amethyst" }
     ],
     "mobs": [
-      {
-        "at": [
-          3,
-          0,
-          0
-        ],
-        "mob": "horse",
-        "count": 1
-      },
-      {
-        "at": [
-          5,
-          0,
-          1
-        ],
-        "mob": "nostrich"
-      }
+      { "at": [3, 0, 0], "mob": "horse", "count": 1 },
+      { "at": [5, 0, 1], "mob": "nostrich" }
     ]
   }
 }

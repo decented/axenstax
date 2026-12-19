@@ -370,8 +370,7 @@ fn build_card(
         TrialRef::Challenge(token) => {
             let display = listing.get(token)?;
             let def = crate::scenario::named_builtin_def(token)?;
-            let (head, display_premise) =
-                display.split_once(" \u{2014} ").unwrap_or((display.as_str(), ""));
+            let (head, display_premise) = crate::trials_loop::trial_title_and_premise(display);
             let (tagline, _) = crate::scenario::challenge_help(token);
             let premise = if tagline.is_empty() { display_premise } else { tagline };
             let tasks =
@@ -553,7 +552,7 @@ pub(crate) fn title_of_token(token: &str) -> Option<String> {
         return Some(d.name.to_string());
     }
     let display = listing_map().get(token)?;
-    Some(display.split_once(" \u{2014} ").map_or(display.as_str(), |(h, _)| h).to_string())
+    Some(crate::trials_loop::trial_title(display).to_string())
 }
 
 /// The scenario that plays this trial, exactly what its card plays.
@@ -585,7 +584,7 @@ pub(crate) fn board_rows(bests: &TrialBests, show_all: bool) -> Vec<(&'static st
                 continue;
             }
             let Some(display) = listing.get(token) else { continue };
-            let head = display.split_once(" \u{2014} ").map_or(display.as_str(), |(h, _)| h);
+            let head = crate::trials_loop::trial_title(display);
             out.push((*token, head.to_string(), spec.kind.title()));
         }
     }

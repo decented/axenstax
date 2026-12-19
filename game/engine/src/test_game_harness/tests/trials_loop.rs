@@ -143,7 +143,7 @@ fn game_harness_pause_try_again_can_still_finish_the_grey_quarry() {
     assert!(p.level < 0.1, "the quarry starts grey again: {}", p.level);
 }
 
-/// P0-2: Saddle Up ends the moment the player sits on the horse. "Keep
+/// P0-2: Saddle Up ends when the rider reaches the far post. "Keep
 /// playing" closes the card and leaves them in the saddle, with play live.
 #[test]
 #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
@@ -154,7 +154,8 @@ fn game_harness_keep_playing_leaves_the_rider_mounted() {
     let horse = *mobs(&hg, MobType::Horse).first().expect("the arena has a horse");
     crate::riding::mount(&mut hg.state.ecs, horse, &mut hg.state.players[0].ride);
     hg.state.players[0].riding = Some(horse);
-    finish(&mut hg, ChallengeEvent::RideEntity, 1);
+    hg.state.fire_challenge(ChallengeEvent::RideEntity);
+    finish(&mut hg, ChallengeEvent::StandOn { block: Some(crate::block::AMETHYST_BLOCK) }, 1);
     assert!(hg.state.cursor_must_be_free(), "the card's buttons can be clicked");
 
     hg.state.keep_playing();

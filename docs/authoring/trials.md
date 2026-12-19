@@ -204,7 +204,13 @@ returns a parse error. Fields with a default are optional.
       { "at": [3, 0, 0], "block": "stone" }
     ],
     "mobs": [
-      { "at": [3, 0, 0], "mob": "wolf", "count": 1 }  // "count" optional, default 1
+      { "at": [3, 0, 0], "mob": "wolf", "count": 1 },  // "count" optional, default 1
+      // OPTIONAL "gas" (blimp only): "full" starts the blimp with a full tank
+      // (`blimp::GAS_FULL`), so the trial can fly at once without a Gas Works.
+      // A new blimp has no gas and cannot climb. "full" is the one value;
+      // `trials_lint` refuses any other value, or `gas` on a mob that is not a
+      // blimp (at runtime both are ignored). See "Up and Away".
+      { "at": [4, 0, 0], "mob": "blimp", "gas": "full" }
     ],
 
     // OPTIONAL (default: []). Box fills, inclusive corners, offsets from
@@ -394,6 +400,18 @@ specific one" — see §6 for what that implies for your arena.
 | `ClaimCommons` | A Commons Stone was placed (living-world spec §4). The local player only. | Unfiltered. |
 | `PlanBuilt` | A Plan's auto-build ("Build it automatically") finished. Fired from the machine phase's drain (`machine_client.rs`), so a standalone game and a lending host fire it; a dedicated server and a joined seat do not. A Great Work's stage is not a Plan build. Build-along is `CompleteBuildGuide`, not this. | Unfiltered. |
 | `WorksOutput { kind }` | A Works machine committed a beat's item into its chest: `"Sawmill"` (planks from a felled tree), `"StoneMill"` (one cobblestone), `"Bloomery"` (one iron ingot). Same drain as `PlanBuilt`. A beat that commits nothing (no grove, no room, no fuel) fires nothing. | `kind` is a required `WorksMachine` filter, no "any" option. |
+| `StandOn { block }` | A local seat comes to be **over** a block of that kind: the block is in its feet cell or one or two cells below. A seated seat is judged at its mount, so a rider on a horse, a blimp resting on a pad and a cart on the rail above the marker all count. Fires once on **arrival**, never every tick while the seat stays; leaving and coming back is a second arrival, and a leaf that opens while a seat is already there counts it. Looked for only while the trial has an open `StandOn` leaf (fired from `src/scenario/stand_on.rs`). | **Required**: `"block": <id>` (an unnamed one is never looked for; the lint refuses it). The arena must lay that block (`blocks` or `fills`). Never an unlock `on` event (lint). Every bundled trial marks its goal with amethyst (73), "the purple block". |
+| `GrappleHook` | A local seat's grappling hook takes: its rope goes from none to some on a fire (a fire while roped hooks anew and counts too). A missed shot fires nothing. | Unfiltered. The kit must hold a `grappling_hook` (lint); provisioning puts a kit's hook in the **off-hand** when that hand is free, so G works at once. |
+
+**`StandOn` JSON encoding** (the block is a numeric id, as for `PlaceBlock`):
+```json
+{ "Action": { "event": { "StandOn": { "block": 73 } }, "count": 1 } }
+```
+Put the marked spot in the arena and say where it is in the steps ("the purple
+block on the island"). It pairs with a step before it: `Sequence [RideEntity,
+StandOn]` is "ride there", `Sequence [PlaceBlock x10, StandOn]` is "build your
+way there". `GrappleHook` is a bare string like `RideEntity`:
+`{ "Action": { "event": "GrappleHook", "count": 1 } }`.
 
 **`SourceTurned` JSON encoding:**
 ```json
@@ -521,7 +539,7 @@ test that parses bundled defs panics with a clear serde error naming the file.
 
 ### (2) `EXPLORER_CHALLENGES` — REQUIRED
 **File:** `game/engine/src/scenario.rs`, the `EXPLORER_CHALLENGES` const
-(currently 33 entries, unordered — just append a line).
+(currently 38 entries, unordered — just append a line).
 **Add:** `("<token>", include_bytes!("../assets/scenarios/explorer-<token>.json")),`
 **Failure mode if skipped:** the trial is **completely inert** — it doesn't
 show up in `challenge_listing()`, `/scenario <token>` doesn't resolve it,

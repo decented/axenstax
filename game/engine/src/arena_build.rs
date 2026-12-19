@@ -167,6 +167,12 @@ pub(crate) fn build_arena(
                 (oz + m.at[2]) as f32 + 0.5,
             );
             let e = crate::entity::spawn_mob(ecs, kind, pos);
+            // A blimp may start with gas (`"gas": "full"`), so a trial can fly at once.
+            if let Some(gas) = m.starting_gas()
+                && let Ok(mut data) = ecs.get::<&mut crate::blimp::BlimpData>(e)
+            {
+                data.gas = gas;
+            }
             // Authored = a deliberately-placed wild mob; it persists across
             // chunk unload (unlike scattered wildlife) so the arena survives.
             let _ = ecs.insert_one(e, crate::entity::Authored);
