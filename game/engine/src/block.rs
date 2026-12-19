@@ -1790,6 +1790,11 @@ pub const TEX_BLOOMERY_SIDE: u32 = layer_of("blocks/bloomery_side");
 pub const TEX_GAS_WORKS_SIDE: u32 = layer_of("blocks/gas_works_side");
 pub const TEX_STONE_MILL_TOP: u32 = layer_of("blocks/stone_mill_top");
 pub const TEX_STONE_MILL_SIDE: u32 = layer_of("blocks/stone_mill_side");
+/// The Sawmill's own faces (it drew the oak log until 2026-12) and the Bloomery's
+/// top (it drew the furnace's): procedurally copies of those tiles (`look_art::CLASSIC`).
+pub const TEX_SAWMILL_TOP: u32 = layer_of("blocks/sawmill_top");
+pub const TEX_SAWMILL_SIDE: u32 = layer_of("blocks/sawmill_side");
+pub const TEX_BLOOMERY_TOP: u32 = layer_of("blocks/bloomery_top");
 /// The Wind Turbine's rotor in the world: four quarters of one 32 x 32 picture
 /// (top left, top right, bottom left, bottom right), still and turning
 /// (`turbine_art`, `turbine_shape::rotor_layers`).
@@ -3809,13 +3814,15 @@ impl BlockRegistry {
             color: [0.50, 0.46, 0.43],
             tex_top: TEX_HEARTH_TOP, tex_bottom: TEX_HEARTH_TOP, tex_side: TEX_HEARTH_SIDE,
         });
-        // Tier 3 S3: the Works blocks reuse existing layers (the atlas is full at 512).
+        // Tier 3 S3: the Works blocks. Since 2026-12 each has faces of its own, one
+        // family (steel bands, copper bolts, a dark plinth): the Sawmill's oak casing
+        // and saw, the Stone Mill's rollers, the Bloomery's brick and fire.
         debug_assert_eq!(blocks.len(), SAWMILL as usize, "the Sawmill follows the Hearth");
         blocks.push(BlockDef { // 382 SAWMILL
             name: "genesis:sawmill",
             solid: true, transparent: false, gravity: false,
             color: [0.66, 0.50, 0.32],
-            tex_top: TEX_OAK_LOG_TOP, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_OAK_LOG_SIDE,
+            tex_top: TEX_SAWMILL_TOP, tex_bottom: TEX_OAK_PLANKS, tex_side: TEX_SAWMILL_SIDE,
         });
         debug_assert_eq!(blocks.len(), STONE_MILL as usize, "the Stone Mill follows the Sawmill");
         blocks.push(BlockDef { // 383 STONE_MILL
@@ -3824,13 +3831,13 @@ impl BlockRegistry {
             color: [0.48, 0.48, 0.50],
             tex_top: TEX_STONE_MILL_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_STONE_MILL_SIDE,
         });
-        // Tier 3 S5: the Bloomery, on existing layers too.
+        // Tier 3 S5: the Bloomery.
         debug_assert_eq!(blocks.len(), BLOOMERY as usize, "the Bloomery follows the Stone Mill");
         blocks.push(BlockDef { // 384 BLOOMERY
             name: "genesis:bloomery",
             solid: true, transparent: false, gravity: false,
             color: [0.55, 0.34, 0.27],
-            tex_top: TEX_FURNACE_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_BLOOMERY_SIDE,
+            tex_top: TEX_BLOOMERY_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_BLOOMERY_SIDE,
         });
         // pt1124 — Cobbled Deepslate: its own tile since 2026-12-15 (procedurally
         // the cobblestone tile darkened as the shader used to darken it).

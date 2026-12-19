@@ -579,7 +579,8 @@ The style bible (palettes, drawing rules) is kept with the art sources in the pr
   placeholder) were reused first, then 512 to 601, then 602 for the Great Works Ribbon
   (`blocks/ribbon`, a cut-out cross tile; it drew the red banner), then 603 to 610 for the
   Wind Turbine's rotor quarters (drawn by `turbine_art` in both looks, so not in
-  `CLASSIC`); 611 to 639 are free (`_free/<n>`, grey fillers). Cut-out art (clear pixels) belongs only on cut-out,
+  `CLASSIC`) and 611 to 613 for the Sawmill's top and side and the Bloomery's top; 614 to
+  639 are free (`_free/<n>`, grey fillers). Cut-out art (clear pixels) belongs only on cut-out,
   transparent and plant paths: on an opaque cube, shaped piece or mob box a clear pixel
   shows black, and `no_opaque_surface_draws_a_built_in_tile_with_clear_pixels` names any
   block or mob that would. New `TEX_*` constants are taken by key at compile time
@@ -2120,9 +2121,17 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
 
 - **Carried items.** The first-person viewmodel and third-person avatars draw through `held_art::mesh`. The shader reads a separate 2D sheet at one texel per pixel-art step, with 32 × 32 texels per tile. Shaped blocks use their render cuboids centred in the palm. Panels show their broad faces, panes span two adjoining edges, and fittings shed their placed wall or floor offset. Short shoots sit above the knuckles. Full block faces take their colouring from the active resource pack, with finer grain and softened material boundaries at the stock resolution. The Hearth, Sawmill, Stone Mill, Bloomery, Gate Arch and Signal Lamp have individual miniature models. Materials, foliage and prints extrude the contour of their 32-texel artwork, including inner holes. A local Plan shows its development stage. The avatar wire identifies the Plan and uses the developed design.
 - **Working tools.** The axe, pickaxe, hoe, sword and shovel have bevelled cutting profiles, timber shafts and wrapped grips. The axe and hoe rotate 67 degrees around the shaft. The pickaxe turns 72 degrees, with a longer tapered point towards the target and a shorter heel towards the player. In either hand the working end leads along local −Z. The shovel turns 23 degrees to show the scoop. In third person the forearm lifts 0.42 radians and the shaft crosses the palm, clearing the arm during a swing. Utility equipment, armour and shield boards use UV-mapped hand surfaces for wood, grain, binding, leather, glass or metal. Both camera views locate each tool by its handle. The bow rests on its central wrap with the string towards the player, the shears sit at the finger loops, and the drafting stamp hangs by its knob with its die down. A carried Plan uses the upright paper grip. The fishing line follows the transformed rod tip through the swing. The sighted spyglass and raised shield retain their dedicated poses. A remote tool without a type retains its tier-marker shape.
-- **The Works blocks' textures (Tier 3 S3, step C1).** The Sawmill (382) draws the oak log's top and side with the
-  oak planks underneath; the Stone Mill (383) drew the iron block's top with cobblestone round the sides and has its
-  own top and side since the full inventory (§3.3a). Both are plain solid cubes with no model path.
+- **The Works blocks' textures (Tier 3 S3, step C1; redrawn 2026-12).** The Sawmill (382), Stone Mill (383) and
+  Bloomery (384) are plain solid cubes with no model path, drawn as one family: a two-row steel band along the top
+  with two copper bolts, a dark plinth along the bottom with two more, and the same dark steel shadows. Each has its
+  own working face: the Sawmill an oak casing with end-grain corner posts, a toothed circular saw over a dark
+  timber-feed slot, and on top two timber rails either side of a steel blade channel (`blocks/sawmill_side`,
+  `blocks/sawmill_top`, 612 and 611; it drew the oak log until 2026-12, its bottom is still oak planks); the Stone
+  Mill two ribbed grey rollers across its middle with cream chips in the bite, on dark blue-grey steel, and a
+  recessed round feed opening on top; the Bloomery a brick furnace with an arched mouth (an ember ramp from red
+  through orange to cream), a copper band and a dark ash drawer, and on top a coal-feed opening in brick
+  (`blocks/bloomery_top`, 613; it drew the furnace's top). Procedurally (the classic look) the new keys copy the
+  oak log and the furnace top (`look_art::CLASSIC`), as before.
 - **The shield's look and poses (off-hand plan slice 5).** `ToolType::Shield` is a board of four
   planks with a grain texture with an
   iron rim round it and an iron boss on its +Z face, about 0.5 wide and 0.62 tall, centred on the
