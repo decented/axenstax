@@ -661,7 +661,10 @@ fn the_works_phase_runs_after_falling_blocks_machines_physics_and_places_on_stan
     let works = at("crate::works::phase::run_with(&mut self.world, self.tick_counter, &bodies);");
     let machines = tick + src[tick..].find("self.tick_machines();").expect("the machines");
     assert!(at("slot.player.tick(&intent, &slot.camera") < works, "physics first");
-    assert!(at("crate::places_phase::run(\n                &mut self.world,") < works, "the Places phase first");
+    // The Places phase may run several steps a tick in a loop (a Place trial's arena), so the call is found by
+    // name, not by its indentation; it is the only one.
+    assert_eq!(src.matches("crate::places_phase::run(").count(), 1, "one standalone Places call");
+    assert!(at("crate::places_phase::run(") < works, "the Places phase first");
     assert!(tick < works && machines < works, "falling blocks and machines first");
     assert!(works < at("if self.tick_bloom() {"), "bloom after");
     assert!(works < at("crate::sim_mobs::mob_ai(&mut self.ecs, &self.world, &self.registry, &player_positions, &targets);"), "the mobs after");
