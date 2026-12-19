@@ -546,7 +546,7 @@ pub enum TrialType {
     /// 🌱 Farming, animals, fishing, riding, trade — tend the living world.
     Tend,
     /// 🌸 Act two: bring a stripped place back to life (living world, the Grey
-    /// Quarry). The label is a placeholder until the vision names the shelf.
+    /// Quarry). Named "Bloom" for good: the shelf keeps that name.
     Bloom,
 }
 
@@ -804,7 +804,7 @@ const OLD_TRIAL_NAMES: &[(&str, &str)] = &[
     ),
     (
         "Power Plant — make your own electricity, no switch required",
-        "Power Plant — make your own electricity with a water wheel, a windmill in the storm, or a hand crank",
+        "Power Plant — make your own electricity with a water wheel, a wind turbine in the storm, or a hand crank",
     ),
     (
         "Two of Every Kind — Feed the cows their favourite wheat until love blooms and a calf appears.",

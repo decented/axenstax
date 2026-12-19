@@ -176,7 +176,7 @@ pub(super) static BLOCK_NAMES: &[(&[&str], BlockId)] = &[
     // Wind, Copper & Electricity wave §2.2 — the wind-driven source, the Wind Turbine. It was
     // called the Windmill until 2026-12; the old names stay so saved kits, scenario JSON and
     // typed commands keep working.
-    (&["wind_turbine", "windturbine", "turbine", "windmill", "wind_mill", "mill"], block::WINDMILL),
+    (&["wind_turbine", "windturbine", "turbine", "windmill", "wind_mill"], block::WINDMILL),
     // Spec 48 Phase 2 — sensors.
     (&["beam_sensor", "beamsensor", "beam"], block::BEAM_SENSOR),
     (&["mirror"], block::MIRROR),

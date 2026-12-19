@@ -122,7 +122,7 @@ fn game_harness_a_failed_autosave_is_told_once_and_the_next_one_lands() {
         game.frames(1);
     }
     let (toast, _) = game.state.toast.take().expect("the player is told");
-    assert!(toast.starts_with("Couldn't save: ") && toast.ends_with("Your last save is safe."), "{toast}");
+    assert!(toast.starts_with("Couldn't save: ") && toast.ends_with("Try saving again."), "{toast}");
     game.frames(3);
     let again = game.state.toast.as_ref().is_some_and(|t| t.0.starts_with("Couldn't save"));
     assert!(!again, "told twice");

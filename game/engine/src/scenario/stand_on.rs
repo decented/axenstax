@@ -17,7 +17,8 @@
 //! - only the targets of **open** leaves are looked for (the current step of a
 //!   `Sequence`, every unfinished `Checklist` item, every route of an `AnyOf`).
 //!   With none open the world is never read. A leaf that opens while a seat is
-//!   already over its block counts that seat as arriving.
+//!   already over its block (standing, riding or carted there) does not count
+//!   that seat: it must leave and come back.
 
 use super::{ChallengeEvent, Objective, ScenarioState};
 use crate::block::BlockId;
@@ -31,6 +32,9 @@ pub(crate) const REACH_BELOW: i32 = 2;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct StandOnTrack {
     over: Vec<(usize, BlockId)>,
+    /// The targets at the last look, so a target that has only just opened can
+    /// be told from one that has been open a while.
+    armed: Vec<BlockId>,
 }
 
 /// The blocks the open `StandOn` leaves of `obj` are waiting for, given this
@@ -93,6 +97,7 @@ impl StandOnTrack {
     ) -> Vec<BlockId> {
         if targets.is_empty() {
             self.over.clear();
+            self.armed.clear();
             return Vec::new();
         }
         let mut now = Vec::new();
@@ -100,8 +105,16 @@ impl StandOnTrack {
             let column = column_under(foot, &mut block_at);
             now.extend(targets.iter().filter(|t| column.contains(*t)).map(|t| (seat, *t)));
         }
-        let arrived = now.iter().filter(|p| !self.over.contains(p)).map(|p| p.1).collect();
+        // A seat already over a target that has only just opened is noted, not
+        // counted: it must leave and come back.
+        let armed = std::mem::take(&mut self.armed);
+        let arrived = now
+            .iter()
+            .filter(|p| !self.over.contains(p) && armed.contains(&p.1))
+            .map(|p| p.1)
+            .collect();
         self.over = now;
+        self.armed = targets.to_vec();
         arrived
     }
 }
@@ -147,6 +160,7 @@ impl crate::GameState {
         if scenario.stand_on_targets().is_empty() {
             if let Some(s) = self.scenario.as_mut() {
                 s.stand_on.over.clear();
+                s.stand_on.armed.clear();
             }
             return;
         }
@@ -226,6 +240,14 @@ mod tests {
     const ON: Vec3 = Vec3::new(5.5, 1.0, 0.5);
     const OFF: Vec3 = Vec3::new(2.5, 1.0, 0.5);
 
+    /// A track that has already looked once with nothing over the marker, so
+    /// the next look is a real arrival.
+    fn armed() -> StandOnTrack {
+        let mut t = StandOnTrack::default();
+        t.look(&[AMETHYST_BLOCK], &[(0, OFF)], floor);
+        t
+    }
+
     #[test]
     fn stand_on_fires_once_on_arrival_and_not_while_standing() {
         let mut t = StandOnTrack::default();
@@ -251,12 +273,12 @@ mod tests {
         // the rail cell plus the cart's small lift.
         let rail = |x: i32, y: i32, z: i32| if (x, y) == (5, 1) { crate::rail::TRACK } else { floor(x, y, z) };
         let cart = Vec3::new(5.5, 1.0 + crate::cart::CART_Y_OFFSET, 0.5);
-        assert_eq!(StandOnTrack::default().look(&targets, &[(0, cart)], rail), vec![AMETHYST_BLOCK]);
+        assert_eq!(armed().look(&targets, &[(0, cart)], rail), vec![AMETHYST_BLOCK]);
         // A mount (a horse, or a blimp come down on a pad) is judged at its own feet.
-        assert_eq!(StandOnTrack::default().look(&targets, &[(0, ON)], floor), vec![AMETHYST_BLOCK]);
+        assert_eq!(armed().look(&targets, &[(0, ON)], floor), vec![AMETHYST_BLOCK]);
         // A blimp hovering low over the pad still counts; one high above does not.
-        assert_eq!(StandOnTrack::default().look(&targets, &[(0, ON + Vec3::Y * 1.5)], floor).len(), 1);
-        assert!(StandOnTrack::default().look(&targets, &[(0, ON + Vec3::Y * 3.0)], floor).is_empty());
+        assert_eq!(armed().look(&targets, &[(0, ON + Vec3::Y * 1.5)], floor).len(), 1);
+        assert!(armed().look(&targets, &[(0, ON + Vec3::Y * 3.0)], floor).is_empty());
     }
 
     #[test]
@@ -286,17 +308,36 @@ mod tests {
     }
 
     #[test]
-    fn a_leaf_that_opens_with_the_seat_already_there_counts_it() {
+    fn a_leaf_that_opens_with_the_seat_already_there_does_not_count_it() {
         let mut s = ScenarioState::new(def(Objective::Sequence { steps: vec![place(1), stand_on(1)] }));
         assert!(s.look_for_stand_on(&[(0, ON)], floor).is_empty(), "the place step is open, not this one");
         s.on_event(ChallengeEvent::PlaceBlock { block: Some(STONE) });
+        assert!(s.look_for_stand_on(&[(0, ON)], floor).is_empty(), "already there when the leaf opened");
+        assert!(s.look_for_stand_on(&[(0, ON)], floor).is_empty(), "still there");
+        assert!(s.look_for_stand_on(&[(0, OFF)], floor).is_empty());
         let evs = s.look_for_stand_on(&[(0, ON)], floor);
-        assert_eq!(evs, vec![ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK) }]);
+        assert_eq!(evs, vec![ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK) }], "leaving and coming back counts");
         for ev in evs {
             s.on_event(ev);
         }
         assert!(s.is_ended());
         assert!(s.stand_on_targets().is_empty(), "an ended run looks for nothing");
+    }
+
+    #[test]
+    fn a_cart_put_on_the_marker_before_the_leaf_opens_does_not_finish_it() {
+        // Rail Rider: the cart is put on the last rail and boarded while the
+        // earlier step is still open; the ride itself must still happen.
+        let rail = |x: i32, y: i32, z: i32| if (x, y) == (5, 1) { crate::rail::TRACK } else { floor(x, y, z) };
+        let cart = Vec3::new(5.5, 1.0 + crate::cart::CART_Y_OFFSET, 0.5);
+        let mut s = ScenarioState::new(def(Objective::Sequence { steps: vec![place(1), stand_on(1)] }));
+        assert!(s.look_for_stand_on(&[(0, cart)], rail).is_empty());
+        s.on_event(ChallengeEvent::PlaceBlock { block: Some(crate::rail::TRACK) });
+        assert!(s.look_for_stand_on(&[(0, cart)], rail).is_empty(), "no ride, no finish");
+        assert!(!s.is_ended());
+        // The cart rolls away and comes back: now it is a ride.
+        assert!(s.look_for_stand_on(&[(0, OFF)], rail).is_empty());
+        assert_eq!(s.look_for_stand_on(&[(0, cart)], rail).len(), 1);
     }
 
     #[test]

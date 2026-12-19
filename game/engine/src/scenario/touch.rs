@@ -111,7 +111,7 @@ pub(crate) fn trial_satoshi_touch(token: &str) -> (&'static str, &'static str) {
         ),
         "generator" => (
             "Will you catch the wind, harness the current or turn the crank yourself?",
-            "Tap Place to set up a wheel in the current, a windmill on the platform or a hand crank. Run cable from your choice to the lamp.",
+            "Tap Place to set up a wheel in the current, a wind turbine on the platform or a hand crank. Run cable from your choice to the lamp.",
         ),
         "obsidian" => (
             "Where lava meets water, a shiny black block can form. Give it a moment.",

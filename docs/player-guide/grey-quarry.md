@@ -6,7 +6,7 @@ The Grey Quarry is a Trial about a place, not a person. You start in a stripped 
 
 ## How to find it
 
-Press **J** to open the Challenge Board, the list of **Trials**. See **[Minigames](minigames.md)**. The Grey Quarry sits on the shelf labelled **Bloom**.
+Press **J** to open the **Trials** board. See **[Minigames](minigames.md)**. The Grey Quarry sits on the shelf labelled **Bloom**.
 
 It is not on the list at first. It appears the first time a place in one of your worlds goes **grey** (a stripped patch left bare for a good while), or once you have finished the **Power Plant** Trial.
 

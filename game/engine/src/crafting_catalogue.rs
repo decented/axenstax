@@ -1806,6 +1806,8 @@ pub fn recipe_index_for_output(item: &Item) -> Option<usize> {
     CATALOGUE.iter().position(|c| match (&c.output.item, item) {
         (Item::Block(a), Item::Block(b)) => a == b,
         (Item::Material(a), Item::Material(b)) => a == b,
+        // Any Book and Quill matches its one card (a blank one is what is crafted).
+        (Item::Book(_), Item::Book(_)) => true,
         // Tools: match on type + material (ignore per-instance durability). Lets
         // the Trials recipe-on-right find pickaxe/sword/etc. recipes.
         (Item::Tool(a), Item::Tool(b)) => {

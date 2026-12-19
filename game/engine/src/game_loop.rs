@@ -13481,11 +13481,8 @@ impl super::GameState {
                 }
                 let was_ended = scenario.is_ended();
                 scenario.tick();
-                // Leaderboard hook: on the not-ended -> ended edge, offer to
-                // publish the score to the gamestr board (opt-in, WASM-only;
-                // native is a no-op). Fires exactly once per scenario.
-                if crate::gamestr::should_offer_on_tick(was_ended, scenario.is_ended()) {
-                    crate::gamestr::offer_score(scenario.def(), scenario.score());
+                // On the not-ended -> ended edge, a blocking end card frees the cursor.
+                if !was_ended && scenario.is_ended() {
                     end_card_just_appeared = scenario.shows_blocking_end_card();
                 }
             }
@@ -24469,6 +24466,8 @@ impl super::GameState {
                         if hint.is_empty() {
                             steps
                         } else {
+                            // The tip names keys: show the ones the player has now.
+                            let hint = crate::trial_keys::follow_bindings(hint, self.input.bindings());
                             format!("{steps}\n\nSatoshi's tip: {hint}")
                         }
                     };
@@ -24863,7 +24862,11 @@ impl super::GameState {
                 // A Challenge that clears or fills the inventory goes to its
                 // own arena (the Trials menu path), never the current world.
                 let stays = match crate::scenario::named_builtin_def(&name) {
-                    Some(def) => self.launch_scenario_from_world(def),
+                    Some(def) => {
+                        // "Play again" remembers the J board's launches too.
+                        crate::graphics_settings::set_last_trial(&name);
+                        self.launch_scenario_from_world(def)
+                    }
                     None => true,
                 };
                 if stays {
