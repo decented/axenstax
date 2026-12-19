@@ -11,13 +11,19 @@
 //! - **Inner lawn** (5..=8) with the clock corner's dioramas, the **running
 //!   track** (9..=11) round it, with the clock corner's doorways straddling
 //!   it, one on each side, and an outer lawn edge (12).
-//! - **Four districts**, one per shelf, each a wedge on the compass (Make
-//!   north, Tend east, Tech south, Brave west), with three rows of plots
-//!   facing the plaza (rows at 15, 23 and 31, room for 3, 4 and 6 plots).
-//! - **Shore**: sand (41..=42) then water (43..=46). The island world's
-//!   flat floor is water (`"ground": "water"`), so beyond it is open sea;
-//!   the land is laid as two blocks of earth over the sea floor.
+//! - **Four districts**, one per act-one shelf, each a wedge on the compass
+//!   (Make north, Tend east, Tech south, Brave west). An avenue runs through
+//!   each from the plaza to the shore, and its plots stand in rows either side
+//!   of it facing the plaza (rows 8 apart from 15 out).
+//! - **The Bloom isle**, act two's shelf, across a short bridge at the end of
+//!   the Make avenue: in sight from the plaza, its rows either side of the
+//!   bridge's path, a tree at its heart.
+//! - **Shore**: sand then water round the main island and the isle. The island
+//!   world's flat floor is water (`"ground": "water"`), so beyond it is open
+//!   sea; the land is laid as two blocks of earth over the sea floor.
 //!
+//! The island grows with the trials (`trials_island_shape`): every district
+//! takes as many rows as the fullest needs, so a new trial always has a plot.
 //! Every trial has a FIXED plot, whatever is unlocked, so a doorway never
 //! moves; a plot is a doorway (open), a roped-off plot with a hint sign (one of
 //! the next unlocks) or plain grass (hidden: nothing says how many there are).
@@ -29,11 +35,6 @@ use crate::meta::Facing;
 
 /// The flat floor's surface (`World::generate_flat_column`).
 pub const GROUND_Y: i32 = 79;
-/// The land's edge; the sand and water lie beyond it.
-pub const LAND_R: i32 = 40;
-const SAND_R: i32 = 42;
-/// The outer edge of the water: the island's whole built (and protected) area.
-pub const ISLAND_R: i32 = 46;
 /// Lowest and highest rows the layout writes (the land is two blocks of
 /// earth over the island world's sea floor).
 pub const MIN_Y: i32 = GROUND_Y - 2;
@@ -41,14 +42,6 @@ pub const MAX_Y: i32 = GROUND_Y + 8;
 /// A cell the layout leaves as it is (below the floor, away from the water).
 pub const KEEP: BlockId = BlockId::MAX;
 
-const PLAZA_R: i32 = 4;
-const TRACK: (i32, i32) = (9, 11);
-/// A district plot: 8 wide (arch 5, gap, diorama 2), 6 deep, 2 between plots.
-const SLOT_W: i32 = 8;
-const SLOT_D: i32 = 6;
-const SLOT_GAP: i32 = 2;
-/// Each row's distance from the centre at its front.
-const ROWS: [i32; 3] = [15, 23, 31];
 /// Biggest diorama footprint a plot holds: 5 deep, 2 wide.
 const DIO_LONG: i32 = 5;
 const DIO_SHORT: i32 = 2;
@@ -60,15 +53,21 @@ pub enum District {
     Tend,
     Tech,
     Brave,
+    /// Act two's shelf, on its own isle north over the water.
+    Bloom,
     /// The clock corner: the doorways on the running track.
     Clock,
 }
 
 impl District {
-    /// Quarter turns from north (Make north, Tend east, Tech south, Brave west).
+    /// The four districts on the compass, in turn order.
+    pub const COMPASS: [District; 4] = [District::Make, District::Tend, District::Tech, District::Brave];
+
+    /// Quarter turns from north (Make north, Tend east, Tech south, Brave west;
+    /// the Bloom isle lies north, beyond Make).
     fn turns(self) -> u8 {
         match self {
-            District::Make | District::Clock => 0,
+            District::Make | District::Clock | District::Bloom => 0,
             District::Tend => 1,
             District::Tech => 2,
             District::Brave => 3,
@@ -82,6 +81,7 @@ impl District {
             District::Tend => block::WALLPAPER_GREEN,
             District::Tech => block::WALLPAPER_YELLOW,
             District::Brave => block::WALLPAPER_PURPLE,
+            District::Bloom => block::WALLPAPER_PINK,
             District::Clock => block::WALLPAPER_RED,
         }
     }
@@ -92,6 +92,7 @@ impl District {
             District::Tend => block::PAPER_LANTERN_GREEN,
             District::Tech => block::PAPER_LANTERN_YELLOW,
             District::Brave => block::PAPER_LANTERN_PURPLE,
+            District::Bloom => block::PAPER_LANTERN_PINK,
             District::Clock => block::PAPER_LANTERN_RED,
         }
     }
@@ -102,6 +103,7 @@ impl District {
             District::Tend => "Tend\nThis way, east",
             District::Tech => "Tech\nThis way, south",
             District::Brave => "Brave\nThis way, west",
+            District::Bloom => "Bloom\nOver the bridge, north",
             District::Clock => "Against the clock\nThe doorways on the track",
         }
     }
@@ -178,30 +180,25 @@ pub struct SignSpot {
 #[derive(Clone, Debug, PartialEq)]
 pub struct IslandLayout {
     cells: Vec<BlockId>,
+    /// How big the island is (it grows with the trials).
+    pub shape: Shape,
+    bounds: Bounds,
     pub doorways: Vec<Doorway>,
     pub signs: Vec<SignSpot>,
     /// Each plot's and doorway's own cells (arch, plinth, diorama, sign), by token.
     pub footprints: Vec<(&'static str, Vec<[i32; 3]>)>,
 }
 
-const SIDE: i32 = 2 * ISLAND_R + 1;
-const HEIGHT: i32 = MAX_Y - MIN_Y + 1;
-
-fn index(x: i32, y: i32, z: i32) -> Option<usize> {
-    let inside = x.abs() <= ISLAND_R && z.abs() <= ISLAND_R && (MIN_Y..=MAX_Y).contains(&y);
-    inside.then(|| (((y - MIN_Y) * SIDE + (z + ISLAND_R)) * SIDE + (x + ISLAND_R)) as usize)
+/// A cell's place in a grid over `b` (none outside it).
+fn index(b: &Bounds, x: i32, y: i32, z: i32) -> Option<usize> {
+    let inside = b.contains(x, z) && (MIN_Y..=MAX_Y).contains(&y);
+    let (w, d) = (b.max_x - b.min_x + 1, b.max_z - b.min_z + 1);
+    inside.then(|| (((y - MIN_Y) * d + (z - b.min_z)) * w + (x - b.min_x)) as usize)
 }
 
 /// Square distance from spawn.
 pub fn ring(x: i32, z: i32) -> i32 {
     x.abs().max(z.abs())
-}
-
-/// May a block aimed at in this column not be broken or built on? The built
-/// area, and the ring just outside it (a block placed against a cell there
-/// could land on the island).
-pub fn is_protected(x: i32, z: i32) -> bool {
-    ring(x, z) <= ISLAND_R + 1
 }
 
 /// Where a fresh visit starts: the middle of the plaza, facing north.
@@ -210,7 +207,19 @@ pub const SPAWN: [f32; 3] = [0.5, (GROUND_Y + 1) as f32, 0.5];
 impl IslandLayout {
     /// What the layout puts at a cell ([`KEEP`] outside the built area).
     pub fn block_at(&self, x: i32, y: i32, z: i32) -> BlockId {
-        index(x, y, z).map_or(KEEP, |i| self.cells[i])
+        index(&self.bounds, x, y, z).map_or(KEEP, |i| self.cells[i])
+    }
+
+    /// What lies at this column (land, sand or water), `None` off the island.
+    pub fn ground(&self, x: i32, z: i32) -> Option<Ground> {
+        self.shape.ground(x, z)
+    }
+
+    /// May a block aimed at in this column not be broken or built on? The
+    /// built area, and the ring just outside it (a block placed against a cell
+    /// there could land on the island).
+    pub fn is_protected(&self, x: i32, z: i32) -> bool {
+        (-1..=1).any(|dz| (-1..=1).any(|dx| self.ground(x + dx, z + dz).is_some()))
     }
 
     /// Every cell the layout writes in one chunk column, `((x, y, z), block)`.
@@ -230,9 +239,11 @@ impl IslandLayout {
     }
 
     /// The chunk columns the island covers.
-    pub fn columns(chunk: i32) -> Vec<(i32, i32)> {
-        let (lo, hi) = ((-ISLAND_R).div_euclid(chunk), ISLAND_R.div_euclid(chunk));
-        (lo..=hi).flat_map(|cz| (lo..=hi).map(move |cx| (cx, cz))).collect()
+    pub fn columns(&self, chunk: i32) -> Vec<(i32, i32)> {
+        let b = self.bounds;
+        let (x0, x1) = (b.min_x.div_euclid(chunk), b.max_x.div_euclid(chunk));
+        let (z0, z1) = (b.min_z.div_euclid(chunk), b.max_z.div_euclid(chunk));
+        (z0..=z1).flat_map(|cz| (x0..=x1).map(move |cx| (cx, cz))).collect()
     }
 
     pub fn doorway(&self, token: &str) -> Option<&Doorway> {
@@ -245,84 +256,16 @@ impl IslandLayout {
     }
 }
 
-/// The plots in one district, front row first, the middle of each row first:
-/// `(row distance, left edge x)` in the north frame.
-pub(crate) fn slot_positions() -> Vec<(i32, i32)> {
-    let mut out = Vec::new();
-    for d in ROWS {
-        let width = 2 * (d - 1) + 1;
-        let n = (width + SLOT_GAP) / (SLOT_W + SLOT_GAP);
-        let span = n * SLOT_W + (n - 1) * SLOT_GAP;
-        let left = -(span / 2);
-        let mut cols: Vec<i32> = (0..n).collect();
-        let centre = |c: i32| (2 * (left + c * (SLOT_W + SLOT_GAP)) + SLOT_W).abs();
-        cols.sort_by_key(|c| (centre(*c), *c));
-        out.extend(cols.into_iter().map(|c| (d, left + c * (SLOT_W + SLOT_GAP))));
-    }
-    out
-}
-
-/// Inside the district's wedge (north frame: strictly nearer north than east or west).
-fn in_wedge(x: i32, z: i32) -> bool {
-    x.abs() < -z
-}
-
-fn base(g: &mut Grid) {
-    for z in -ISLAND_R..=ISLAND_R {
-        for x in -ISLAND_R..=ISLAND_R {
-            let r = ring(x, z);
-            for y in GROUND_Y + 1..=MAX_Y {
-                g.set(x, y, z, block::AIR);
-            }
-            if r > SAND_R {
-                g.set(x, GROUND_Y, z, block::WATER);
-                g.set(x, GROUND_Y - 1, z, block::WATER);
-                continue;
-            }
-            for y in MIN_Y..GROUND_Y {
-                g.set(x, y, z, if r > LAND_R { block::SAND } else { block::DIRT });
-            }
-            if r > LAND_R {
-                g.set(x, GROUND_Y, z, block::SAND);
-            } else if r <= PLAZA_R {
-                g.set(x, GROUND_Y, z, if r == PLAZA_R { block::SANDSTONE } else { block::MARBLE });
-            } else if (TRACK.0..=TRACK.1).contains(&r) {
-                g.set(x, GROUND_Y, z, District::Clock.colour());
-            } else {
-                g.set(x, GROUND_Y, z, block::GRASS);
-            }
-        }
-    }
-    // Lanterns on posts at the plaza's corners.
-    for (x, z) in [(-PLAZA_R, -PLAZA_R), (PLAZA_R, -PLAZA_R), (-PLAZA_R, PLAZA_R), (PLAZA_R, PLAZA_R)] {
-        g.set(x, GROUND_Y + 1, z, block::FENCE_POST);
-        g.set(x, GROUND_Y + 2, z, block::FENCE_POST);
-        g.set(x, GROUND_Y + 3, z, block::PAPER_LANTERN_WHITE);
-    }
-}
-
-/// A district's avenue from the plaza to its front row, paved and edged in
-/// its colour (the track stays the track).
-fn avenue(f: &mut Frame<'_>, district: District) {
-    for z in -(ROWS[0] - 1)..=-(PLAZA_R + 1) {
-        if (TRACK.0..=TRACK.1).contains(&-z) {
-            continue;
-        }
-        for x in -2..=2 {
-            f.set(x, GROUND_Y, z, if x.abs() == 2 { district.colour() } else { block::SANDSTONE });
-        }
-    }
-}
-
-/// One district plot, its front row at distance `d`, left edge `x0`.
-fn district_slot(f: &mut Frame<'_>, district: District, slot: &SlotInput, d: i32, x0: i32) {
+/// One plot, its front row at distance `d`, left edge `x0` (north frame);
+/// its walkway is laid only where `walk` allows (its district's ground).
+fn district_slot(f: &mut Frame<'_>, district: District, slot: &SlotInput, d: i32, x0: i32, walk: &dyn Fn(i32, i32) -> bool) {
     // north-frame cell of plot cell (u along the row, v deep).
     let at = |u: i32, v: i32| (x0 + u, -(d + v));
     let walkway = |f: &mut Frame<'_>| {
         for u in -1..=SLOT_W {
             for v in -2..=-1 {
                 let (x, z) = at(u, v);
-                if in_wedge(x, z) {
+                if walk(x, z) {
                     f.set(x, GROUND_Y, z, if v == -2 { district.colour() } else { block::SANDSTONE });
                 }
             }
@@ -426,78 +369,82 @@ fn clock_slot(f: &mut Frame<'_>, slot: &SlotInput) {
     });
 }
 
-/// A sprinkle of wild flowers on the open lawn (never on a path, a plinth,
-/// or where a doorway puts a player back).
-fn flowers(g: &mut Grid) {
-    const KINDS: [BlockId; 3] = [block::CORNFLOWER, block::FIELD_POPPY, block::BUTTERCUP];
-    for z in -LAND_R..=LAND_R {
-        for x in -LAND_R..=LAND_R {
-            let r = ring(x, z);
-            if r <= TRACK.1 + 1 || g.get(x, GROUND_Y, z) != block::GRASS || g.get(x, GROUND_Y + 1, z) != block::AIR {
-                continue;
-            }
-            let h = (x.wrapping_mul(73_856_093) ^ z.wrapping_mul(19_349_663)) as u32;
-            if !h.is_multiple_of(23) {
-                continue;
-            }
-            let keep_clear = g.doorways.iter().any(|d| {
-                let (rx, rz) = (d.return_pos[0].floor() as i32, d.return_pos[2].floor() as i32);
-                (x - rx).abs() <= 1 && (z - rz).abs() <= 1
-            });
-            if !keep_clear {
-                g.set(x, GROUND_Y + 1, z, KINDS[(h / 23 % 3) as usize]);
-            }
-        }
-    }
-}
-
 /// Lay out the island for these trials (in `TRIAL_ORDER` order: each
 /// district's plots are taken in that order, so a trial's plot never moves).
 pub fn layout(slots: &[SlotInput]) -> IslandLayout {
-    let side = SIDE as usize;
-    let mut g = Grid {
-        cells: vec![KEEP; side * side * HEIGHT as usize],
-        signs: Vec::new(),
-        doorways: Vec::new(),
-        footprints: Vec::new(),
-    };
-    base(&mut g);
-    let positions = slot_positions();
-    for district in [District::Make, District::Tend, District::Tech, District::Brave] {
-        let mine: Vec<&SlotInput> = slots.iter().filter(|s| s.district == district).collect();
+    let count = |d: District| slots.iter().filter(|s| s.district == d).count();
+    let fullest = District::COMPASS.into_iter().map(count).max().unwrap_or(0);
+    let shape = Shape::for_counts(fullest, count(District::Bloom));
+    let bounds = shape.bounds();
+    let cells = index(&bounds, bounds.max_x, MAX_Y, bounds.max_z).map_or(0, |i| i + 1);
+    let mut g = Grid { bounds, cells: vec![KEEP; cells], signs: Vec::new(), doorways: Vec::new(), footprints: Vec::new() };
+    ground::base(&mut g, &shape);
+    let shown = |d: District| slots.iter().any(|s| s.district == d && s.state != SlotState::Hidden);
+    let bloom_open = shape.has_isle() && shown(District::Bloom);
+    let plots = shape.district_plots();
+    for district in District::COMPASS {
         let mut f = g.frame(district.turns());
-        if mine.iter().any(|s| s.state != SlotState::Hidden) {
-            avenue(&mut f, district);
+        let bridge_head = district == District::Make && bloom_open;
+        if shown(district) || bridge_head {
+            let lantern = if bridge_head { District::Bloom.lantern() } else { district.lantern() };
+            ground::avenue(&mut f, district, lantern, &shape);
         }
         f.sign(0, -(PLAZA_R - 1), district.signpost().to_string(), (0, 1));
-        f.finish("plaza");
-        for (slot, (d, x0)) in mine.into_iter().zip(positions.iter().copied()) {
+        f.finish(SHARED);
+        let walk = |x: i32, z: i32| x.abs() < -z && ring(x, z) <= shape.land_r();
+        let mine = slots.iter().filter(|s| s.district == district);
+        for (slot, (d, x0)) in mine.zip(plots.iter().copied()) {
             let mut f = g.frame(district.turns());
-            district_slot(&mut f, district, slot, d, x0);
+            district_slot(&mut f, district, slot, d, x0, &walk);
             f.finish(slot.token);
         }
     }
-    for (i, slot) in slots.iter().filter(|s| s.district == District::Clock).take(4).enumerate() {
+    if shape.has_isle() {
+        let mut f = g.frame(0);
+        if bloom_open {
+            ground::bridge(&mut f, &shape);
+            f.sign(PLAZA_R - 1, -(PLAZA_R - 1), District::Bloom.signpost().to_string(), (0, 1));
+        }
+        ground::isle_tree(&mut f, &shape);
+        f.finish(SHARED);
+        let walk = |x: i32, z: i32| shape.on_isle(x, z);
+        let mine = slots.iter().filter(|s| s.district == District::Bloom);
+        for (slot, (d, x0)) in mine.zip(shape.bloom_plots()) {
+            let mut f = g.frame(0);
+            district_slot(&mut f, District::Bloom, slot, d, x0, &walk);
+            f.finish(slot.token);
+        }
+    }
+    for (i, slot) in slots.iter().filter(|s| s.district == District::Clock).take(CLOCK_DOORWAYS).enumerate() {
         let mut f = g.frame(i as u8);
         clock_slot(&mut f, slot);
         f.finish(slot.token);
     }
     let mut f = g.frame(0);
     f.sign(-(PLAZA_R - 1), -(PLAZA_R - 1), District::Clock.signpost().to_string(), (0, 1));
-    f.finish("plaza");
-    flowers(&mut g);
-    IslandLayout { cells: g.cells, doorways: g.doorways, signs: g.signs, footprints: g.footprints }
+    f.finish(SHARED);
+    ground::diagonal_trees(&mut g, &shape);
+    ground::flowers(&mut g, &shape);
+    IslandLayout { cells: g.cells, shape, bounds, doorways: g.doorways, signs: g.signs, footprints: g.footprints }
 }
 
-/// How many plots a district holds.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn district_capacity() -> usize {
-    slot_positions().len()
-}
+/// The footprint name of the island's shared works (signposts, lamps, the bridge, the tree).
+pub const SHARED: &str = "island";
+
+/// The clock corner's doorways: one on each side of the track.
+pub const CLOCK_DOORWAYS: usize = 4;
 
 #[path = "trials_island_frame.rs"]
 mod frame;
 use frame::{look_yaw, normal_yaw, rot, Frame, Grid};
+
+#[path = "trials_island_shape.rs"]
+mod shape;
+pub use shape::{Bounds, Ground, Shape, PLAZA_R, SLOT_W, TRACK};
+use shape::SLOT_D;
+
+#[path = "trials_island_ground.rs"]
+mod ground;
 
 #[cfg(test)]
 #[path = "trials_island_layout_tests.rs"]

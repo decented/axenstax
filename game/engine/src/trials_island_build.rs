@@ -13,7 +13,7 @@
 use crate::block::{self, BlockId};
 use crate::trials::{TrialBests, TrialRef, TrialType, TRIAL_ORDER};
 use crate::trials_gallery::{row_kind_of, RowKind};
-use crate::trials_island_layout::{District, IslandLayout, SlotInput, SlotState, ISLAND_R};
+use crate::trials_island_layout::{District, IslandLayout, SlotInput, SlotState};
 use crate::world::World;
 
 /// The world folder of the island (`ArenaMode::Resume`: one persistent world).
@@ -29,9 +29,7 @@ pub fn district_of(ttype: TrialType, tref: TrialRef) -> District {
         RowKind::Shelf(TrialType::Tend) => District::Tend,
         RowKind::Shelf(TrialType::Tech) => District::Tech,
         RowKind::Shelf(TrialType::Brave) => District::Brave,
-        // The island has four wedges; the Bloom shelf's one trial stands in the
-        // Tend wedge (a fifth district is not built).
-        RowKind::Shelf(TrialType::Bloom) => District::Tend,
+        RowKind::Shelf(TrialType::Bloom) => District::Bloom,
         RowKind::Shelf(TrialType::Race) => District::Clock,
     }
 }
@@ -143,7 +141,7 @@ pub fn apply_column(world: &mut World, layout: &IslandLayout, cx: i32, cz: i32) 
     let strays: Vec<(i32, i32, i32)> = world
         .iter_signs()
         .map(|(p, _)| p)
-        .filter(|p| in_column([p.0, p.1, p.2]) && p.0.abs().max(p.2.abs()) <= ISLAND_R)
+        .filter(|p| in_column([p.0, p.1, p.2]) && layout.ground(p.0, p.2).is_some())
         .filter(|p| !layout.signs.iter().any(|s| (s.pos[0], s.pos[1], s.pos[2]) == *p))
         .collect();
     for p in strays {
@@ -207,7 +205,7 @@ mod tests {
         let bests = TrialBests::default();
         let layout = layout_for(&bests);
         let mut world = World::new();
-        let cols = IslandLayout::columns(crate::chunk::CHUNK_SIZE as i32);
+        let cols = layout.columns(crate::chunk::CHUNK_SIZE as i32);
         let first: usize = cols.iter().map(|(cx, cz)| apply_column(&mut world, &layout, *cx, *cz).len()).sum();
         assert!(first > 1000, "the first write builds the island ({first} cells)");
         let second: usize = cols.iter().map(|(cx, cz)| apply_column(&mut world, &layout, *cx, *cz).len()).sum();
@@ -228,7 +226,7 @@ mod tests {
         let (token, _) = *crate::trials_unlock::next_hints(&bests).first().expect("a next trial");
         assert!(before.doorway(token).is_none());
         let mut world = World::new();
-        let cols = IslandLayout::columns(crate::chunk::CHUNK_SIZE as i32);
+        let cols = before.columns(crate::chunk::CHUNK_SIZE as i32);
         for (cx, cz) in &cols {
             apply_column(&mut world, &before, *cx, *cz);
         }

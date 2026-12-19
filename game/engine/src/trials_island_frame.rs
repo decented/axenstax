@@ -3,7 +3,7 @@
 //! district (or clock doorway) into place, records every plot's own cells,
 //! stands signs and cases diorama liquids. Pure.
 
-use super::{index, Doorway, SignSpot, DIO_LONG, DIO_SHORT, GROUND_Y, KEEP};
+use super::{index, Bounds, Doorway, SignSpot, DIO_LONG, DIO_SHORT, GROUND_Y, KEEP};
 use crate::block::{self, BlockId};
 use crate::meta::Facing;
 
@@ -38,6 +38,7 @@ pub(super) fn look_yaw(fx: i32, fz: i32) -> f32 {
 }
 
 pub(super) struct Grid {
+    pub(super) bounds: Bounds,
     pub(super) cells: Vec<BlockId>,
     pub(super) signs: Vec<SignSpot>,
     pub(super) doorways: Vec<Doorway>,
@@ -54,13 +55,13 @@ pub(super) struct Frame<'g> {
 
 impl Grid {
     pub(super) fn set(&mut self, x: i32, y: i32, z: i32, b: BlockId) {
-        if let Some(i) = index(x, y, z) {
+        if let Some(i) = index(&self.bounds, x, y, z) {
             self.cells[i] = b;
         }
     }
 
     pub(super) fn get(&self, x: i32, y: i32, z: i32) -> BlockId {
-        index(x, y, z).map_or(KEEP, |i| self.cells[i])
+        index(&self.bounds, x, y, z).map_or(KEEP, |i| self.cells[i])
     }
 
     pub(super) fn frame(&mut self, turns: u8) -> Frame<'_> {

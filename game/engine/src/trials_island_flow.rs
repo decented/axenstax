@@ -106,7 +106,7 @@ impl crate::GameState {
     /// No breaking or placing in the island's built area (aimed at, or next to it).
     pub(crate) fn island_protects(&self, target: Option<[i32; 3]>) -> bool {
         self.on_island()
-            && target.is_some_and(|t| crate::trials_island_layout::is_protected(t[0], t[2]))
+            && target.is_some_and(|t| self.island.as_ref().is_some_and(|v| v.layout.is_protected(t[0], t[2])))
     }
 
     /// One tick on the island: start the visit when the island world is
@@ -124,7 +124,7 @@ impl crate::GameState {
             // may have saved since the game's copy was loaded.
             self.trial_bests.refresh_from_disk();
             let layout = build::layout_for(&self.trial_bests);
-            let pending = IslandLayout::columns(crate::chunk::CHUNK_SIZE as i32);
+            let pending = layout.columns(crate::chunk::CHUNK_SIZE as i32);
             let arrival = match self.island_arrival.take() {
                 Some(token) => Arrival::Doorway(token),
                 None => Arrival::Plaza,

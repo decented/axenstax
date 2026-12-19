@@ -3790,11 +3790,24 @@ doorways, launch and return), `trials_island_ui.rs` (the card).
   starts on the first play tick in a world whose folder is the island's; no
   scenario runs there (the def is only the world's shape).
 - **Layout** (square distance `max(|x|, |z|)` from spawn at the origin, floor
-  y 79): plaza 0..=4 (marble, a signpost per district and one for the track,
+  y 79; shape in `trials_island_shape.rs`, ground in `trials_island_ground.rs`):
+  plaza 0..=4 (marble, a signpost per district and one for the track,
   lanterns), inner lawn 5..=8, running track 9..=11, four district wedges
-  (Make north, Tend east, Tech south, Brave west) with plot rows at 15, 23
-  and 31 (room for 3, 4 and 6 plots; Make's 13 fill it), land to 40, sand to
-  42, water to 46, open sea beyond. The land is two blocks of earth over the
+  (Make north, Tend east, Tech south, Brave west). Each district's avenue
+  (5 wide) runs from the plaza through its rows to the shore, with a lamp each
+  side at the sand; plot rows start at 15 and step 8, plots either side of the
+  avenue, nearest first (per row 2, 4, 6, then 6 or more). **The island grows
+  with the trials** (2026-12-19): every compass district takes as many rows as
+  the fullest one needs (never fewer than 3; Make's 14 need 4), so a new trial
+  always has a plot and an added row moves no plot (the Bloom isle moves out
+  with the shore as a whole); land ends 2 behind the last row, then sand 2,
+  water 4. The clock corner holds four doorways, one per side of the track; a
+  fifth clock trial fails `every_trial_has_a_doorway_when_all_are_open`. **The Bloom shelf has its own isle** north
+  of the Make avenue, over a 5-wide channel: a plank bridge (built, with the
+  Bloom signpost on the plaza, once a Bloom trial shows), a path to a tree at
+  the isle's heart, in sight from spawn straight up the avenue, and rows of
+  pink plots either side of the path (3 a side per row, rows added as the
+  shelf grows; thick wild flowers). The land is two blocks of earth over the
   sea floor. A district plot is 8 by 6: a flush coloured plinth (the engine
   has no step-up, so a raised one would need a jump), a 5-wide, 6-tall marble
   arch with a 3-wide, 4-tall opening and a shelf-coloured top with a lantern,
@@ -3816,8 +3829,8 @@ doorways, launch and return), `trials_island_ui.rs` (the card).
   light pass and a remesh.
 - **Liquids in dioramas** are cased in glass wherever they would touch air,
   and lava is lidded, so nothing flows or sets fire to the island.
-- **Protection.** A block aimed at within distance 47 (the built area and the
-  ring round it) cannot be broken or built on, in any game mode (the break
+- **Protection.** A block aimed at in the built area (main island and isle,
+  sand and water included) or the ring round it cannot be broken or built on, in any game mode (the break
   and place intents are dropped). Beyond it the player may build.
 - **Doorways.** A card opens when the feet step into an arch's opening from
   outside it (arriving in one, or standing on after closing, opens nothing)

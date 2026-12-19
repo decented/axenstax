@@ -6,7 +6,7 @@
 //! `ISLAND_SHOTS_OUT=<dir>` it also writes the island's screenshots there.
 use super::*;
 use crate::trials_island_build as build;
-use crate::trials_island_layout::{ring, GROUND_Y, ISLAND_R};
+use crate::trials_island_layout::{ring, GROUND_Y};
 
 /// Queue a lobby Play of `def` and pump frames until its world is in play.
 fn play_from_lobby(hg: &mut HeadlessGame, def: crate::scenario::ScenarioDef) {
@@ -45,7 +45,8 @@ fn settle_island(hg: &mut HeadlessGame) {
 fn mismatches(hg: &HeadlessGame) -> usize {
     let v = hg.state.island.as_ref().expect("on the island");
     let cs = crate::chunk::CHUNK_SIZE as i32;
-    crate::trials_island_layout::IslandLayout::columns(cs)
+    v.layout
+        .columns(cs)
         .into_iter()
         .flat_map(|(cx, cz)| v.layout.column_cells(cx, cz, cs))
         .filter(|((x, y, z), b)| hg.state.world.get_block(*x, *y, *z) != *b)
@@ -109,7 +110,8 @@ fn game_harness_trials_island_doorway_launches_a_trial_and_comes_back_to_it() {
 
     // Nothing in the built area can be broken: aiming at it protects it.
     assert!(hg.state.island_protects(Some([mine.open_min[0], GROUND_Y, mine.open_min[1]])));
-    assert!(!hg.state.island_protects(Some([ISLAND_R + 3, GROUND_Y, 0])));
+    let beyond = island.layout.shape.island_r() + 3;
+    assert!(!hg.state.island_protects(Some([beyond, GROUND_Y, 0])));
 
     // Screenshots: the island from above, a doorway, and its open card.
     hg.state.set_play_mode(crate::play_mode::PlayMode::Creative);
@@ -255,4 +257,93 @@ fn game_harness_trials_island_failed_leave_lets_go_of_a_grapple_rope() {
     let at = hg.state.players[0].player.pos;
     assert!(at.distance(glam::Vec3::from(sprint.return_pos)) < 0.01, "stood at the doorway: {at}");
     assert_eq!(hg.state.players[0].player.rope, None, "the relocation let go of the rope");
+}
+
+/// The island's picture set, every trial open: `landing` (the first view from
+/// the plaza, facing north), `aerial` (the whole island from above, and
+/// `aerial-se` from the first set's pose), `bloom` (the Bloom district, from in
+/// front of the Grey Quarry's doorway) and `bridge` (the way over to it).
+/// Run: ISLAND_SHOTS_OUT=<dir> cargo test --lib -- --ignored --test-threads=1 game_harness_trials_island_picture_set
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_trials_island_picture_set() {
+    use super::torch_diag::{pose_eye, settle};
+    let Ok(dir) = std::env::var("ISLAND_SHOTS_OUT") else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    isolate_saves();
+    let mut hg = HeadlessGame::boot_into_world("harness-island-pictures");
+    use crate::graphics_settings::{GraphicsPreset, GraphicsSettings};
+    let mut g = GraphicsSettings::from_preset(GraphicsPreset::High);
+    g.controls_card_seen = true;
+    g.show_debug_hud = false;
+    hg.state.graphics = g;
+    hg.state.sync_graphics_to_engine();
+    let mut bests = crate::trials::TrialBests::default();
+    for (_, r) in crate::trials::TRIAL_ORDER {
+        let (crate::trials::TrialRef::Race(t) | crate::trials::TrialRef::Challenge(t)) = r;
+        bests.unlocked.insert(t.to_string());
+        bests.cards_opened.insert(t.to_string());
+    }
+    hg.state.trial_bests = bests;
+    assert!(hg.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
+    play_from_lobby(&mut hg, crate::scenario::trials_island_def());
+    settle_island(&mut hg);
+    hg.state.set_play_mode(crate::play_mode::PlayMode::Creative);
+    let aim = |eye: glam::Vec3, at: glam::Vec3| {
+        let d = (at - eye).normalize();
+        ((-d.x).atan2(-d.z), d.y.clamp(-1.0, 1.0).asin())
+    };
+    let gq = hg.state.island.as_ref().unwrap().layout.doorway("grey-quarry").expect("the Grey Quarry doorway").clone();
+    let gq_at = glam::Vec3::new((gq.open_min[0] + gq.open_max[0]) as f32 / 2.0 + 0.5, (GROUND_Y + 3) as f32, (gq.open_min[1] + gq.open_max[1]) as f32 / 2.0 + 0.5);
+    let back = glam::Vec3::from(gq.return_pos) - gq_at;
+    let back = glam::Vec3::new(back.x, 0.0, back.z).normalize();
+    let bloom_eye = gq_at + back * 14.0 + glam::Vec3::new(0.0, 5.0, 0.0);
+    let eye_y = (GROUND_Y + 1) as f32 + 1.62;
+    let shape = hg.state.island.as_ref().unwrap().layout.shape;
+    let isle = -(shape.isle_near() as f32);
+    let v = glam::Vec3::new;
+    // `aerial` frames the whole island from high in the south-east (at Ultra's
+    // reach, so the far isle is not lost in the fog); `aerial-se` is the pose
+    // the first picture set used; `bridge` looks up the Make avenue's far end.
+    let views = [
+        ("landing", v(0.5, eye_y, 0.5), v(0.5, eye_y - 1.5, -30.0), GraphicsPreset::High),
+        ("aerial", v(34.0, 190.0, 58.0), v(0.0, GROUND_Y as f32, isle / 4.0), GraphicsPreset::Ultra),
+        ("aerial-se", v(62.0, 150.0, 62.0), v(0.0, GROUND_Y as f32, -12.0), GraphicsPreset::Ultra),
+        ("bloom", bloom_eye, gq_at, GraphicsPreset::High),
+        ("bridge", v(0.5, eye_y + 3.0, isle + 18.0), v(0.5, eye_y, isle - 6.0), GraphicsPreset::High),
+        ("shore", v(24.0, eye_y + 6.0, shape.island_r() as f32 + 6.0), v(24.0, GROUND_Y as f32, shape.land_r() as f32 - 6.0), GraphicsPreset::High),
+    ];
+    for (name, eye, at, preset) in views {
+        let mut g = GraphicsSettings::from_preset(preset);
+        g.controls_card_seen = true;
+        g.show_debug_hud = false;
+        hg.state.graphics = g;
+        hg.state.sync_graphics_to_engine();
+        let (yaw, pitch) = aim(eye, at);
+        for _ in 0..4 {
+            pose_eye(&mut hg, eye.to_array(), yaw, pitch);
+            hg.frames(30);
+        }
+        settle(&mut hg);
+        pose_eye(&mut hg, eye.to_array(), yaw, pitch);
+        hg.state.renderer.upload_viewmodel_vertices(0, &[]);
+        hg.state.renderer.upload_viewmodel_skin_vertices(0, &[]);
+        let path = format!("{dir}/{name}.png");
+        for _ in 0..2 {
+            hg.state.renderer.render_view_to_png(&path, 0, |_, _| {});
+        }
+        eprintln!("ISLANDSHOT {path}");
+    }
+    let v = hg.state.island.as_ref().unwrap();
+    let cs = crate::chunk::CHUNK_SIZE as i32;
+    let wrong: Vec<_> = v
+        .layout
+        .columns(cs)
+        .into_iter()
+        .flat_map(|(cx, cz)| v.layout.column_cells(cx, cz, cs))
+        .filter(|((x, y, z), b)| hg.state.world.get_block(*x, *y, *z) != *b)
+        .take(8)
+        .map(|((x, y, z), b)| (x, y, z, b, hg.state.world.get_block(x, y, z)))
+        .collect();
+    assert!(wrong.is_empty(), "the island is built as laid out after the tour: {wrong:?}");
 }
