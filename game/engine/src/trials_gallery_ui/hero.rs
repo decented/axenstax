@@ -305,16 +305,9 @@ fn satoshi(ui: &mut Ui, card: &Card) {
         ui.add_space(14.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            let (face, _) = ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::hover());
-            ui.painter()
-                .circle_filled(face.center(), 19.0, brand::LANTERN);
-            ui.painter().text(
-                face.center(),
-                egui::Align2::CENTER_CENTER,
-                "S",
-                egui::FontId::proportional(20.0),
-                brand::DEEP_FRONTIER,
-            );
+            // His own face, framed, as on the briefing and the Steps tip.
+            let (face, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+            crate::hud_ui::satoshi_face::paint_portrait(ui.ctx(), ui.painter(), face);
             ui.add_space(10.0);
             let fill = egui::Color32::from_rgb(36, 50, 56);
             let bubble = egui::Frame::new()
@@ -323,7 +316,7 @@ fn satoshi(ui: &mut Ui, card: &Card) {
                 .corner_radius(egui::CornerRadius::same(14))
                 .inner_margin(egui::Margin::same(14))
                 .show(ui, |ui| {
-                    ui.set_width((w - 38.0 - 10.0 - 30.0).max(120.0));
+                    ui.set_width((w - 36.0 - 10.0 - 30.0).max(120.0));
                     ui.vertical(|ui| {
                         ui.label(
                             egui::RichText::new("Satoshi")
@@ -337,18 +330,15 @@ fn satoshi(ui: &mut Ui, card: &Card) {
                         );
                     });
                 });
-            // The bubble's tail, pointing back at Satoshi.
+            // The bubble's squared tail, pointing back at Satoshi.
             let b = bubble.response.rect;
-            let y = b.min.y + 19.0;
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![
-                    egui::pos2(b.min.x + 1.0, y - 8.0),
-                    egui::pos2(b.min.x + 1.0, y + 8.0),
-                    egui::pos2(b.min.x - 10.0, y),
-                ],
+            crate::hud_ui::satoshi_face::paint_tail(
+                ui.painter(),
+                b.min.x,
+                face.center().y,
                 fill,
-                egui::Stroke::NONE,
-            ));
+                egui::Stroke::new(1.0_f32, brand::BORDER),
+            );
         });
     }
 }
