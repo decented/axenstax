@@ -71,6 +71,11 @@ again** starts the same Trial from the beginning in a fresh place, with the
 raiders, animals and kit all back. **Back to Trials** takes you back to the
 pictures, or to your doorway on the island.
 
+While you play, the box at the top tells you the Trial and the step to do
+now, and Satoshi's note sits just under it until you start. When you finish,
+the game takes a photograph of what you did, such as the finish line or the
+place you brought back. You can see all of them in the **Album**.
+
 Most Trials let you take your time. Try farming, taming a wolf, wiring a
 lamp or bringing a stripped place back to life in **[The Grey Quarry](grey-quarry.md)**.
 Three small Trials need no gear and no fuss: **The Long Table** (lay a

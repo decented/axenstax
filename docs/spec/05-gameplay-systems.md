@@ -3685,7 +3685,8 @@ restoration).
 - **Unlock** `{ on: [PlaceWentGrey], after: ["generator"] }`: `on` and `after`
   were already either-or (`trials_unlock::rule_met` is `after || on`), so no
   any-of form was needed. A pin test records it.
-- **End card**: a flower of the two working petals (life and people; ideas and
+- **End card**: a flower of the two working petals (life and people, drawn as notched
+  petals on a curved stem with two leaves, each labelled under it; ideas and
   time are not built and not drawn, Trials session decision D3) sized by each
   term's share of the recovery (a Shapley split of the rise in target, so the
   shares add to one), one sentence ("mostly
@@ -3948,6 +3949,36 @@ below the edge of a phone once a postcard or the recovery flower appeared.
 - **Short names in the HUD.** The top-centre badge, the start toast ("🎯 Trial: <title> —
   press H for Steps"), the Steps title and the end card use `trial_title`. The badge is
   centred on its measured width (egui pivot) and wraps inside the seat's view.
+- **The top of the view** (`hud_ui/trial_top.rs`, 2026-12-19). One reading order: the
+  minimap (top right), then the trial line (top centre: the badge, or a race's clock; on
+  touch, the line above the controls), then Satoshi's briefing under it. Every piece of
+  that strip notes its rect for the pass, and what comes later is placed below what is
+  already there: the briefing (`hud_ui/brief.rs`) takes the free spot that ends highest in the
+  centre column or the column left of the minimap, never past the middle of the view
+  (the crosshair) and never over the minimap or a touch control; with no free spot it is
+  not drawn (the Steps carry the same words). The nostrich and blimp meters sit under
+  the noted strip. A keyboard briefing that the player closed with the Steps stays
+  closed. The badge (`hud_ui/trial_badge.rs`) reads title and progress ("2 / 4",
+  "Score 12", "5 mined") on one row and the step to do now under it; a timed trial's
+  clock is the number. A race clock reads name, time, then a progress bar with
+  "d / t blocks" and the best. All of them use one panel: deep fill, a shelf-coloured
+  stripe on the left (the trial's shelf colour; races copper), a 1-point border.
+  Satoshi's face is the 16-pixel `entity/satoshi/head_front` tile scaled by a whole
+  number in a copper frame (`hud_ui/satoshi_face.rs`). The Steps panel draws its text as
+  rows (`hud_ui/steps/doc.rs`): a gold diamond for the step to do now, a green tick for
+  a done one, a dot for later, headings in copper, a wrapped line hanging under its own
+  text, Satoshi's tip with his face. `hud_ui::trial_top::tests` checks that nothing
+  overlaps at 1280 x 800, 834 x 1112, 390 x 844 and 844 x 390 for keyboard and touch.
+- **Postcards are framed** (`renderer/postcard_capture.rs`, `postcard::aim`). The capture
+  is always drawn 16:9 with a lens about 15% wider than the player's (so a portrait phone
+  gets a landscape photograph, not a sliver of its view), and a race's finish beacon or a
+  Place trial's first area is the subject: the camera stands a little back and above
+  the player and looks at it (from behind the player when the player stands on it). A
+  subject further than 48 blocks keeps the player's own view. The burst goes up over the
+  subject. Postcards taken before stay as they are.
+- The card is sized to what it holds (measured in a sizing pass), not to the screen, and
+  centred in the safe view; a race card shows the time large, a "New best" or "First time"
+  flag, the best and the rival line under it, with the trial's shelf emblem by its name.
 - Hold the same 16:9 picture area while the postcard develops and when the picture arrives.
   A capture failure leaves the result usable without a picture. Short wide screens put the
   picture beside the result. Portrait screens put it above. On a seat with less than 144

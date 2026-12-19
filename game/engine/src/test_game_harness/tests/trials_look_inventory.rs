@@ -193,9 +193,21 @@ fn cards_part(out: &str) {
 }
 
 fn album_part(out: &str) {
-    let (bests, cards) = fixture();
+    let (bests, fixture_cards) = fixture();
+    // Real postcards when the trial part has just taken some (it runs first), so the
+    // album is judged on photographs the game made; the drawn fixtures otherwise.
+    // The newest real one for each trial (earlier runs leave more in the lane's
+    // profile), and the drawn fixtures for trials with none.
+    let mut cards: Vec<crate::postcard::Postcard> = Vec::new();
+    for c in crate::postcard::load_all() {
+        if !cards.iter().any(|k| k.token == c.token) {
+            cards.push(c);
+        }
+    }
+    let real: Vec<String> = cards.iter().map(|c| c.token.clone()).collect();
+    cards.extend(fixture_cards.into_iter().filter(|c| !real.contains(&c.token)));
     let d = sub(out, "album");
-    for (name, (w, h)) in [("desktop", DESKTOP), ("phone", PHONE)] {
+    for (name, (w, h)) in [("desktop", DESKTOP), ("tablet", TABLET), ("phone", PHONE)] {
         let mut r = new_renderer(w, h);
         let mut menu = gallery_menu(&bests, &cards);
         menu.trials_gallery.open_album();
@@ -274,10 +286,13 @@ fn start_states(hg: &mut HeadlessGame, d: &str, label: &str, token: &str) {
     hg.state.show_objective = false;
     hg.state.satoshi_brief = None;
     hud_png(hg, &format!("{d}/{label}-{token}-1-badge.png"));
+    // As a trial starts: Steps open with Satoshi's introduction (inside Steps with a
+    // keyboard; on touch the card sits under the trial line), then Steps closed while
+    // the introduction is still live (a keyboard player has read it, so no card).
+    briefing(hg, token);
     hg.state.show_objective = true;
     hud_png(hg, &format!("{d}/{label}-{token}-2-steps.png"));
     hg.state.show_objective = false;
-    briefing(hg, token);
     hud_png(hg, &format!("{d}/{label}-{token}-3-briefing.png"));
     hg.state.satoshi_brief = None;
 }
@@ -286,7 +301,20 @@ fn trial_part(out: &str) {
     let (bests, _) = fixture();
     let dh = sub(out, "hud");
     let de = sub(out, "end");
-    for (label, size) in [("desktop", DESKTOP), ("phone", PHONE)] {
+    // Both input paths: a keyboard (or pad) and touch, which lays the top of the
+    // screen out round its controls.
+    let configs: Vec<(&str, (u32, u32), bool)> = match std::env::var("TRIALS_LOOK_TOUCH").as_deref() {
+        Ok("only") => vec![("tablet-touch", TABLET, true), ("phone-touch", PHONE, true)],
+        _ => vec![
+            ("desktop", DESKTOP, false),
+            ("tablet", TABLET, false),
+            ("phone", PHONE, false),
+            ("tablet-touch", TABLET, true),
+            ("phone-touch", PHONE, true),
+        ],
+    };
+    for (label, size, touch) in configs {
+        crate::touch_input::set_touch_device(touch);
         let mut hg = boot(&format!("trials-look-{label}"), size);
         hg.state.trial_bests = bests.clone();
 
@@ -347,6 +375,7 @@ fn trial_part(out: &str) {
         hg.state.scenario.as_mut().unwrap().complete_place(0, &probe);
         end_png(&mut hg, &format!("{de}/{label}-grey-quarry-end.png"));
     }
+    crate::touch_input::set_touch_device(false);
 }
 
 // ---------------------------------------------------------------------------
@@ -610,11 +639,12 @@ fn game_harness_trials_look_inventory() {
     if want("cards") {
         cards_part(&out);
     }
-    if want("album") {
-        album_part(&out);
-    }
+    // The trial part first: its postcards are the album's photographs.
     if want("trial") {
         trial_part(&out);
+    }
+    if want("album") {
+        album_part(&out);
     }
     if want("island") {
         island_part(&out);
