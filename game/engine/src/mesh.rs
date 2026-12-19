@@ -762,8 +762,12 @@ fn emit_non_solid_blocks(
                         emit_cuboid(mn, mx, tex, &uvs, light_f, sky_f, vertices, indices);
                     }
                     // The Wind Turbine's rotor: a cut-out picture on quads in the
-                    // cutout bucket, so the sky shows between the blades.
-                    if shape == crate::block_shape::BlockShape::Turbine {
+                    // cutout bucket, so the sky shows between the blades. Under a
+                    // solid block (a roofed turbine, which turns nothing) the
+                    // rotor would stand through it, so it is not drawn.
+                    if shape == crate::block_shape::BlockShape::Turbine
+                        && crate::turbine_shape::rotor_shows(world.get_block(wx, wy + 1, wz), registry)
+                    {
                         emit_turbine_rotor(
                             [obx, oby, obz],
                             crate::meta::facing(m),

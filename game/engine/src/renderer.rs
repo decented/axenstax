@@ -4786,12 +4786,9 @@ fn render_world_viewport(
     show_crosshair: bool,
 ) -> DrawStats {
     let mut stats = DrawStats::default();
-    // Chunk AABB from its (cx, cy, cz) key: 16-block cube at the chunk origin.
-    let cs = crate::chunk::CHUNK_SIZE as f32;
-    let chunk_aabb = |cx: i32, cy: i32, cz: i32| -> (glam::Vec3, glam::Vec3) {
-        let min = glam::Vec3::new(cx as f32 * cs, cy as f32 * cs, cz as f32 * cs);
-        (min, min + glam::Vec3::splat(cs))
-    };
+    // Chunk AABB from its (cx, cy, cz) key: the 16-block cube at the chunk
+    // origin, padded for meshes that stand out of their cell (a turbine's rotor).
+    let chunk_aabb = crate::camera::chunk_cull_box;
 
     // A chunk is drawn only if it is within the draw range of this viewport's
     // camera (final review fix 3: columns past the fog's end cost the GPU for

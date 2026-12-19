@@ -779,6 +779,21 @@ pub fn column_in_round_range_wide(dx: i64, dz: i64, radius: i32) -> bool {
 /// ([`column_in_round_range`]), so the square's corners — which the circular
 /// fog already hides — are skipped. Pure + tested; the renderer asks it of
 /// every chunk-keyed draw loop beside the frustum test.
+/// How far a chunk's culling box reaches past its own 16 x 16 x 16 cube, in
+/// blocks: some meshes stand out of their cell (a Wind Turbine's rotor rises
+/// about 0.7 of a block above it and a few pixels past its sides), and a box of
+/// exactly the cube culls them at the screen's edge when they hang into the
+/// next chunk (review 2, N8).
+pub const CHUNK_CULL_PAD: f32 = 1.0;
+
+/// A chunk's culling box, `(min, max)` in world space: its cube, grown by
+/// [`CHUNK_CULL_PAD`] on every side.
+pub fn chunk_cull_box(cx: i32, cy: i32, cz: i32) -> (Vec3, Vec3) {
+    let cs = crate::chunk::CHUNK_SIZE as f32;
+    let min = Vec3::new(cx as f32 * cs, cy as f32 * cs, cz as f32 * cs);
+    (min - Vec3::splat(CHUNK_CULL_PAD), min + Vec3::splat(cs + CHUNK_CULL_PAD))
+}
+
 pub fn chunk_in_draw_range(eye: Vec3, cx: i32, cz: i32, max_cols: i32) -> bool {
     let cs = crate::chunk::CHUNK_SIZE as i32;
     let (ex, ez) = (

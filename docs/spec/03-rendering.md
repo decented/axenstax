@@ -704,7 +704,11 @@ atlas keeps it as four 16 x 16 quarters with layers of their own,
 back with it (eight quads, 32 vertices a turbine), leaving out the picture's
 3-texel clear margin, in the chunk's cutout bucket: the real sky shows between
 the blades, it depth tests like any cut-out, and from behind a player sees the
-rotor's mirror image. The blades are rasterised by coverage (a pixel is blade
+rotor's mirror image. Under a solid block the rotor is not drawn
+(`turbine_shape::rotor_shows`): it would stand through that block, and a roofed
+turbine turns nothing anyway. A chunk's culling box reaches one block past its
+16-block cube (`camera::chunk_cull_box`, `CHUNK_CULL_PAD`), so a rotor hanging
+over a chunk's top or side is not culled while it is on screen. The blades are rasterised by coverage (a pixel is blade
 when half of it is) with a spine down each blade made 4-connected, so a blade
 never breaks into pixels that touch only at a corner: each has a straight
 leading edge, a broad root, a pale-steel trailing edge and one unbroken red tip,

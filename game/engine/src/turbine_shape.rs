@@ -21,7 +21,10 @@
 //! sides (a turbine set by a command or a test with meta 0) faces south.
 //!
 //! The block still collides and is clicked as a whole cell (`collision_aabbs`
-//! gives the full cube), so it stands, stacks and is broken as before.
+//! gives the full cube), so it stands, stacks and is broken as before. Under a
+//! solid block the rotor is not drawn ([`rotor_shows`]); a chunk's culling box
+//! reaches a block past its cube (`camera::chunk_cull_box`), so a rotor hanging
+//! over a chunk's edge is not culled at the screen's edge.
 
 use crate::block_shape::Aabb;
 use crate::meta::Facing;
@@ -79,6 +82,14 @@ pub fn rotor_layers(id: crate::block::BlockId) -> [u32; 4] {
     } else {
         crate::block::TEX_TURBINE_ROTOR
     }
+}
+
+/// Whether a turbine with `above` in the cell over it draws its rotor. The rotor
+/// stands about 0.7 of a block above its cell, so under a solid block it would
+/// pass through it: a roofed turbine (which the wind cannot reach, and which
+/// turns nothing, `power::windmill_is_exposed`) shows its mast and nacelle only.
+pub fn rotor_shows(above: crate::block::BlockId, registry: &crate::block::BlockRegistry) -> bool {
+    !registry.is_solid(above)
 }
 
 /// The way the rotor looks (`out`, toward the player who placed it) and the
@@ -350,5 +361,44 @@ mod tests {
         let all: std::collections::BTreeSet<u32> =
             block::TEX_TURBINE_ROTOR.iter().chain(&block::TEX_TURBINE_ROTOR_TURNING).copied().collect();
         assert_eq!(all.len(), 8, "eight layers of their own");
+    }
+    /// A rotor over a chunk's edge stays inside its chunk's culling box, so it
+    /// is never culled while it is on screen (review 2, N8).
+    #[test]
+    fn a_rotor_at_a_chunks_edge_is_inside_its_culling_box() {
+        let cs = crate::chunk::CHUNK_SIZE as i32;
+        for f in SIDES {
+            for cell in [[0, 0, 0], [cs - 1, cs - 1, cs - 1], [0, cs - 1, cs - 1], [cs - 1, cs - 1, 0]] {
+                let (min, max) = crate::camera::chunk_cull_box(0, 0, 0);
+                for q in rotor_quads(f) {
+                    for c in q.corners {
+                        let p = Vec3::from(c) + Vec3::new(cell[0] as f32, cell[1] as f32, cell[2] as f32);
+                        assert!(p.cmpge(min).all() && p.cmple(max).all(), "{f:?} at {cell:?}: {p:?} outside {min:?}..{max:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The rotor stands above its cell; under a solid block it is not drawn,
+    /// so no blade passes through the block (review 2, N8).
+    #[test]
+    fn a_roofed_turbine_draws_no_rotor_through_the_block_above() {
+        use crate::block::{self, BlockRegistry};
+        let top = rotor_quads(Facing::North).iter().flat_map(|q| q.corners).map(|c| c[1]).fold(0.0_f32, f32::max);
+        assert!(top > 1.0, "the rotor stands above its cell ({top})");
+        let registry = BlockRegistry::new();
+        let rotor = |m: &crate::mesh::ChunkMeshes| {
+            let layers = rotor_layers(block::WINDMILL);
+            m.cutout.vertices.iter().filter(|v| v.tex_layer & crate::mesh::CUTOUT_FLAG != 0 && layers.contains(&(v.tex_layer & 0xffff))).count()
+        };
+        let mut world = crate::world::World::new();
+        world.set_block(5, 5, 5, block::WINDMILL);
+        let open = crate::mesh::build_chunk_meshes(0, 0, 0, &world, &registry);
+        assert_eq!(rotor(&open), 32, "in the open the rotor is drawn");
+        world.set_block(5, 6, 5, block::STONE);
+        let roofed = crate::mesh::build_chunk_meshes(0, 0, 0, &world, &registry);
+        assert_eq!(rotor(&roofed), 0, "under stone the rotor is not drawn");
+        assert!(rotor_shows(block::TORCH, &registry), "a torch on top lets the rotor show");
     }
 }
