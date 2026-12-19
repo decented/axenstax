@@ -60,8 +60,7 @@ pub fn token_for_race(race_id: &str) -> Option<&'static str> {
 /// The token of the bundled challenge whose display name is `display`, read
 /// from the challenge listing (the name the scenario runs under).
 pub fn token_for_challenge(display: &str) -> Option<&'static str> {
-    let listing = crate::scenario::challenge_listing();
-    let token = listing.iter().find(|(_, d)| d == display).map(|(t, _)| *t)?;
+    let token = crate::scenario::challenge_token(display)?;
     TRIAL_ORDER.iter().find_map(|(_, r)| match r {
         TrialRef::Challenge(t) if *t == token => Some(*t),
         _ => None,

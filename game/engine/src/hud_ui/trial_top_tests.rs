@@ -154,3 +154,20 @@ fn the_trial_text_has_every_glyph_it_draws() {
         }
     }
 }
+
+/// The shelf colour is read every frame for every seat while a trial runs, and
+/// again by the end card: it must never parse the bundled scenarios again
+/// (review 2, N2). The listing is parsed once for the whole process.
+#[test]
+fn the_shelf_colour_never_parses_the_scenarios_again() {
+    let (_, display) = scenario::challenge_listing()
+        .into_iter()
+        .find(|(_, d)| crate::postcard::token_for_challenge(d).is_some())
+        .expect("a bundled challenge on a shelf");
+    for _ in 0..200 {
+        let _ = super::accent_for(&display);
+        let _ = crate::postcard::token_for_challenge(&display);
+    }
+    assert_eq!(scenario::LISTING_BUILDS.load(std::sync::atomic::Ordering::Relaxed), 1, "parsed once");
+    assert_ne!(super::accent_for(&display), crate::brand::LANTERN, "a bundled trial has its shelf colour");
+}

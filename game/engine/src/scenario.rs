@@ -1370,7 +1370,26 @@ pub const EXPLORER_CHALLENGES: &[(&str, &[u8])] = &[
 /// discoverable list behind `/scenario list` (and what the Phase-6 board will
 /// render). The start-name is the exact token `named_builtin_def` accepts, so
 /// `/scenario <start-name>` launches it.
+///
+/// Parsed once and kept: the trial HUD, the end card and the J board ask for it
+/// on every frame (review 2, N2), and the bundled JSON never changes.
 pub fn challenge_listing() -> Vec<(&'static str, String)> {
+    challenge_listing_ref().to_vec()
+}
+
+/// [`challenge_listing`], borrowed: no copy.
+pub(crate) fn challenge_listing_ref() -> &'static [(&'static str, String)] {
+    static LISTING: std::sync::OnceLock<Vec<(&'static str, String)>> = std::sync::OnceLock::new();
+    LISTING.get_or_init(build_challenge_listing)
+}
+
+/// How many times the listing has been parsed (tests: once per process).
+#[cfg(test)]
+pub(crate) static LISTING_BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn build_challenge_listing() -> Vec<(&'static str, String)> {
+    #[cfg(test)]
+    LISTING_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut out = vec![(
         "onboarding",
         load_scenario_def(ONBOARDING_JSON)
@@ -1659,6 +1678,12 @@ struct ChallengeText {
     tasks: std::sync::OnceLock<Option<TaskList>>,
 }
 
+/// The token of the bundled challenge that runs under `display`, from the
+/// kept index (no parse).
+pub(crate) fn challenge_token(display: &str) -> Option<&'static str> {
+    challenge_text(display).map(|t| t.token)
+}
+
 fn challenge_text(display: &str) -> Option<&'static ChallengeText> {
     use std::collections::HashMap;
     use std::sync::OnceLock;
@@ -1666,9 +1691,9 @@ fn challenge_text(display: &str) -> Option<&'static ChallengeText> {
     static INDEX: OnceLock<HashMap<String, ChallengeText>> = OnceLock::new();
     INDEX.get_or_init(|| {
         let mut index = HashMap::new();
-        for (token, name) in challenge_listing() {
+        for &(token, ref name) in challenge_listing_ref() {
             // Keep the first match, as in the ordered listing.
-            index.entry(name).or_insert_with(|| ChallengeText { token, tasks: OnceLock::new() });
+            index.entry(name.clone()).or_insert_with(|| ChallengeText { token, tasks: OnceLock::new() });
         }
         index
     }).get(display)
