@@ -1,0 +1,257 @@
+{
+  "kind": "Challenge",
+  "display_name": "Catch the Wind \u2014 lift a wind turbine above the treetops and light the lamp below",
+  "card_art": [
+    {
+      "block": "grass",
+      "at": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "block": "grass",
+      "at": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "block": "oak_log",
+      "at": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "block": "oak_log",
+      "at": [
+        0,
+        2,
+        0
+      ]
+    },
+    {
+      "block": "oak_leaves",
+      "at": [
+        0,
+        3,
+        0
+      ]
+    },
+    {
+      "block": "windmill",
+      "at": [
+        0,
+        4,
+        0
+      ]
+    },
+    {
+      "block": "lamp",
+      "at": [
+        1,
+        1,
+        0
+      ]
+    }
+  ],
+  "unlock": {
+    "on": [
+      {
+        "SourceTurned": {
+          "kind": "Windmill"
+        }
+      }
+    ],
+    "after": [
+      "generator"
+    ],
+    "hint": "Something about where the wind blows\u2026"
+  },
+  "kit": [
+    {
+      "name": "windmill",
+      "count": 1
+    },
+    {
+      "name": "cable",
+      "count": 32
+    },
+    {
+      "name": "cobblestone",
+      "count": 64
+    }
+  ],
+  "objective": {
+    "Sequence": {
+      "steps": [
+        {
+          "Action": {
+            "event": {
+              "PlaceBlock": {
+                "block": 318
+              }
+            },
+            "count": 1
+          }
+        },
+        {
+          "Action": {
+            "event": {
+              "SourceTurned": {
+                "kind": "Windmill"
+              }
+            },
+            "count": 1
+          }
+        },
+        {
+          "Action": {
+            "event": "PowerDevice",
+            "count": 1
+          }
+        }
+      ]
+    }
+  },
+  "game_mode": "creative",
+  "time_lock": "day",
+  "weather_lock": "clear",
+  "world_type": "flat",
+  "mobs_enabled": false,
+  "arena": {
+    "fills": [
+      {
+        "from": [
+          -10,
+          6,
+          -10
+        ],
+        "to": [
+          10,
+          7,
+          10
+        ],
+        "block": "oak_leaves"
+      },
+      {
+        "from": [
+          -8,
+          0,
+          -8
+        ],
+        "to": [
+          -8,
+          5,
+          -8
+        ],
+        "block": "oak_log"
+      },
+      {
+        "from": [
+          -8,
+          0,
+          0
+        ],
+        "to": [
+          -8,
+          5,
+          0
+        ],
+        "block": "oak_log"
+      },
+      {
+        "from": [
+          -8,
+          0,
+          8
+        ],
+        "to": [
+          -8,
+          5,
+          8
+        ],
+        "block": "oak_log"
+      },
+      {
+        "from": [
+          0,
+          0,
+          -8
+        ],
+        "to": [
+          0,
+          5,
+          -8
+        ],
+        "block": "oak_log"
+      },
+      {
+        "from": [
+          0,
+          0,
+          8
+        ],
+        "to": [
+          0,
+          5,
+          8
+        ],
+        "block": "oak_log"
+      },
+      {
+        "from": [
+          8,
+          0,
+          -8
+        ],
+        "to": [
+          8,
+          5,
+          -8
+        ],
+        "block": "oak_log"
+      },
+      {
+        "from": [
+          8,
+          0,
+          0
+        ],
+        "to": [
+          8,
+          5,
+          0
+        ],
+        "block": "oak_log"
+      },
+      {
+        "from": [
+          8,
+          0,
+          8
+        ],
+        "to": [
+          8,
+          5,
+          8
+        ],
+        "block": "oak_log"
+      }
+    ],
+    "blocks": [
+      {
+        "at": [
+          6,
+          0,
+          0
+        ],
+        "block": "electric_lamp"
+      }
+    ]
+  }
+}

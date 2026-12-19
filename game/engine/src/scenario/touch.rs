@@ -137,6 +137,26 @@ pub(crate) fn trial_satoshi_touch(token: &str) -> (&'static str, &'static str) {
             "Can you make a block creature bounce? Choose a block on the hotbar, then open Rig Studio in Steps.",
             "Select a block on the hotbar. In Steps, tap Rig Studio. Tap a part like Head, choose Bounce, then tap Spawn.",
         ),
+        "stand-back" => (
+            "You don't always have to lay every block. Set the Plan down, step back, and let it raise itself.",
+            "Select the Plan, aim at flat ground and tap Place. Choose Place in world, then tap Build and choose Build it automatically. Then wait.",
+        ),
+        "mill-yard" => (
+            "A mill that works while you watch. Give it power and a grove, and it turns a tree into planks all by itself.",
+            "Select the Sawmill, aim at the top of the hopper and tap Place. Put the lever on the post beside it, aim at the lever and tap Place. Wait.",
+        ),
+        "stone-mill" => (
+            "Rock that makes more rock! Sit a mill on the bare stone, give it a chest and some power, and count.",
+            "Select the Stone Mill, aim at the bare stone and tap Place. Place the chest on top of it and the lever beside it, then tap Place on the lever.",
+        ),
+        "bloomery" => (
+            "A Bloomery is a furnace that minds itself. Fuel above, a chest below, a Stone Mill near, and out comes iron.",
+            "Place the Stone Mill on the bare stone, then the Bloomery on the hopper. Put a chest on top, tap Place on it and add the coal. Switch on the lever.",
+        ),
+        "wind-turbine" => (
+            "Down here the trees swallow the wind. Up there it never stops. Get your wind turbine above the leaves.",
+            "Double-tap Jump to fly. Place the wind turbine on top of the leaves with open sky above, then lay cable down to the lamp with Place.",
+        ),
         "sprint" => (
             "Sixty blocks to the bright beacon. See if you can keep it straight ahead.",
             "Drag to face the beacon. Push the stick forwards to the edge of the ring to sprint.",

@@ -23,6 +23,8 @@ use crate::item::MaterialId;
 mod touch;
 #[cfg(test)]
 mod content_tests;
+#[cfg(test)]
+mod machine_trials_tests;
 pub(crate) use touch::{face_touch_focus, trial_satoshi_touch, trial_satoshi_touch_for_display};
 
 /// Which built-in challenge a def describes. Defs are *data*, but the kind tags
@@ -232,6 +234,45 @@ pub enum ChallengeEvent {
     /// The player placed a Commons Stone (living-world spec §4). Fired locally
     /// on placement from `game_loop.rs`.
     ClaimCommons,
+    /// A Plan's auto-build ("Build it automatically") finished: its last cell
+    /// was stamped and the build completed. Recorded as a machine fact in the
+    /// machine phase (`sim_machines`) and fired by the local client's drain
+    /// (`machine_client::apply_machine_batch`), so a standalone game and a
+    /// lending host fire it; a dedicated server and a joined seat fire nothing.
+    /// A Great Work's stage is not a Plan build and fires nothing.
+    PlanBuilt,
+    /// A Works machine committed a beat's output into its chest (Tier 3 §5):
+    /// a Sawmill's planks, a Stone Mill's cobblestone, a Bloomery's ingot. Same
+    /// path as [`ChallengeEvent::PlanBuilt`]. `kind` is a required filter.
+    WorksOutput { kind: WorksMachine },
+}
+
+/// Which Works machine committed an output, for [`ChallengeEvent::WorksOutput`].
+/// Its own enum, like [`TurningSource`]: only the three machines that put an
+/// item in a chest, so a trial cannot author a filter (a Gas Works, which makes
+/// no item) that gameplay could never fire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorksMachine {
+    /// Planks from a felled tree (Tier 3 §5.2).
+    Sawmill,
+    /// Cobblestone from natural stone (Tier 3 §5.3).
+    StoneMill,
+    /// An iron ingot (Tier 3 §5.4).
+    Bloomery,
+}
+
+impl WorksMachine {
+    /// The machine for a Works record kind (`places::works`), `None` for a kind
+    /// that puts no item in a chest.
+    pub fn from_kind(kind: u8) -> Option<Self> {
+        use crate::places::works::{BLOOMERY_KIND, SAWMILL_KIND, STONE_MILL_KIND};
+        match kind {
+            SAWMILL_KIND => Some(Self::Sawmill),
+            STONE_MILL_KIND => Some(Self::StoneMill),
+            BLOOMERY_KIND => Some(Self::Bloomery),
+            _ => None,
+        }
+    }
 }
 
 /// Which self-driving power source turned, for [`ChallengeEvent::SourceTurned`].
@@ -282,6 +323,8 @@ enum ChallengeEventWire {
     PlaceWentGrey,
     HoldFeast,
     ClaimCommons,
+    PlanBuilt,
+    WorksOutput { kind: WorksMachine },
 }
 
 impl Serialize for ChallengeEvent {
@@ -318,6 +361,7 @@ impl ChallengeEvent {
                 pat.is_none() || pat == got
             }
             (SourceTurned { kind: a }, SourceTurned { kind: b }) => a == b,
+            (WorksOutput { kind: a }, WorksOutput { kind: b }) => a == b,
             (CraftItem { item: pat }, CraftItem { item: got }) => pat.is_none() || pat == got,
             (CookAtCampfire, CookAtCampfire)
             | (TameMob, TameMob)
@@ -340,7 +384,8 @@ impl ChallengeEvent {
             | (SpawnRig, SpawnRig)
             | (PlaceWentGrey, PlaceWentGrey)
             | (HoldFeast, HoldFeast)
-            | (ClaimCommons, ClaimCommons) => true,
+            | (ClaimCommons, ClaimCommons)
+            | (PlanBuilt, PlanBuilt) => true,
             _ => false,
         }
     }
@@ -1166,6 +1211,13 @@ pub const EXPLORER_CHALLENGES: &[(&str, &[u8])] = &[
     // Living world S4 (2026-11-08) — act two: the first place trial. A stripped
     // quarry, a bloom probe over it, and the player's own way of bringing it back.
     ("grey-quarry", include_bytes!("../assets/scenarios/explorer-grey-quarry.json")),
+    // The machine trials (Trials audit P1-8): auto-build, the Works machines and
+    // the wind turbine, each a fast way into one feature.
+    ("stand-back", include_bytes!("../assets/scenarios/explorer-stand-back.json")),
+    ("mill-yard", include_bytes!("../assets/scenarios/explorer-mill-yard.json")),
+    ("stone-mill", include_bytes!("../assets/scenarios/explorer-stone-mill.json")),
+    ("bloomery", include_bytes!("../assets/scenarios/explorer-bloomery.json")),
+    ("wind-turbine", include_bytes!("../assets/scenarios/explorer-wind-turbine.json")),
 ];
 
 /// `(start-name, display-name)` pairs for the feature-coverage challenges — the
@@ -1245,6 +1297,14 @@ pub fn event_task_label(event: &ChallengeEvent, count: u32) -> String {
         ChallengeEvent::PlaceWentGrey => "Let a place go grey".to_string(),
         ChallengeEvent::HoldFeast => "Hold a feast".to_string(),
         ChallengeEvent::ClaimCommons => "Declare a Commons".to_string(),
+        ChallengeEvent::PlanBuilt => "Let the Plan build itself".to_string(),
+        ChallengeEvent::WorksOutput { kind } => match kind {
+            WorksMachine::Sawmill => "Let the Sawmill fill its chest with planks".to_string(),
+            WorksMachine::StoneMill => {
+                if n == 1 { "Let the Stone Mill make cobblestone".to_string() } else { format!("Let the Stone Mill make {n} cobblestone") }
+            }
+            WorksMachine::Bloomery => "Let the Bloomery make an iron ingot".to_string(),
+        },
     }
 }
 
@@ -1419,6 +1479,11 @@ pub fn trial_task_labels(token: &str) -> &'static [&'static str] {
         "fresh-coat" => &["Paint the mannequin, then pin it on to wear it"],
         "bouncer" => &["Build a rig, give it the Bounce clip, and spawn it"],
         "grey-quarry" => &["Bring the quarry back to life"],
+        "stand-back" => &["Set down the Plan, choose to build it automatically, and watch"],
+        "mill-yard" => &["Put the Sawmill on the hopper", "Switch on its lever and wait for planks"],
+        "stone-mill" => &["Put the Stone Mill on the bare rock", "Add a chest on top and a lever, then collect 3 cobblestone"],
+        "bloomery" => &["Put the Stone Mill on the bare rock", "Put the Bloomery on the hopper", "Add a chest of coal on top, switch it on, and wait for iron"],
+        "wind-turbine" => &["Place your wind turbine", "Get it turning above the treetops", "Run cable down and light the lamp"],
         _ => &[],
     }
 }
@@ -1640,6 +1705,26 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
             "It was alive once. What lives in places like this?",
             "Somebody took everything this place had. Look around: there is stone, a little soil, a spring behind a wall, and a meadow with animals just outside. The words in the corner tell you how the place is doing, and they change as it does. Take your time. Some things grow slowly, and some places wake faster than you would think.",
         ),
+        "stand-back" => (
+            "Set down a Plan, pick 'Build it automatically', and watch a hut go up on its own.",
+            "You've got a PLAN in your bag: a blueprint of a little hut. Hold it and RIGHT-CLICK the ground to set it down; a see-through outline shows where the hut will stand. When it asks how you'd like to build, choose BUILD IT AUTOMATICALLY. Now stand back: the hut builds itself a few blocks at a time, and a plaque goes up when it is finished. In Creative you need no blocks of your own. (To place every block yourself instead, try Follow the Plan.)",
+        ),
+        "mill-yard" => (
+            "Put a Sawmill to work: it fells a tree and fills the chest below with planks.",
+            "A Sawmill needs three things: power, a chest below it, and a grove (at least four trees or saplings of one kind within six blocks). Here a chest is sunk in the ground under the hopper in the middle of the yard, and four oak trees stand round it. Hold the Sawmill and RIGHT-CLICK the top of the hopper to set it there: the mill fills the chest under the hopper. Put the lever on the stone post beside it and RIGHT-CLICK the lever to switch it on. Then wait: about every 30 seconds the mill fells the nearest tree, turns each log into four planks and plants a sapling where the tree stood. Open the chest to see your planks.",
+        ),
+        "stone-mill" => (
+            "Set a Stone Mill on bare rock and watch a chest fill with cobblestone.",
+            "A Stone Mill makes cobblestone out of the natural rock it stands on, without using the rock up. Hold the Stone Mill and RIGHT-CLICK the bare stone patch beside you: it only goes on natural stone. Put the chest on top of the mill (that is where the cobblestone goes) and the lever on the stone next to it, then RIGHT-CLICK the lever to switch it on. Every five seconds a cobblestone drops into the chest. Three finishes the trial.",
+        ),
+        "bloomery" => (
+            "Set up a Bloomery near a Stone Mill, give it coal and power, and let it make iron.",
+            "A Bloomery makes iron ingots by itself once it has what it needs. First, a Stone Mill close by (within 16 blocks): put yours on the bare stone patch. It doesn't even need power. Next, RIGHT-CLICK the top of the hopper to set the Bloomery there; its iron drops into the chest sunk under the hopper. Then put the chest from your bag on top of the Bloomery, open it and put your coal inside: that is its fuel. Last, put the lever on the stone post beside the Bloomery and switch it on. About twenty seconds later an iron ingot drops into the chest below.",
+        ),
+        "wind-turbine" => (
+            "Find where the wind blows: lift a wind turbine above the treetops and light the lamp below.",
+            "You're in a tall wood on a clear day with no storm to help. Under the leaves no wind gets through, so a wind turbine down there won't turn. The wind is stronger the higher you go, and a turbine needs open sky above its blades and room beside them. So go up: fly, or stack your cobblestone up through the leaves, and set the wind turbine on top of the treetops with nothing above it. Once it is turning, run cable from it back down to the lamp under the trees. When the power reaches the lamp, it lights. (Out in the open, past the edge of the wood, a turbine on the ground turns most of the time but can stop in a lull. Above the treetops it never stops.)",
+        ),
         _ => ("", ""),
     }
 }
@@ -1820,6 +1905,26 @@ pub fn trial_satoshi(name: &str) -> (&'static str, &'static str) {
         "grey-quarry" => (
             "Somebody took everything this place had and walked away. It's still here, though. Let's see if it remembers how to be alive.",
             "Plant trees and crops, bring water and animals, and share a meal. Keep going: it wakes up a little at a time.",
+        ),
+        "stand-back" => (
+            "You don't always have to lay every block. Set the Plan down, step back, and let it raise itself.",
+            "When it asks how to build, choose 'Build it automatically'. Then wait: the hut goes up a few blocks at a time.",
+        ),
+        "mill-yard" => (
+            "A mill that works while you watch. Give it power and a grove, and it turns a tree into planks all by itself.",
+            "Sawmill on the hopper, lever on the post beside it, lever on. Then give it about thirty seconds.",
+        ),
+        "stone-mill" => (
+            "Rock that makes more rock! Sit a mill on the bare stone, give it a chest and some power, and count.",
+            "Mill on the bare stone, chest on top of the mill, lever beside it and switched on. One cobblestone every five seconds.",
+        ),
+        "bloomery" => (
+            "A Bloomery is a furnace that minds itself. Fuel above, a chest below, a Stone Mill near, and out comes iron.",
+            "Stone Mill first, then the Bloomery on the hopper, coal in a chest on top, lever on. About twenty seconds to an ingot.",
+        ),
+        "wind-turbine" => (
+            "Down here the trees swallow the wind. Up there it never stops. Get your wind turbine above the leaves.",
+            "Nothing may sit above the turbine's blades. Above the treetops it turns, then cable it down to the lamp.",
         ),
         _ => ("", ""),
     }
@@ -2759,7 +2864,7 @@ mod tests {
         // The four unit-variant events added with the wave. Cheap, but it pins
         // that `matches` didn't collapse any two of them into one arm.
         use ChallengeEvent::*;
-        let unit = [CompleteBuildGuide, SaveSkin, SpawnRig, PlaceWentGrey, HoldFeast, ClaimCommons];
+        let unit = [CompleteBuildGuide, SaveSkin, SpawnRig, PlaceWentGrey, HoldFeast, ClaimCommons, PlanBuilt];
         for want in unit {
             for got in unit {
                 assert_eq!(

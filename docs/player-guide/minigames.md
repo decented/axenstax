@@ -71,6 +71,15 @@ Feast Table and share bread with the villagers), **The Bookbinder** (bind a
 Book and make a Book and Quill; nothing has to be written) and **Common
 Ground** (set a Commons Stone and build on it). Each one starts on a flat,
 plain world so the ground is the same every time.
+
+Machines that work while you watch have Trials of their own. **Stand Back**:
+set down a Plan, choose **Build it automatically** and watch a hut go up.
+**The Mill Yard**: put a Sawmill on the hopper, switch it on, and about 30
+seconds later it fells a tree into planks. **The Stone Mill** and **The
+Bloomery** come after it: cobblestone from bare rock, then iron from a little
+furnace fed with coal. **Catch the Wind** shows where the wind is: under the
+trees a wind turbine stays still, and above the treetops it turns. Then run
+cable down to light the lamp.
 Look in the clock corner for timed races. In a world, **J** opens the
 **Trials** list, the same as the gallery. The **[Site Board](site-board.md)** is a separate block
 you can craft and place.

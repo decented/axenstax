@@ -201,8 +201,11 @@ fn commit(world: &mut World, staged: Staged) {
     world.insert_chest(staged.dest, staged.chest);
 }
 
-/// One machine step's work for the Works blocks.
-pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>) {
+/// One machine step's work for the Works blocks. Returns the record kind of every machine whose beat
+/// committed an item output this step, in cell order (the Trials' `WorksOutput` facts; a Gas Works's
+/// charge makes no item and is not listed). Nothing reads it for the world's own rules.
+pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>) -> Vec<u8> {
+    let mut committed = Vec::new();
     works::sweep(world);
     // Tier 3 S6a (decision 4 b) — the plaque bindings' and rows' sweep, in the same place and manner.
     crate::plan_keep::sweep(world);
@@ -219,7 +222,9 @@ pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>
             continue;
         }
         if kind == BLOOMERY_KIND {
-            bloomery_step(world, &mut memo, cell, timer, tick_counter);
+            if bloomery_step(world, &mut memo, cell, timer, tick_counter) {
+                committed.push(kind);
+            }
             continue;
         }
         if kind == GAS_WORKS_KIND {
@@ -233,13 +238,17 @@ pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>
         if timer < period {
             continue;
         }
-        match kind {
+        let made = match kind {
             SAWMILL_KIND => sawmill_beat(world, cell, tick_counter, changes),
             STONE_MILL_KIND => stone_mill_beat(world, cell, tick_counter),
-            _ => {}
+            _ => false,
+        };
+        if made {
+            committed.push(kind);
         }
     }
     world.bloomery_feed = memo;
+    committed
 }
 
 /// The one item a Bloomery puts out.
@@ -260,15 +269,18 @@ fn iron_ingot() -> Item {
 /// `furnace::tick_burner` is not used). A chest that gave a unit is written back once, at the end of
 /// the step (`insert_chest`). On the step the timer reaches [`BLOOMERY_PERIOD`], and only then, one
 /// ingot is staged and committed, the record stamped, and the remainder (`timer - 400`) kept.
-fn bloomery_step(world: &mut World, memo: &mut FeedMemo, cell: Cell, timer: u32, tick_counter: u64) {
+///
+/// Returns whether an ingot was committed this step.
+fn bloomery_step(world: &mut World, memo: &mut FeedMemo, cell: Cell, timer: u32, tick_counter: u64) -> bool {
     if !is_fed(world, memo, cell) || !has_room(world, cell) {
-        return;
+        return false;
     }
     let burnt = burn_a_beat(world, cell, PowerDeviceKind::Bloomery);
     if burnt == 0 {
-        return;
+        return false;
     }
     let mut timer = timer.saturating_add(burnt);
+    let mut made = false;
     if timer >= BLOOMERY_PERIOD {
         let staged = stage(world, BLOOMERY_KIND, cell, &iron_ingot(), 1);
         debug_assert!(staged.is_some(), "room for one ingot was found at the start of this step");
@@ -276,11 +288,13 @@ fn bloomery_step(world: &mut World, memo: &mut FeedMemo, cell: Cell, timer: u32,
             commit(world, staged);
             stamp(world, cell, tick_counter);
             timer -= BLOOMERY_PERIOD;
+            made = true;
         }
     }
     if let Some(m) = world.places.machines.get_mut(&cell) {
         m.timer = timer;
     }
+    made
 }
 
 /// Up to [`MACHINE_BEAT`] burn ticks of the `kind` device at `cell` (a Bloomery's or a Gas Works's): when
@@ -506,36 +520,38 @@ fn draw_fuel(world: &World, cell: Cell, kind: PowerDeviceKind, drawn: &mut Optio
 }
 
 /// A Stone Mill's beat (T §5.3): one cobblestone, without consuming the block under it, when the
-/// destination can take it.
-fn stone_mill_beat(world: &mut World, cell: Cell, tick_counter: u64) {
+/// destination can take it. Returns whether the output committed.
+fn stone_mill_beat(world: &mut World, cell: Cell, tick_counter: u64) -> bool {
     // [D] (S3, review of C2, 2026-11-18) — asked on every cycle, before anything is staged: a Stone Mill
     // whose natural stone has gone (mined away, or replaced by a placed block) makes nothing, and the beat
     // passes as it does for a mill with no destination (the timer was reset by the caller).
     if !works::stone_mill_stands_on_natural_stone(world, cell) {
-        return;
+        return false;
     }
-    let Some(staged) = stage(world, STONE_MILL_KIND, cell, &Item::Block(block::COBBLESTONE), 1) else { return };
+    let Some(staged) = stage(world, STONE_MILL_KIND, cell, &Item::Block(block::COBBLESTONE), 1) else { return false };
     commit(world, staged);
     stamp(world, cell, tick_counter);
+    true
 }
 
 /// A Sawmill's beat (T §5.2): record the grove, then fell the nearest grown tree if its whole output
-/// fits. Nothing is felled or written unless the output commits.
-fn sawmill_beat(world: &mut World, cell: Cell, tick_counter: u64, changes: &mut Vec<BlockChange>) {
+/// fits. Nothing is felled or written unless the output commits. Returns whether it committed.
+fn sawmill_beat(world: &mut World, cell: Cell, tick_counter: u64, changes: &mut Vec<BlockChange>) -> bool {
     let sight = grove::look(world, cell);
     if let Some(m) = world.places.machines.get_mut(&cell) {
         m.grove = sight.grove;
     }
     // A mill with no grove idles (T §5.2, J11, J12): the grove is recorded first, then nothing is staged.
     if sight.grove == 0 {
-        return;
+        return false;
     }
-    let Some(tree) = sight.trees.into_iter().next() else { return };
+    let Some(tree) = sight.trees.into_iter().next() else { return false };
     let planks = Item::Block(block::planks_block_for(tree.species));
-    let Some(staged) = stage(world, SAWMILL_KIND, cell, &planks, PLANKS_PER_LOG * tree.cells.len()) else { return };
+    let Some(staged) = stage(world, SAWMILL_KIND, cell, &planks, PLANKS_PER_LOG * tree.cells.len()) else { return false };
     commit(world, staged);
     fell(world, cell, &tree, changes);
     stamp(world, cell, tick_counter);
+    true
 }
 
 /// Clear a tree's logs to air, set a sapling of its species at the root, and send the cells out

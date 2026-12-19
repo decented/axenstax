@@ -1,0 +1,144 @@
+{
+  "kind": "Challenge",
+  "display_name": "The Stone Mill \u2014 set a mill on bare rock and watch it fill a chest with cobblestone",
+  "card_art": [
+    {
+      "block": "stone",
+      "at": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "block": "stone",
+      "at": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "block": "stone",
+      "at": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "block": "stone",
+      "at": [
+        1,
+        0,
+        1
+      ]
+    },
+    {
+      "block": "stone_mill",
+      "at": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "block": "chest",
+      "at": [
+        0,
+        2,
+        0
+      ]
+    },
+    {
+      "block": "lever",
+      "at": [
+        1,
+        1,
+        0
+      ]
+    },
+    {
+      "block": "cobblestone",
+      "at": [
+        1,
+        1,
+        1
+      ]
+    }
+  ],
+  "unlock": {
+    "on": [
+      {
+        "WorksOutput": {
+          "kind": "StoneMill"
+        }
+      }
+    ],
+    "after": [
+      "mill-yard"
+    ],
+    "hint": "Something about rock that makes more rock\u2026"
+  },
+  "kit": [
+    {
+      "name": "stone_mill",
+      "count": 1
+    },
+    {
+      "name": "chest",
+      "count": 1
+    },
+    {
+      "name": "lever",
+      "count": 1
+    }
+  ],
+  "objective": {
+    "Sequence": {
+      "steps": [
+        {
+          "Action": {
+            "event": {
+              "PlaceBlock": {
+                "block": 383
+              }
+            },
+            "count": 1
+          }
+        },
+        {
+          "Action": {
+            "event": {
+              "WorksOutput": {
+                "kind": "StoneMill"
+              }
+            },
+            "count": 3
+          }
+        }
+      ]
+    }
+  },
+  "game_mode": "creative",
+  "time_lock": "day",
+  "world_type": "flat",
+  "mobs_enabled": false,
+  "arena": {
+    "fills": [
+      {
+        "from": [
+          2,
+          -1,
+          -2
+        ],
+        "to": [
+          6,
+          -1,
+          2
+        ],
+        "block": "stone"
+      }
+    ]
+  }
+}

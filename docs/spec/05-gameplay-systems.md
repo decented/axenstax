@@ -3428,13 +3428,13 @@ craft filter), `trials_unlock.rs` (unlock by doing), `trials.rs` (`TRIAL_ORDER`,
 
 ### 8b.1 The list
 
-37 challenges (onboarding + 36 `explorer-*.json`), plus the three ghost Races.
+42 challenges (onboarding + 41 `explorer-*.json`), plus the three ghost Races.
 `TRIAL_ORDER` is the single order:
 
 1. **Front shelf** — the first `FRONT_SHELF_LEN` (10) entries, visible from the
    start, one per core verb: onboarding (First Light), mine, craft, build,
    smelt, harvest, cook-three, tame-wolf, ride, kill.
-2. **Unlocked by doing** (26), grouped Make → Tend → Tech → Brave → Bloom; within a
+2. **Unlocked by doing** (31), grouped Make → Tend → Tech → Brave → Bloom; within a
    shelf a trial comes after the ones that unlock it. Each has an `unlock`:
 
    | Token | Appears when |
@@ -3460,6 +3460,11 @@ craft filter), `trials_unlock.rs` (unlock by doing), `trials.rs` (`TRIAL_ORDER`,
    | long-table (Tend shelf) | on `HoldFeast`, or after cook-three |
    | common-ground (Tend shelf) | on `ClaimCommons`, or after claim-plot |
    | grey-quarry (Bloom shelf) | on `PlaceWentGrey`, or after generator |
+   | stand-back (Make shelf) | after follow-the-plan |
+   | wind-turbine (Tech shelf, after generator) | on `SourceTurned { kind: Windmill }`, or after generator |
+   | mill-yard (Tech shelf) | on `WorksOutput { kind: Sawmill }`, or after power |
+   | stone-mill (Tech shelf) | on `WorksOutput { kind: StoneMill }`, or after mill-yard |
+   | bloomery (Tech shelf) | on `WorksOutput { kind: Bloomery }`, or after stone-mill |
 3. **Clock corner** — Scavenger (typed Make; the gallery files it with the
    races), sprint, cross-country, marathon. Always visible, never unlocked.
 
@@ -3553,6 +3558,24 @@ before opening the editor. Bouncer uses the ordinary held-block and
 **Spawn** actions in Rig Studio (spec 03). The task asks for **Bounce**.
 Completion still listens for one successful `SpawnRig` event, with the
 same rules for every input method.
+
+**Machine events (Trials audit P1-8, 2026-12-19).** `PlanBuilt` (a Plan's auto-build
+finished; a Great Work's stage is not one) and `WorksOutput { kind }` (a Sawmill, Stone Mill or
+Bloomery committed a beat's item; `kind` is the required `WorksMachine` filter, and a Gas Works's
+charge is not one) are recorded as `MachineFact`s in the shared machine phase (`sim_machines`:
+`tick_construction` and `places::mill::tick`, which returns the kinds that committed) and fired by
+`GameState::apply_machine_batch`, the drain a standalone game and a lending host both reach. A
+dedicated server's batch delivers nothing locally and a joined seat runs no machine phase, so
+neither fires anything. The facts are noted only when the batch has room; a full batch (128 facts
+in one four-tick phase) drops them and never defers the machine. Trials: **Stand Back**
+(`stand-back`, auto-build the hut Plan; Follow the Plan stays the build-along trial), **The Mill
+Yard**, **The Stone Mill** and **The Bloomery** (the Sawmill and the Bloomery stand on an arena
+hopper over a sunk chest, because a right-click on a chest opens it), and **Catch the Wind**
+(`wind-turbine`: a clear day, leaves at feet + 6 and + 7, so no turbine under them
+turns; one set on them stands at y 88, 26 above sea level, with 0.26 of height, and always starts from the 0.10 minimum
+breeze; out in the open at ground level it turns most of the time but can stop in a lull, which
+the help says). An arena lays a power block with its device and a Works block with its record
+(`arena_build::put_cell`, as a `/we` write does), so an arena's lamp lights.
 
 Challenge display names resolve by exact match through a shared index. It
 caches text and task lists only. Progress still comes from the current run.

@@ -392,6 +392,8 @@ specific one" — see §6 for what that implies for your arena.
 | `PlaceWentGrey` | A place in the player's own world went grey (living-world bloom, spec §1.7). Once per session; never inside a trial arena. | Unfiltered. |
 | `HoldFeast` | A Feast Table was used with guests near and became a Feast Marker (living-world spec §3). The local holder only; a joiner fires no trial events. Needs a second player or a village near the table. | Unfiltered. |
 | `ClaimCommons` | A Commons Stone was placed (living-world spec §4). The local player only. | Unfiltered. |
+| `PlanBuilt` | A Plan's auto-build ("Build it automatically") finished. Fired from the machine phase's drain (`machine_client.rs`), so a standalone game and a lending host fire it; a dedicated server and a joined seat do not. A Great Work's stage is not a Plan build. Build-along is `CompleteBuildGuide`, not this. | Unfiltered. |
+| `WorksOutput { kind }` | A Works machine committed a beat's item into its chest: `"Sawmill"` (planks from a felled tree), `"StoneMill"` (one cobblestone), `"Bloomery"` (one iron ingot). Same drain as `PlanBuilt`. A beat that commits nothing (no grove, no room, no fuel) fires nothing. | `kind` is a required `WorksMachine` filter, no "any" option. |
 
 **`SourceTurned` JSON encoding:**
 ```json
@@ -401,7 +403,27 @@ specific one" — see §6 for what that implies for your arena.
 **Arena-shaped gotcha for the two turning sources:** a wind turbine needs
 `weather_lock: "storm"` (or real altitude) if the trial is to be reliably
 completable: a clear day at sea level is intermittent by design (see Power
-Plant, `explorer-generator.json`).
+Plant, `explorer-generator.json`). On a flat world (floor at y 79) a turbine
+at ground level turns most of the time even on a clear day, so a "low stalls"
+lesson needs shelter, not weather: Catch the Wind (`explorer-wind-turbine.json`)
+roofs the ground with leaves (anything solid in the eight cells above the
+blades stops it) and a turbine set on top of them, at y 88, always starts on a
+clear day (0.10 lowest breeze + 0.26 for height >= 0.35).
+
+**`WorksOutput` JSON encoding:**
+```json
+"event": { "WorksOutput": { "kind": "StoneMill" } }
+```
+A Works machine needs its whole set-up in the arena or the kit, or the trial
+cannot end: power (a lever beside it), its chest (a Sawmill's and a
+Bloomery's below it, a Stone Mill's above it), and for a Sawmill a grove of
+four trees or saplings of one kind within six blocks, for a Stone Mill natural
+stone under it, for a Bloomery a Stone Mill within 16 blocks and fuel in a
+chest above it. A right-click on a chest opens it, so a block cannot be put
+on top of one: lay the chest sunk in the ground under a `hopper` and let the
+player set the machine on the hopper (The Mill Yard, The Bloomery). An arena
+lays power blocks (a lamp, a lever, a mill) with their device and a Works
+block with its record, so an arena lamp lights.
 
 **`GainMaterial` JSON encoding (untested by any bundled trial — verified against
 the enum, not copied from a real JSON):** `MaterialId` (`src/item.rs`) is a
@@ -582,7 +604,8 @@ or an unreachable chain fails `every_unlock_is_reachable_from_the_front_shelf`.
   trials/tests may depend on it).
 - **A new `ChallengeEvent` variant** (`scenario.rs`'s enum + its `matches`
   method + `event_task_label`'s match + a real `fire_challenge`/`on_event`
-  call site in `game_loop.rs` at the actual gameplay action) — only if no
+  call site in `game_loop.rs` at the actual gameplay action, or for a machine
+  outcome a `MachineFact` drained in `machine_client.rs`) — only if no
   existing event (see §3's full palette) fits what you want to track. This is
   rare; check the palette twice before doing this. If you do add one, you
   MUST also teach `trials_lint`'s `event_variant_name` exhaustive match (in

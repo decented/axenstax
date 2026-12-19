@@ -148,6 +148,12 @@ impl GameState {
                 MachineFact::PistonUsed => {
                     self.fire_challenge(crate::scenario::ChallengeEvent::UsePiston)
                 }
+                MachineFact::PlanBuilt => self.fire_challenge(crate::scenario::ChallengeEvent::PlanBuilt),
+                MachineFact::WorksOutput(kind) => {
+                    if let Some(kind) = crate::scenario::WorksMachine::from_kind(kind) {
+                        self.fire_challenge(crate::scenario::ChallengeEvent::WorksOutput { kind });
+                    }
+                }
                 MachineFact::Keg {
                     pos,
                     hits,

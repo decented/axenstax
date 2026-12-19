@@ -42,7 +42,18 @@ fn put_cell(
         crate::fluids::place_source(world, water, lava, (x, y, z), block_id);
         return;
     }
+    let old = world.get_block(x, y, z);
     world.set_block(x, y, z, block_id);
+    // A power block (a lamp at the end of a run, a mill) needs its device to work,
+    // and a Works block its machine record, as a `/we` write gives them.
+    if let Some(kind) = crate::power::device_kind_for_block(block_id) {
+        world.insert_power_device((x, y, z), crate::power::PowerDeviceData::new(kind, crate::meta::facing(0)));
+    }
+    crate::places::works::follow_block(world, (x, y, z), old, block_id);
+    if crate::block::is_power_block(old) || crate::block::is_power_block(block_id) {
+        world.mark_dirty((x, y, z));
+        world.notify_neighbours((x, y, z));
+    }
     if block_id == crate::block::VENDOR_BLOCK {
         // An arena vendor belongs to a friendly NPC trader (a FOREIGN owner), so
         // the solo player is a BUYER — the owner view has no buy button, so a
