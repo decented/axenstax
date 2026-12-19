@@ -229,6 +229,9 @@ impl crate::GameState {
             raining,
             dt,
         );
+        // The Wind Turbine's blades turn whatever the sound does (`renderer::turbine`).
+        let blades = !self.graphics.reduce_motion && matches!(self.mode, crate::GameMode::Playing);
+        self.renderer.show_blades(blades.then_some(self.tick_counter));
         let output = self.audio.ambience_enabled();
         let captions = self.graphics.sound_captions;
         let paddles = !self.graphics.reduce_motion && self.renderer.has_stock_wheel();

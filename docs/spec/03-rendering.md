@@ -672,6 +672,23 @@ or selecting Reduce motion restores the still cue. The idle block (506)
 never changes. A different turning face, an animated replacement, a larger
 atlas tile or all 32 pack animation slots in use leaves the pack in control.
 
+**Working wind turbines (2026-12).** The Wind Turbine (the Windmill before
+2026-12; blocks 318 and 319, layers 509 and 510) is drawn by one painter,
+`turbine_art`: a slim pale mast on a green rise, a nacelle and three long thin
+blades with red tips, against sky in a steel frame, flat Cider Hill colours.
+The procedural tiles and the built-in look's `blocks/windmill*.png` are the
+same pictures (a test holds the PNGs to the painter), and its top and bottom
+are the iron block's tile. While anyone plays and Reduce motion is off, the
+turning layer (510) cycles 12 frames across a third of a turn, one every 2
+simulation ticks (a whole turn in 3.6 s), written by `renderer::turbine` with
+its mip chain: at most ten 16×16 writes a second, shared by every turning
+turbine in every view, so the cost does not grow with the number of turbines
+or change with the graphics preset. A paused clock holds the frame; Reduce
+motion or leaving play restores the resting face (blades a twelfth of a turn
+on, each tip trailing a pale wake). The idle block (509) never changes. A
+different turning face, an animation on layer 510, a larger atlas tile or all
+32 pack animation slots in use leaves the pack in control.
+
 ### 3.5 Mip-Mapping Strategy
 
 Mipmaps are generated at atlas build time:

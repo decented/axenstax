@@ -784,80 +784,16 @@ pub(crate) fn gen_water_wheel_turning() -> Vec<u8> {
     water_wheel_face(4821, std::f32::consts::FRAC_PI_8, true)
 }
 
-/// Windmill (509) — four canvas sails on a plank tower face, still.
+/// Wind Turbine still (509; the Windmill until 2026-12): blades parked in a Y on
+/// a slim mast (`turbine_art`, which the built-in look's tile is drawn from too).
 fn gen_windmill() -> Vec<u8> {
-    windmill_face(6110, 0.0, false)
+    crate::turbine_art::idle()
 }
 
-/// Windmill turning (510) — the same sails a third of a quadrant round, each
-/// trailing a ghost of where it just was, so the face reads as motion rather
-/// than as a second, differently-aimed mill.
+/// Wind Turbine turning (510): the resting picture, blades a twelfth of a turn on
+/// with a wake behind each tip; `renderer::turbine` turns the blades on this layer.
 fn gen_windmill_turning() -> Vec<u8> {
-    windmill_face(6111, std::f32::consts::FRAC_PI_8, true)
-}
-
-/// The shared Windmill face. `spin` rotates the sails; `blurred` adds the
-/// motion ghost behind each one. Same polar construction as
-/// [`water_wheel_face`], but four broad canvas sails on a plank tower instead
-/// of eight paddles in a rim — the two blocks must not read as the same thing
-/// at a glance.
-fn windmill_face(seed: u32, spin: f32, blurred: bool) -> Vec<u8> {
-    let seg = std::f32::consts::TAU / 4.0;
-    let mut px = vec![0u8; PIXELS];
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let n = (px_hash(x, y, seed) % 9) as i32 - 4;
-            let dx = x as f32 - 7.5;
-            let dy = y as f32 - 7.5;
-            let r = (dx * dx + dy * dy).sqrt();
-            let a = dy.atan2(dx);
-
-            // Backdrop — the plank tower the sails are mounted on, with a
-            // darker line every fourth row for the plank courses.
-            let course = if y % 4 == 0 { -22 } else { 0 };
-            let mut cr = clamp_u8(148 + n + course);
-            let mut cg = clamp_u8(110 + n + course);
-            let mut cb = clamp_u8(68 + n + course);
-
-            // One sail = a broad angular wedge from the hub out to the tip.
-            let sail = |offset: f32| -> bool {
-                let t = ((a - spin - offset).rem_euclid(seg) / seg - 0.5).abs();
-                t < 0.13 && (1.8..=7.4).contains(&r)
-            };
-            if blurred && sail(-seg * 0.30) {
-                // Motion ghost — where the sail was a moment ago.
-                cr = clamp_u8(170 + n);
-                cg = clamp_u8(158 + n);
-                cb = clamp_u8(120 + n);
-            }
-            if sail(0.0) {
-                cr = clamp_u8(214 + n);
-                cg = clamp_u8(200 + n);
-                cb = clamp_u8(150 + n);
-            }
-            // Sail spar — the darker batten running down the middle of each
-            // sail, so the canvas doesn't read as a flat cross.
-            let spar = ((a - spin).rem_euclid(seg) / seg - 0.5).abs() < 0.03;
-            if spar && (1.8..=7.4).contains(&r) {
-                cr = clamp_u8(126 + n);
-                cg = clamp_u8(96 + n);
-                cb = clamp_u8(58 + n);
-            }
-            // Iron hub the sails turn on, with a darker bore.
-            if r <= 1.8 {
-                cr = clamp_u8(150 + n);
-                cg = clamp_u8(152 + n);
-                cb = clamp_u8(160 + n);
-            }
-            if r <= 0.9 {
-                cr = clamp_u8(84 + n);
-                cg = clamp_u8(86 + n);
-                cb = clamp_u8(92 + n);
-            }
-            set_px(&mut px, x, y, cr, cg, cb, 255);
-        }
-    }
-    px
+    crate::turbine_art::turning()
 }
 
 /// Shared painter for both Water Wheel faces. `spin` rotates the eight paddles
@@ -6460,7 +6396,7 @@ mod tests {
         );
     }
 
-    /// Wind, Copper & Electricity wave §2.2 — the two Windmill faces are real,
+    /// Wind, Copper & Electricity wave §2.2 — the two Wind Turbine faces are real,
     /// distinct, opaque layers at their constants, and they must not read as
     /// the Water Wheel (the two sources sit side by side in the recipe book).
     #[test]
@@ -6470,16 +6406,16 @@ mod tests {
         let layers = generate_textures();
         let idle = &layers[crate::block::TEX_WINDMILL as usize];
         let turning = &layers[crate::block::TEX_WINDMILL_TURNING as usize];
-        assert_eq!(idle.len(), PIXELS, "idle windmill is a 16x16 RGBA layer");
-        assert_eq!(turning.len(), PIXELS, "turning windmill is a 16x16 RGBA layer");
+        assert_eq!(idle.len(), PIXELS, "the still turbine is a 16x16 RGBA layer");
+        assert_eq!(turning.len(), PIXELS, "the turning turbine is a 16x16 RGBA layer");
         assert!(
             idle.chunks(4).all(|p| p[3] == 255),
             "an opaque block face must be fully opaque"
         );
-        assert_ne!(idle, turning, "the turning sails must read differently from the still ones");
+        assert_ne!(idle, turning, "the turning blades must read differently from the still ones");
         assert_ne!(
             idle, &layers[crate::block::TEX_WATER_WHEEL as usize],
-            "the Windmill must not read as the Water Wheel"
+            "the Wind Turbine must not read as the Water Wheel"
         );
         assert_eq!(
             crate::texture_registry::texture_index("blocks/windmill"),

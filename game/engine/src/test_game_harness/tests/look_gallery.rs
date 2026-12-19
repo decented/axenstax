@@ -199,6 +199,43 @@ pub(super) fn crops(hg: &mut HeadlessGame, dir: &str, at: Vec3) {
     std::fs::write(format!("{dir}/crops-index.txt"), index).unwrap();
 }
 
+/// The Wind Turbine (blocks 318 and 319) where a player puts one: on cobblestone
+/// towers of one to three, one still and one turning, beside a Water Wheel and a
+/// Hand Crank for scale. `turbine-close.png` from four blocks off at the top
+/// turbine's height; `turbine-play.png` standing on the floor ten blocks off.
+pub(super) fn turbines(hg: &mut HeadlessGame, dir: &str, at: Vec3) {
+    let (x0, z0) = (at.x as i32 + 96, at.z as i32);
+    visit(hg, Vec3::new(x0 as f32 + 4.0, 0.0, z0 as f32 + 4.0));
+    let mut changes = Vec::new();
+    floor(hg, x0 - 4, z0 - 14, 16, 22, &mut changes);
+    for x in x0 - 4..x0 + 12 {
+        for z in z0 - 14..z0 + 8 {
+            put(hg, &mut changes, (x, FLOOR_Y, z), block::GRASS, 0);
+        }
+    }
+    // Screen left to right (+x is screen left): a still turbine on three of
+    // cobble, a turning one on two, a turning one on the grass, a wheel, a crank.
+    let shown: [(i32, i32, BlockId); 5] = [
+        (x0 + 8, 3, block::WINDMILL),
+        (x0 + 5, 2, block::WINDMILL_TURNING),
+        (x0 + 2, 0, block::WINDMILL_TURNING),
+        (x0, 0, block::WATER_WHEEL),
+        (x0 - 2, 0, block::HAND_CRANK),
+    ];
+    for (x, tower, id) in shown {
+        for y in 0..tower {
+            put(hg, &mut changes, (x, FLOOR_Y + 1 + y, z0), block::COBBLESTONE, 0);
+        }
+        put(hg, &mut changes, (x, FLOOR_Y + 1 + tower, z0), id, 0);
+    }
+    relight(hg, &changes, (x0 - 4, FLOOR_Y, z0 - 14), (x0 + 12, FLOOR_Y + 8, z0 + 8));
+    let top = Vec3::new(x0 as f32 + 6.5, FLOOR_Y as f32 + 4.0, z0 as f32 + 0.5);
+    shoot_at(hg, &format!("{dir}/turbine-close.png"), top + Vec3::new(0.0, 0.6, -4.0), top);
+    let mid = Vec3::new(x0 as f32 + 3.5, FLOOR_Y as f32 + 2.5, z0 as f32 + 0.5);
+    let eye = Vec3::new(mid.x, FLOOR_Y as f32 + 1.0 + 1.62, z0 as f32 - 9.5);
+    shoot_at(hg, &format!("{dir}/turbine-play.png"), eye, mid);
+}
+
 /// Each mob, still and facing +x, in stepped rows of eight seen from the side.
 pub(super) fn mobs(hg: &mut HeadlessGame, dir: &str, at: Vec3) {
     use crate::mob::MobType;
