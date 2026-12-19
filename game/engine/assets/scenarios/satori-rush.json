@@ -10,6 +10,6 @@
   "arena_mode": "Resume",
   "arena": {
     "pad": { "from": [-2, -2], "to": [2, 2], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
-    "look": [8, 1, -8]
+    "look": [0, 2, 8]
   }
 }

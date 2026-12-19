@@ -40,68 +40,17 @@
   "mobs_enabled": false,
   "arena": {
     "pad": { "from": [-2, -3], "to": [8, 5], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
-    "look": [4, 1, 1],
     "blocks": [
-      {
-        "at": [
-          2,
-          -1,
-          -1
-        ],
-        "block": "fence_post"
-      },
-      {
-        "at": [
-          6,
-          -1,
-          -1
-        ],
-        "block": "fence_post"
-      },
-      {
-        "at": [
-          2,
-          -1,
-          3
-        ],
-        "block": "fence_post"
-      },
-      {
-        "at": [
-          6,
-          -1,
-          3
-        ],
-        "block": "fence_post"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          -1
-        ],
-        "block": "hay_bale"
-      }
+      { "at": [2, 0, -1], "block": "fence_post" },
+      { "at": [6, 0, -1], "block": "fence_post" },
+      { "at": [2, 0, 3], "block": "fence_post" },
+      { "at": [6, 0, 3], "block": "fence_post" },
+      { "at": [4, 0, -1], "block": "hay_bale" }
     ],
     "mobs": [
-      {
-        "at": [
-          3,
-          0,
-          0
-        ],
-        "mob": "sheep",
-        "count": 1
-      },
-      {
-        "at": [
-          5,
-          0,
-          2
-        ],
-        "mob": "cow",
-        "count": 1
-      }
-    ]
+      { "at": [3, 0, 0], "mob": "sheep", "count": 1 },
+      { "at": [5, 0, 2], "mob": "cow", "count": 1 }
+    ],
+    "look": [4, 1, 1]
   }
 }

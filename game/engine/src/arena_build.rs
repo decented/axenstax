@@ -4,9 +4,10 @@
 //! re-meshes what changed) and in tests.
 //!
 //! Order: the `pad` first (level ground on a natural world, `pad.rs`), then
-//! `fills`, then `blocks` (so single blocks sit on top of a fill), then `mobs`.
-//! Offsets are from `origin`, the spawn cell. With a pad, every cell the arena
-//! wrote is relit (a cut hill's floor would otherwise stay dark).
+//! `fills`, then `blocks` (so single blocks sit on top of a fill), then `mobs`,
+//! each turned to face the spawn. Offsets are from `origin`, the spawn cell.
+//! Every cell the arena wrote is relit (a cut hill's floor would otherwise stay
+//! dark, and a lantern on a flat night lab unlit).
 
 use crate::scenario::ArenaSetup;
 use crate::water::WaterSystem;
@@ -162,6 +163,9 @@ pub(crate) fn build_arena(
         changes.push((cell, world.get_block(cell.0, cell.1, cell.2), block_id));
         put_cell(world, water, lava, cell, block_id);
     }
+    if arena.pad.is_some() {
+        clear_stranded_plants(world, registry, &mut changes);
+    }
     for m in &arena.mobs {
         let Some(kind) = crate::mob::MobType::from_name(&m.mob) else {
             log::warn!("arena: unknown mob '{}'", m.mob);
@@ -195,6 +199,7 @@ pub(crate) fn build_arena(
             // Authored = a deliberately-placed wild mob; it persists across
             // chunk unload (unlike scattered wildlife) so the arena survives.
             let _ = ecs.insert_one(e, crate::entity::Authored);
+            opening_pose(ecs, e, kind, pos, origin);
         }
     }
     for &(cell, _, _) in &changes {
@@ -219,6 +224,45 @@ pub(crate) fn build_arena(
         }
     }
     touched.into_values().collect()
+}
+
+/// Ticks an authored animal holds its opening pose (facing the spawn) before
+/// its ordinary idle-and-wander resumes: long enough for the first view.
+pub(crate) const OPENING_POSE_TICKS: u32 = 120;
+
+/// Turn a freshly laid arena mob to face the spawn, so the first view shows
+/// faces, not backs. A hostile keeps its usual short idle (it turns to chase
+/// anyway); any other mob holds the pose for [`OPENING_POSE_TICKS`], then its
+/// AI runs as normal.
+fn opening_pose(ecs: &mut hecs::World, e: hecs::Entity, kind: crate::mob::MobType, pos: glam::Vec3, origin: (i32, i32, i32)) {
+    let Ok(mut ai) = ecs.get::<&mut crate::mob_ai::MobAi>(e) else { return };
+    let to = glam::Vec2::new(origin.0 as f32 + 0.5 - pos.x, origin.2 as f32 + 0.5 - pos.z);
+    if to.length_squared() < 1e-4 {
+        return;
+    }
+    ai.facing = to.y.atan2(to.x);
+    if crate::mob::mob_def(kind).category != crate::mob::MobCategory::Hostile {
+        ai.state = crate::mob_ai::AiState::Idle { timer: OPENING_POSE_TICKS };
+    }
+}
+
+/// On a pad, a tuft or flower the pad kept goes where the arena rewrote the
+/// cell under it with anything but grass: no grass growing through a pond, a
+/// tilled row or a stone floor. A plant the arena laid itself stays.
+fn clear_stranded_plants(world: &mut World, registry: &crate::block::BlockRegistry, changes: &mut Vec<crate::lighting::CellChange>) {
+    let written: std::collections::HashSet<(i32, i32, i32)> = changes.iter().map(|c| c.0).collect();
+    let mut cleared = Vec::new();
+    for &((x, y, z), _, new) in changes.iter() {
+        if new == crate::block::GRASS || new == crate::block::AIR || written.contains(&(x, y + 1, z)) {
+            continue;
+        }
+        let above = world.get_block(x, y + 1, z);
+        if above != crate::block::AIR && !registry.is_solid(above) && !crate::block::is_fluid(above) {
+            world.set_block(x, y + 1, z, crate::block::AIR);
+            cleared.push(((x, y + 1, z), above, crate::block::AIR));
+        }
+    }
+    changes.extend(cleared);
 }
 
 /// The start view (`ArenaSetup::look`): turn `seat` to face that offset from

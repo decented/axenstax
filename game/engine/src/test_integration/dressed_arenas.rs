@@ -6,7 +6,7 @@
 //! fresh launch does (the v4 generator, the spawn column's spawn point, the
 //! arena built through `arena_build::build_arena`, then relit) and prove, with
 //! no GPU: the pad is level and open to the sky, every arena block has a floor
-//! under it, every mob stands in air on solid ground, and there is scenery in
+//! under it (or a block beside it), every mob stands in air on solid ground, and there is scenery in
 //! the start view. The races' courses and the timed runs' spawns are proven
 //! the same way. `check_pad` is the lint half (`trials_lint`'s ground check).
 
@@ -198,11 +198,15 @@ fn problems(token: &str, def: &ScenarioDef) -> Vec<String> {
             }
         }
     }
-    // Every single arena block has something under it.
+    // Every single arena block has something under it, or beside it (a
+    // lintel or an awning rests on its posts, a crown of leaves on its trunk).
     for b in &arena.blocks {
         let [dx, dy, dz] = b.at;
-        let below = world.get_block(ox + dx, oy + dy - 1, oz + dz);
-        if below == block::AIR {
+        let (x, y, z) = (ox + dx, oy + dy, oz + dz);
+        let held = [(0, -1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)]
+            .iter()
+            .any(|&(ax, ay, az)| world.get_block(x + ax, y + ay, z + az) != block::AIR);
+        if !held {
             bad.push(format!("block {} at {:?} floats (air under it)", b.block, b.at));
         }
     }

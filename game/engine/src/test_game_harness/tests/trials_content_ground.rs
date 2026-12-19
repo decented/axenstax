@@ -68,8 +68,8 @@ fn game_harness_arena_trials_have_ground_on_five_seeds() {
         let sp = hg.state.arena_spawn.expect("arena laid");
         let o = (sp.x.floor() as i32, sp.y.floor() as i32, sp.z.floor() as i32);
         let w = &hg.state.world;
-        // The three brigands stand at offsets 5 and 5 and 6 (fanned 0.8 apart), feet at dy 0.
-        for dx in [5, 6] {
+        // The three brigands stand at offsets 6, 6 and 7 (fanned 0.8 apart), feet at dy 0.
+        for dx in [6, 7] {
             let (x, y, z) = (o.0 + dx, o.1, o.2);
             let (cell, head, ground) = (w.get_block(x, y, z), w.get_block(x, y + 1, z), w.get_block(x, y - 1, z));
             eprintln!(
