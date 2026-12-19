@@ -330,6 +330,12 @@ pub(crate) struct BuiltRow {
     pub(crate) hints: Vec<HintCard>,
 }
 
+/// A race card's second step: the ghost raced is the fastest run, so with no
+/// time yet there is no ghost to race.
+pub(crate) fn race_ghost_line(has_best: bool) -> &'static str {
+    if has_best { "Race your fastest ghost." } else { "Set your first time." }
+}
+
 fn build_card(
     row: RowKind,
     tref: TrialRef,
@@ -353,7 +359,7 @@ fn build_card(
                 premise: d.blurb.to_string(),
                 steps: vec![
                     format!("Run ~{dist} blocks to the bright finish beacon."),
-                    "Beat your best time: you race the ghost of your last run.".to_string(),
+                    race_ghost_line(best.is_some()).to_string(),
                 ],
                 ordered: false,
                 satoshi: crate::scenario::trial_satoshi(d.id).0.to_string(),
