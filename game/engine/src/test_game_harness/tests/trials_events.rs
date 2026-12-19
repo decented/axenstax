@@ -238,3 +238,33 @@ fn game_harness_up_and_away_flies_the_full_blimp_onto_the_pad() {
     assert!(at.y < top + 2.5, "it came down to the pad: {at}");
     assert!(hg.state.ecs.get::<&crate::blimp::BlimpData>(blimp).unwrap().gas < crate::blimp::GAS_FULL, "the ride burned gas");
 }
+
+/// Review 2026-12-19 #6: a joined client's body is its prediction of the
+/// server's, so arriving on a trial's spot there tells the trial nothing. The
+/// spot exists only in the client's copy here, as a prediction that the server
+/// never agrees with would.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_joined_client_observes_no_spot_for_a_trial() {
+    isolate_saves();
+    let (mut hg, mut server, _slot) =
+        joined_window_client_mode("ev-joined-spot", crate::action_identity::InventoryMode::Mirror);
+    let feet = clear_pad(&mut hg, Some(&mut server));
+    let mut def = named_builtin_def("ride").unwrap();
+    def.arena = None;
+    def.objective = crate::scenario::Objective::Action {
+        event: ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK) },
+        count: 1,
+    };
+    hg.state.scenario = Some(crate::scenario::ScenarioState::new(def));
+    for _ in 0..4 {
+        harness_step(&mut server, &mut hg);
+    }
+    assert!(!ended(&hg));
+    hg.state.world.set_block(feet[0], feet[1] - 1, feet[2], AMETHYST_BLOCK);
+    for _ in 0..6 {
+        harness_step(&mut server, &mut hg);
+    }
+    assert!(hg.state.joined(), "still joined");
+    assert!(!ended(&hg), "a joined client's arrival is not the trial's");
+}

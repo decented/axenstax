@@ -8772,8 +8772,12 @@ impl super::GameState {
             }
         }
 
-        for _ in 0..hooks_taken {
-            self.fire_challenge(crate::scenario::ChallengeEvent::GrappleHook);
+        // A joined client's rope is its own prediction, never the server's
+        // acceptance: it observes nothing for a trial (review 2026-12-19, #6).
+        if !self.joined() {
+            for _ in 0..hooks_taken {
+                self.fire_challenge(crate::scenario::ChallengeEvent::GrappleHook);
+            }
         }
 
         // ── Phase 7 viewmodel swing: arm + decay the LOCAL swing window ───────
@@ -9180,7 +9184,10 @@ impl super::GameState {
         // Trials: a seat that has just come to be over an open `StandOn` leaf's
         // block (`ChallengeEvent::StandOn`, `scenario::stand_on`), judged here,
         // after the mounts moved and before a parked cart lets its rider off.
-        self.observe_stand_on();
+        // Never on a joined client: its body is a prediction of the server's.
+        if !self.joined() {
+            self.observe_stand_on();
+        }
 
         // Ride-along — pin every rider to its seat now that entity physics
         // and `tick_carts` have moved the mounts (zero lag), and end the rides
@@ -19663,7 +19670,7 @@ impl super::GameState {
                                         let key = crate::places::standing::standing_key(crate::places::standing::Body::Seat(pidx as u8));
                                         crate::places_edit::apply(&mut self.world, edit, (place_x, place_y, place_z), key.as_ref(), self.is_creative);
                                         // First Hearth: a founding that now stands is a trial event.
-                                        if crate::place_trial::turn::founded(edit, &self.world.places, (place_x, place_y, place_z)) {
+                                        if !self.joined() && crate::place_trial::turn::founded(edit, &self.world.places, (place_x, place_y, place_z)) {
                                             self.fire_challenge(crate::scenario::ChallengeEvent::FoundPlace);
                                         }
                                     }
@@ -24938,7 +24945,9 @@ impl super::GameState {
                     format!("Your rig is playing {} in front of you.", clip.name()),
                     Instant::now() + Duration::from_secs(3),
                 ));
-                self.fire_challenge(crate::scenario::ChallengeEvent::SpawnRig);
+                if !self.joined() {
+                    self.fire_challenge(crate::scenario::ChallengeEvent::SpawnRig);
+                }
             }
             if result.spawn || result.close_requested {
                 self.toggle_rig_studio(false);
