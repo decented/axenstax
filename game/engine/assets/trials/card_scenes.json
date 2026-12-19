@@ -1,0 +1,607 @@
+{
+  "onboarding": {
+    "subject": "campfire_lit",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "grass", "at": [1, 0, 0]},
+      {"block": "grass", "at": [2, 0, -1]}, {"block": "campfire_lit", "at": [1, 1, 0]},
+      {"block": "oak_log", "at": [2, 1, -1]}, {"block": "oak_leaves", "at": [2, 2, -1]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [1.5, 1.45, 0.5], "size": 1.2, "colour": "ember"},
+      {"mark": "sparks", "at": [1.4, 2.2, 0.4], "size": 0.8, "colour": "cream"}
+    ]
+  },
+  "mine": {
+    "subject": "iron_pickaxe",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 0]}, {"block": "stone", "at": [0, 1, 0]},
+      {"block": "stone", "at": [1, 0, 0]}, {"block": "copper_ore", "at": [0, 0, 1]},
+      {"block": "iron_ore", "at": [1, 0, 1]}
+    ],
+    "add": [
+      {"item": "iron_pickaxe", "at": [1.95, 0.95, 1.75], "size": 0.95, "turn": -8, "shadow": 0}
+    ]
+  },
+  "craft": {
+    "subject": "crafting_table",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 0]}, {"block": "grass", "at": [1, 0, 0]},
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "oak_log", "at": [0, 1, 0]},
+      {"block": "crafting_table", "at": [1, 0, 1]}
+    ],
+    "add": [
+      {"item": "wooden_pickaxe", "at": [1.5, 1.55, 1.5], "size": 0.75, "turn": 10, "shadow": 1}
+    ]
+  },
+  "build": {
+    "subject": "oak_door",
+    "blocks": [
+      {"block": "oak_planks", "at": [0, 0, 1]}, {"block": "oak_door", "at": [1, 0, 0], "facing": "south", "open": true},
+      {"block": "oak_planks", "at": [2, 0, -1]}, {"block": "oak_planks", "at": [0, 1, 1]},
+      {"block": "glass", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [2.5, 1.5, -0.4], "size": 0.55, "colour": "mist"}
+    ]
+  },
+  "smelt": {
+    "subject": "furnace_lit",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 0]}, {"block": "coal_ore", "at": [0, 1, 0]},
+      {"block": "stone", "at": [1, 0, 0]}, {"block": "furnace_lit", "at": [1, 1, 1]},
+      {"block": "stone", "at": [1, 0, 1]}, {"block": "stone", "at": [0, 0, 1]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [1.5, 1.5, 2.0], "size": 0.9, "colour": "ember"},
+      {"item": "iron_ingot", "at": [1.55, 2.6, 1.6], "size": 0.75, "shadow": 2}
+    ]
+  },
+  "harvest": {
+    "subject": "wheat",
+    "blocks": [
+      {"block": "tilled_soil", "at": [0, 0, 0]}, {"block": "tilled_soil", "at": [1, 0, 0]},
+      {"block": "tilled_soil", "at": [0, 0, 1]}, {"block": "tilled_soil", "at": [1, 0, 1]},
+      {"block": "wheat_stage_3", "at": [0, 1, 0]}, {"block": "wheat_stage_3", "at": [1, 1, 0]},
+      {"block": "wheat_stage_3", "at": [0, 1, 1]}
+    ],
+    "add": [
+      {"item": "wheat", "at": [1.7, 1.45, 1.7], "size": 1.1, "turn": -12, "shadow": 1}
+    ]
+  },
+  "cook-three": {
+    "subject": "cooked_fish",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 1]}, {"block": "stone", "at": [1, 0, 0]},
+      {"block": "campfire_lit", "at": [1, 1, 0]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [1.5, 1.5, 0.5], "size": 1.0, "colour": "ember"},
+      {"item": "cooked_fish", "at": [1.5, 2.35, 0.5], "size": 1.05, "turn": -10},
+      {"item": "raw_fish", "at": [0.5, 1.45, 1.5], "size": 0.7, "turn": 15, "shadow": 1},
+      {"mark": "sparks", "at": [1.2, 2.2, 0.2], "size": 0.6, "colour": "cream"}
+    ]
+  },
+  "tame-wolf": {
+    "subject": "wolf",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "grass", "at": [1, 0, 0]},
+      {"block": "grass", "at": [2, 0, -1]}
+    ],
+    "add": [
+      {"mob": "wolf", "at": [1.0, 1, 1.0], "face": 115, "scale": 1.45},
+      {"item": "bone", "at": [2.45, 1.3, -0.45], "size": 0.65, "turn": -25, "shadow": 1}
+    ]
+  },
+  "ride": {
+    "subject": "horse",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "grass", "at": [1, 0, 0]},
+      {"block": "amethyst_block", "at": [2, 0, -1]}, {"block": "fence_post", "at": [0, 1, 1]}
+    ],
+    "add": [
+      {"mob": "horse", "at": [1.15, 1, 0.85], "face": 115, "scale": 1.0}
+    ]
+  },
+  "kill": {
+    "subject": "brigand",
+    "blocks": [
+      {"block": "cobblestone", "at": [0, 0, 1]}, {"block": "oak_fence_gate", "at": [1, 0, 0], "facing": "south", "open": true},
+      {"block": "cobblestone", "at": [2, 0, -1]}, {"block": "cobblestone", "at": [0, 1, 1]},
+      {"block": "cobblestone", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"mob": "brigand", "at": [1.5, 0, 0.3], "face": 40, "scale": 1.0, "order": -1},
+      {"item": "iron_sword", "at": [2.55, 0.45, 0.75], "size": 0.95, "turn": 0, "shadow": 0}
+    ]
+  },
+  "dye": {
+    "subject": "purple_dye",
+    "blocks": [
+      {"block": "wallpaper_red", "at": [0, 0, 1]}, {"block": "wallpaper_blue", "at": [1, 0, 0]},
+      {"block": "wallpaper_yellow", "at": [2, 0, -1]}
+    ],
+    "add": [
+      {"item": "red_dye", "at": [0.5, 1.4, 1.5], "size": 0.55, "shadow": 1},
+      {"item": "blue_dye", "at": [1.5, 1.4, 0.5], "size": 0.55, "shadow": 1},
+      {"item": "yellow_dye", "at": [2.5, 1.4, -0.5], "size": 0.55, "shadow": 1},
+      {"item": "purple_dye", "at": [2.0, 0.55, 1.6], "size": 1.05, "shadow": 0}
+    ]
+  },
+  "bucket": {
+    "subject": "water_bucket",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 0]}, {"block": "stone", "at": [1, 0, 0]},
+      {"block": "stone", "at": [0, 0, 1]}, {"block": "water", "at": [1, 0, 1]}
+    ],
+    "add": [
+      {"item": "water_bucket", "at": [1.2, 2.05, 1.15], "size": 0.8, "turn": 38},
+      {"mark": "fall", "at": [1.55, 1.75, 1.45], "to": [1.55, 1.02, 1.5], "size": 0.9},
+      {"mark": "ripple", "at": [1.55, 1.0, 1.5], "size": 0.6}
+    ]
+  },
+  "obsidian": {
+    "subject": "obsidian",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 0]}, {"block": "lava", "at": [1, 0, 0]},
+      {"block": "water", "at": [0, 0, 1]}, {"block": "obsidian", "at": [1, 0, 1]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [1.5, 1.0, 0.5], "size": 0.9, "colour": "ember"},
+      {"mark": "sparks", "at": [1.5, 1.6, 1.5], "size": 0.7, "colour": "mist"}
+    ]
+  },
+  "follow-the-plan": {
+    "subject": "hut_plan",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "grass", "at": [1, 0, 0]},
+      {"block": "oak_planks", "at": [0, 1, 1]}, {"block": "drafting_table", "at": [1, 1, 0]}
+    ],
+    "add": [
+      {"item": "hut_plan", "at": [0.55, 2.15, 1.55], "size": 0.85, "turn": -8, "shadow": 2, "order": 4}
+    ]
+  },
+  "stand-back": {
+    "subject": "oak_planks",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "grass", "at": [1, 0, 0]},
+      {"block": "grass", "at": [2, 0, -1]}, {"block": "oak_planks", "at": [0, 1, 1]},
+      {"block": "oak_planks", "at": [0, 2, 1]}, {"block": "oak_planks", "at": [2, 1, -1]},
+      {"block": "oak_planks", "at": [2, 2, -1]}
+    ],
+    "add": [
+      {"item": "oak_planks", "at": [1.5, 2.2, 0.5], "size": 0.8, "shadow": 1},
+      {"mark": "motion", "at": [1.5, 1.7, 0.5], "size": 0.7, "order": 8}
+    ]
+  },
+  "fresh-coat": {
+    "subject": "mannequin",
+    "blocks": [
+      {"block": "oak_planks", "at": [0, 0, 1]}, {"block": "oak_planks", "at": [1, 0, 0]},
+      {"block": "oak_planks", "at": [2, 0, -1]}, {"block": "mirror", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"mob": "mannequin", "at": [1.1, 1, 0.9], "face": 40, "scale": 0.9}
+    ]
+  },
+  "bouncer": {
+    "subject": "wallpaper_lime",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 0]}, {"block": "grass", "at": [1, 0, 0]},
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "grass", "at": [1, 0, 1]},
+      {"block": "pressure_plate", "at": [1, 1, 1]}, {"block": "wallpaper_lime", "at": [1, 2, 1]}
+    ],
+    "add": [
+      {"mark": "eyes", "at": [1.5, 2.55, 2.0], "size": 0.9, "order": 4},
+      {"mark": "motion", "at": [1.5, 1.85, 2.05], "size": 0.6, "order": 4}
+    ]
+  },
+  "bookbinder": {
+    "subject": "book",
+    "blocks": [
+      {"block": "crafting_table", "at": [0, 0, 1]}, {"block": "oak_planks", "at": [1, 0, 0]}
+    ],
+    "add": [
+      {"mark": "book", "at": [1.5, 1.02, 0.5], "size": 1.2},
+      {"item": "feather", "at": [0.5, 1.55, 1.5], "size": 0.6, "turn": -20},
+      {"item": "ink_sac", "at": [2.2, 0.45, 1.3], "size": 0.55, "shadow": 0}
+    ]
+  },
+  "fish": {
+    "subject": "raw_fish",
+    "blocks": [
+      {"block": "sandstone", "at": [0, 0, 1]}, {"block": "water", "at": [1, 0, 0]},
+      {"block": "water", "at": [2, 0, -1]}
+    ],
+    "add": [
+      {"item": "fishing_rod", "at": [0.5, 1.75, 1.5], "size": 0.9, "flip": true},
+      {"mark": "line", "at": [0.05, 2.25, 1.3], "to": [1.55, 1.1, 0.45], "size": 0.15},
+      {"mark": "ripple", "at": [1.55, 1.0, 0.5], "size": 0.7},
+      {"mark": "bobber", "at": [1.55, 1.05, 0.5], "size": 0.9},
+      {"mark": "ripple", "at": [2.5, 1.0, -0.5], "size": 0.8},
+      {"item": "raw_fish", "at": [2.45, 1.55, -0.45], "size": 0.85, "turn": -30}
+    ]
+  },
+  "farmhand": {
+    "subject": "sheep",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "grass", "at": [1, 0, 0]},
+      {"block": "grass", "at": [2, 0, -1]}, {"block": "hay_bale", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"mob": "cow", "at": [0.75, 1, 1.2], "face": 110, "scale": 0.85},
+      {"mob": "sheep", "at": [1.7, 1, 0.3], "face": 340, "scale": 1.0},
+      {"item": "milk_bucket", "at": [0.15, 0.5, 2.0], "size": 0.55, "shadow": 0}
+    ]
+  },
+  "rancher": {
+    "subject": "cow",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "grass", "at": [1, 0, 0]},
+      {"block": "grass", "at": [2, 0, -1]}, {"block": "hay_bale", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"mob": "cow", "at": [0.85, 1, 1.15], "face": 115, "scale": 1.05},
+      {"mob": "cow", "at": [1.95, 1, 0.05], "face": 340, "scale": 0.55}
+    ]
+  },
+  "funny-farm": {
+    "subject": "sheep",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 0]}, {"block": "grass", "at": [1, 0, -1]},
+      {"block": "grass", "at": [2, 0, -2]}, {"block": "fence_post", "at": [1, 0, 0]},
+      {"block": "fence_post", "at": [2, 0, -1]}, {"block": "fence_post", "at": [3, 0, -2]}
+    ],
+    "add": [
+      {"mob": "horse", "at": [0.5, 1, 0.5], "face": 70, "scale": 0.8},
+      {"mob": "sheep", "at": [1.5, 1, -0.5], "face": 120, "scale": 1.0},
+      {"mob": "parrot", "at": [3.5, 1.0, -1.5], "face": 315, "scale": 1.6, "order": 4}
+    ]
+  },
+  "claim-plot": {
+    "subject": "plot_marker",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 0]}, {"block": "grass", "at": [1, 0, 0]},
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "grass", "at": [1, 0, 1]},
+      {"block": "plot_marker", "at": [1, 1, 1]}
+    ],
+    "add": [
+      {"mark": "flag", "at": [0.15, 1, 0.15], "size": 0.9, "colour": "apple"},
+      {"mark": "flag", "at": [1.85, 1, 0.15], "size": 0.7, "colour": "apple"},
+      {"mark": "flag", "at": [0.15, 1, 1.85], "size": 0.7, "colour": "apple"}
+    ]
+  },
+  "vendor-sale": {
+    "subject": "vendor_block",
+    "blocks": [
+      {"block": "oak_planks", "at": [0, 0, 1]}, {"block": "vendor_block", "at": [1, 0, 0]},
+      {"block": "chest", "at": [2, 0, -1]}
+    ],
+    "add": [
+      {"mark": "awning", "at": [0, 2.0, 1.0], "size": 3.0, "colour": "copper"},
+      {"item": "bread", "at": [1.5, 1.4, 0.6], "size": 0.75, "shadow": 1}
+    ]
+  },
+  "long-table": {
+    "subject": "feast_table",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "feast_table", "at": [1, 0, 0]},
+      {"block": "grass", "at": [2, 0, -1]}, {"block": "lantern", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [2.5, 1.4, -0.5], "size": 0.7},
+      {"item": "bread", "at": [1.3, 1.3, 0.4], "size": 0.55, "shadow": 1},
+      {"item": "berries", "at": [1.75, 1.3, 0.7], "size": 0.45, "shadow": 1}
+    ]
+  },
+  "common-ground": {
+    "subject": "commons_stone",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 0]}, {"block": "gravel", "at": [1, 0, 0]},
+      {"block": "sand", "at": [0, 0, 1]}, {"block": "grass", "at": [1, 0, 1]},
+      {"block": "commons_stone", "at": [0, 1, 0]}
+    ],
+    "add": [
+      {"mob": "villager", "at": [1.55, 1, 0.5], "face": 10, "scale": 0.55},
+      {"mob": "villager", "at": [0.5, 1, 1.6], "face": 80, "scale": 0.55}
+    ]
+  },
+  "power": {
+    "subject": "electric_lamp_lit",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 1]}, {"block": "stone", "at": [1, 0, 0]},
+      {"block": "stone", "at": [2, 0, -1]}, {"block": "cable_lit", "at": [1, 1, 0]},
+      {"block": "electric_lamp_lit", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"item": "lever", "at": [0.5, 1.55, 1.5], "size": 0.75, "shadow": 1},
+      {"mark": "glow", "at": [2.5, 1.5, -0.4], "size": 1.0}
+    ]
+  },
+  "logic-gate": {
+    "subject": "logic_gate",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 1]}, {"block": "stone", "at": [1, 0, 0]},
+      {"block": "stone", "at": [2, 0, -1]}, {"block": "motion_sensor", "at": [0, 1, 1]},
+      {"block": "logic_gate", "at": [1, 1, 0]}, {"block": "electric_lamp_lit", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"mark": "line", "at": [0.5, 1.55, 1.5], "to": [2.5, 1.55, -0.5], "size": 0.0, "colour": "lantern", "order": 8},
+      {"mark": "glow", "at": [2.5, 1.5, -0.4], "size": 1.0},
+      {"item": "logic_gate", "at": [1.5, 2.2, 0.5], "size": 0.85}
+    ]
+  },
+  "piston": {
+    "subject": "piston",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 1]}, {"block": "piston", "at": [1, 0, 0], "facing": "up"},
+      {"block": "piston_head", "at": [1, 1, 0], "facing": "up"}, {"block": "stone", "at": [2, 0, -1]},
+      {"block": "lever", "at": [0, 1, 1], "open": true}
+    ],
+    "add": [
+      {"mark": "motion", "at": [1.5, 2.15, 0.5], "size": 0.6, "order": 8}
+    ]
+  },
+  "generator": {
+    "subject": "water_wheel_turning",
+    "blocks": [
+      {"block": "water", "at": [0, 0, 1]}, {"block": "stone", "at": [1, 0, 0]},
+      {"block": "water_wheel_turning", "at": [0, 1, 1]}, {"block": "cable_lit", "at": [1, 1, 0]},
+      {"block": "stone", "at": [2, 0, -1]}, {"block": "electric_lamp_lit", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [2.5, 1.5, -0.4], "size": 1.0},
+      {"mark": "ripple", "at": [0.5, 1.0, 1.5], "size": 0.6}
+    ]
+  },
+  "wind-turbine": {
+    "subject": "wind_turbine",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "grass", "at": [1, 0, 0]},
+      {"block": "grass", "at": [2, 0, -1]}, {"block": "electric_lamp_lit", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"item": "wind_turbine", "at": [1.0, 2.1, 0.5], "size": 1.7},
+      {"mark": "glow", "at": [2.5, 1.5, -0.4], "size": 0.8}
+    ]
+  },
+  "copper-rush": {
+    "subject": "copper_ore",
+    "blocks": [
+      {"block": "copper_ore", "at": [0, 0, 0]}, {"block": "copper_ore", "at": [0, 1, 0]},
+      {"block": "copper_ore", "at": [0, 0, 1]}, {"block": "stone", "at": [1, 0, 0]},
+      {"block": "furnace_lit", "at": [1, 0, 1]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [1.5, 0.5, 2.0], "size": 0.8, "colour": "ember"},
+      {"item": "copper_ingot", "at": [1.55, 1.55, 1.6], "size": 0.65, "shadow": 1}
+    ]
+  },
+  "rail-rider": {
+    "subject": "wood_cart",
+    "blocks": [
+      {"block": "cobblestone", "at": [0, 0, 1]}, {"block": "cobblestone", "at": [1, 0, 0]},
+      {"block": "track", "at": [0, 1, 1]}, {"block": "track", "at": [1, 1, 0]},
+      {"block": "amethyst_block", "at": [2, 0, -1]}
+    ],
+    "add": [
+      {"item": "wood_cart", "at": [1.5, 1.45, 0.5], "size": 1.15, "shadow": 1, "order": 8},
+      {"mark": "speed", "at": [0.4, 1.6, 1.4], "to": [1.4, 1.6, 0.4], "size": 0.6, "order": 8}
+    ]
+  },
+  "mill-yard": {
+    "subject": "sawmill",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 0]}, {"block": "grass", "at": [1, 0, 0]},
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "grass", "at": [1, 0, 1]},
+      {"block": "oak_log", "at": [0, 1, 0]}, {"block": "sawmill", "at": [1, 1, 1]},
+      {"block": "oak_slab", "at": [0, 1, 1]}
+    ],
+    "add": [
+      {"item": "oak_planks", "at": [2.05, 1.35, 1.0], "size": 0.5, "shadow": 1}
+    ]
+  },
+  "stone-mill": {
+    "subject": "stone_mill",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 0]}, {"block": "stone", "at": [1, 0, 0]},
+      {"block": "stone", "at": [0, 0, 1]}, {"block": "stone", "at": [1, 0, 1]},
+      {"block": "stone_mill", "at": [1, 1, 1]}, {"block": "chest", "at": [0, 1, 0]}
+    ],
+    "add": [
+      {"item": "cobblestone", "at": [2.1, 1.3, 2.05], "size": 0.45, "shadow": 1},
+      {"mark": "sparks", "at": [1.6, 2.25, 1.6], "size": 0.5, "colour": "stone"}
+    ]
+  },
+  "bloomery": {
+    "subject": "bloomery",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 0]}, {"block": "stone", "at": [1, 0, 0]},
+      {"block": "stone", "at": [0, 0, 1]}, {"block": "stone", "at": [1, 0, 1]},
+      {"block": "bloomery", "at": [1, 1, 1]}, {"block": "chest", "at": [0, 1, 0]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [1.5, 1.45, 2.0], "size": 0.9, "colour": "ember"},
+      {"item": "iron_ingot", "at": [2.1, 1.3, 2.1], "size": 0.55, "shadow": 1}
+    ]
+  },
+  "lava-floor": {
+    "subject": "lava",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 1]}, {"block": "lava", "at": [1, 0, 1]},
+      {"block": "stone", "at": [2, 0, 1]}, {"block": "lava", "at": [3, 0, 1]},
+      {"block": "lava", "at": [0, 0, 0]}, {"block": "stone", "at": [1, 0, 0]},
+      {"block": "lava", "at": [2, 0, 0]}, {"block": "amethyst_block", "at": [3, 0, 0]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [1.5, 1.0, 1.5], "size": 0.9, "colour": "ember"},
+      {"mark": "glow", "at": [2.5, 1.0, 0.5], "size": 0.9, "colour": "ember"}
+    ]
+  },
+  "breach-and-clear": {
+    "subject": "blasting_keg",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 0]}, {"block": "stone", "at": [1, 0, 0]},
+      {"block": "stone", "at": [0, 1, 0]}, {"block": "stone", "at": [1, 1, 0]},
+      {"block": "stone", "at": [2, 0, 0]}, {"block": "blasting_keg", "at": [1, 0, 1]}
+    ],
+    "add": [
+      {"mark": "line", "at": [0.35, 2.0, 1.0], "to": [0.7, 1.2, 1.0], "size": 0.0, "colour": "charcoal", "order": 8},
+      {"mark": "line", "at": [0.7, 1.2, 1.0], "to": [1.05, 0.95, 1.0], "size": 0.0, "colour": "charcoal", "order": 8},
+      {"mark": "sparks", "at": [1.5, 1.35, 1.6], "size": 0.6},
+      {"mark": "glow", "at": [1.5, 1.2, 1.6], "size": 0.45}
+    ]
+  },
+  "armour-up": {
+    "subject": "iron_chestplate",
+    "blocks": [
+      {"block": "fence_post", "at": [0, 0, 1]}, {"block": "stone", "at": [1, 0, 0]},
+      {"block": "furnace", "at": [2, 0, -1]}
+    ],
+    "add": [
+      {"item": "iron_chestplate", "at": [0.5, 1.3, 1.5], "size": 1.05, "order": 2},
+      {"item": "iron_helmet", "at": [0.5, 2.35, 1.5], "size": 0.62, "order": 3},
+      {"mark": "glow", "at": [2.5, 0.5, 0.0], "size": 0.7, "colour": "ember"}
+    ]
+  },
+  "champion": {
+    "subject": "berserker",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 1]}, {"block": "stone", "at": [1, 0, 0]},
+      {"block": "stone", "at": [2, 0, -1]}, {"block": "cobblestone_wall", "at": [0, 1, 1]},
+      {"block": "electric_lamp_lit", "at": [0, 2, 1]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [0.5, 2.5, 1.6], "size": 0.7},
+      {"mob": "berserker", "at": [1.6, 1, 0.4], "face": 45, "scale": 1.0}
+    ]
+  },
+  "hook-and-swing": {
+    "subject": "grappling_hook",
+    "blocks": [
+      {"block": "oak_log", "at": [0, 0, 1]}, {"block": "oak_log", "at": [0, 1, 1]},
+      {"block": "oak_planks", "at": [1, 1, 0]}, {"block": "stone", "at": [2, 0, -1]},
+      {"block": "amethyst_block", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"mark": "line", "at": [1.5, 1.0, 0.5], "to": [1.3, 0.2, 1.3], "size": 0.15, "colour": "#c8a46a"},
+      {"item": "grappling_hook", "at": [1.3, 0.0, 1.4], "size": 1.0, "turn": 20}
+    ]
+  },
+  "up-and-away": {
+    "subject": "blimp",
+    "blocks": [
+      {"block": "stone", "at": [2, 0, -1]}, {"block": "stone", "at": [2, 1, -1]},
+      {"block": "amethyst_block", "at": [2, 2, -1]}
+    ],
+    "add": [
+      {"mob": "blimp", "at": [0.2, 1.2, 0.8], "face": 115, "scale": 0.62}
+    ]
+  },
+  "grey-quarry": {
+    "subject": "buttercup",
+    "blocks": [
+      {"block": "stone", "at": [0, 0, 1]}, {"block": "stone", "at": [0, 1, 1]},
+      {"block": "stone", "at": [1, 0, 0]}, {"block": "stone", "at": [2, 0, -1]},
+      {"block": "stone", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"item": "buttercup", "at": [1.5, 1.5, 0.5], "size": 0.9, "shadow": 1},
+      {"mark": "glow", "at": [1.5, 1.4, 0.5], "size": 0.6, "colour": "lantern"}
+    ]
+  },
+  "first-hearth": {
+    "subject": "hearth",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "hearth", "at": [1, 0, 0]},
+      {"block": "grass", "at": [2, 0, -1]}, {"block": "cobblestone_wall", "at": [1, 1, 0]},
+      {"block": "sapling_oak", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [1.5, 0.5, 1.05], "size": 1.1, "colour": "ember"},
+      {"mark": "sparks", "at": [1.5, 2.3, 0.5], "size": 0.5, "colour": "cream"}
+    ]
+  },
+  "after-the-raid": {
+    "subject": "villager",
+    "blocks": [
+      {"block": "cobblestone", "at": [0, 0, 1]}, {"block": "glass", "at": [0, 1, 1]},
+      {"block": "gravel", "at": [1, 0, 0]}, {"block": "oak_planks", "at": [2, 0, -1]},
+      {"block": "berry_bush_3", "at": [2, 1, -1]}, {"block": "oak_slab", "at": [0, 2, 1]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [0.5, 1.5, 1.6], "size": 0.7},
+      {"mob": "villager", "at": [1.5, 1, 0.5], "face": 45, "scale": 1.1}
+    ]
+  },
+  "the-blight": {
+    "subject": "blighted_crop",
+    "blocks": [
+      {"block": "tilled_soil", "at": [0, 0, 0]}, {"block": "tilled_soil", "at": [1, 0, 0]},
+      {"block": "tilled_soil", "at": [0, 0, 1]}, {"block": "tilled_soil", "at": [1, 0, 1]},
+      {"block": "blighted_crop", "at": [0, 1, 1]}, {"block": "wheat_stage_3", "at": [1, 1, 0]},
+      {"block": "blighted_crop", "at": [0, 1, 0]}, {"block": "wheat_stage_3", "at": [1, 1, 1]}
+    ]
+  },
+  "seed-the-island": {
+    "subject": "sapling_oak",
+    "blocks": [
+      {"block": "water", "at": [0, 0, 1]}, {"block": "sand", "at": [1, 0, 0]},
+      {"block": "water", "at": [2, 0, -1]}, {"block": "water", "at": [1, 0, 1]},
+      {"block": "water", "at": [0, 0, 0]}
+    ],
+    "add": [
+      {"item": "sapling_oak", "at": [1.5, 1.6, 0.5], "size": 0.95, "shadow": 1},
+      {"mark": "glow", "at": [1.5, 1.6, 0.5], "size": 0.6, "colour": "moss"}
+    ]
+  },
+  "scavenger": {
+    "subject": "chest",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 0]}, {"block": "grass", "at": [1, 0, 0]},
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "grass", "at": [1, 0, 1]},
+      {"block": "chest", "at": [1, 1, 1]}
+    ],
+    "add": [
+      {"item": "berries", "at": [0.85, 2.1, 1.35], "size": 0.6},
+      {"item": "iron_pickaxe", "at": [1.5, 2.6, 1.5], "size": 0.7, "turn": -10},
+      {"item": "diamond", "at": [2.1, 2.05, 1.7], "size": 0.55},
+      {"mark": "sparks", "at": [1.5, 2.75, 1.5], "size": 0.9, "colour": "cream", "order": -4}
+    ]
+  },
+  "sprint": {
+    "subject": "flag",
+    "blocks": [
+      {"block": "sand", "at": [0, 0, 1]}, {"block": "sand", "at": [1, 0, 0]},
+      {"block": "sand", "at": [2, 0, -1]}
+    ],
+    "add": [
+      {"mark": "stripe", "at": [0.3, 1.0, 1.0], "to": [0.3, 1.0, 2.0], "colour": "charcoal", "order": 8},
+      {"mark": "speed", "at": [1.0, 1.5, 1.0], "to": [2.0, 1.5, 0.0], "size": 0.9, "order": 8},
+      {"mark": "flag", "at": [2.5, 1.0, -0.5], "size": 1.7, "colour": "apple"}
+    ]
+  },
+  "cross-country": {
+    "subject": "grass",
+    "blocks": [
+      {"block": "grass", "at": [0, 0, 1]}, {"block": "dirt", "at": [1, 0, 0]},
+      {"block": "grass", "at": [1, 1, 0]}, {"block": "stone", "at": [2, 0, -1]},
+      {"block": "stone", "at": [2, 1, -1]}
+    ],
+    "add": [
+      {"mark": "flag", "at": [2.5, 2.0, -0.5], "size": 1.3, "colour": "apple"}
+    ]
+  },
+  "marathon": {
+    "subject": "electric_lamp_lit",
+    "blocks": [
+      {"block": "cobblestone", "at": [0, 0, 0]}, {"block": "cobblestone", "at": [1, 0, 0]},
+      {"block": "cobblestone_slab", "at": [2, 1, 0]}, {"block": "cobblestone", "at": [2, 0, 0]},
+      {"block": "cobblestone", "at": [3, 0, 0]}, {"block": "cobblestone", "at": [3, 1, 0]},
+      {"block": "fence_post", "at": [1, 1, 0]}, {"block": "electric_lamp_lit", "at": [3, 2, 0]}
+    ],
+    "add": [
+      {"mark": "glow", "at": [3.5, 2.5, 0.6], "size": 1.1},
+      {"mark": "flag", "at": [0.5, 1.0, 0.5], "size": 0.7, "colour": "cream"}
+    ]
+  }
+}

@@ -57,7 +57,9 @@ fn fixture() -> (crate::trials::TrialBests, Vec<crate::postcard::Postcard>) {
 // ---------------------------------------------------------------------------
 
 fn new_renderer(w: u32, h: u32) -> Renderer {
-    let textures = crate::texture_gen::generate_textures();
+    // The game's own tiles (the Cider Hill look over the procedural set), as the
+    // live renderer uploads them: not the bare procedural set.
+    let textures = crate::texture_registry::base_textures();
     let mut r = pollster::block_on(Renderer::new_headless(w, h, &textures));
     r.egui.upload_block_textures(&r.device, &r.queue, &textures, 16);
     r.egui.ctx.global_style_mut(|s| {
@@ -257,6 +259,11 @@ fn boot(tag: &str, (w, h): (u32, u32)) -> HeadlessGame {
     hg.state.graphics = g;
     hg.state.sync_graphics_to_engine();
     hg.state.renderer.egui.ctx.global_style_mut(|s| s.animation_time = 0.0);
+    // The live renderer uploads the block and item pictures for its menus and
+    // cards (`Renderer::new`); the headless one skips it, which drew the
+    // island's doorway card as grey boxes. Upload them as the game does.
+    let r = &mut hg.state.renderer;
+    r.egui.upload_block_textures(&r.device, &r.queue, &crate::texture_registry::base_textures(), 16);
     hg
 }
 

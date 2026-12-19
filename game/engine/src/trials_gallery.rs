@@ -9,7 +9,7 @@
 
 use crate::trials::{front_shelf, TrialBests, TrialRef, TrialType, TRIAL_ORDER};
 use crate::trials_unlock::{is_new, is_unlocked, next_hints, route_names};
-use crate::trials_diorama::{sort_back_to_front, CardArtDef, Cube, DioramaBlock, Shape};
+use crate::trials_diorama::{CardArtDef, Cube, DioramaBlock};
 
 // ---------------------------------------------------------------------------
 // Pure: rows
@@ -126,57 +126,26 @@ fn registry() -> &'static crate::block::BlockRegistry {
     &REG
 }
 
-/// Block names whose picture is a flat tile lying on the floor, not a cube.
-const FLAT_BLOCKS: [&str; 3] = ["track", "pressure_plate", "cable"];
-
-/// How a block is drawn: liquids bright, the flat tiles flat, anything
-/// non-solid (crops, torches, doors) as an upright sprite, the rest as cubes.
-fn shape_of(id: crate::block::BlockId) -> Shape {
-    use crate::block;
-    let reg = registry();
-    if id == block::WATER || id == block::LAVA {
-        Shape::Fluid
-    } else if crate::block_shape::shape_of(id) == crate::block_shape::BlockShape::Turbine {
-        Shape::Turbine
-    } else if FLAT_BLOCKS.iter().any(|n| block_name_matches(id, n)) {
-        Shape::Flat
-    } else if !reg.is_solid(id) {
-        Shape::Sprite
-    } else {
-        Shape::Cube
-    }
-}
-
-fn block_name_matches(id: crate::block::BlockId, name: &str) -> bool {
-    crate::commands::builtins::give::resolve_item(name, 1)
-        .ok()
-        .is_some_and(|s| matches!(s.item, crate::item::Item::Block(b) if b == id))
-}
-
 /// A block name (`/give` vocabulary) at a grid cell, resolved to the faces to
-/// draw. `None` when the name is not a block.
+/// draw (a cube, a liquid, a sprite, a flat tile or a shaped block's boxes:
+/// `trials_diorama::scenes::block_cube`). `None` when the name is not a block.
 pub fn resolve_cube(name: &str, pos: [i32; 3]) -> Option<Cube> {
-    let stack = crate::commands::builtins::give::resolve_item(name, 1).ok()?;
-    match stack.item {
-        crate::item::Item::Block(id) => {
-            let reg = registry();
-            Some(Cube { pos, top: reg.tex_top(id), side: reg.tex_side(id), shape: shape_of(id) })
-        }
-        _ => None,
-    }
+    crate::trials_diorama::scenes::resolve_block(name, pos)
 }
 
 /// Resolve a diorama's blocks, sorted back to front. Blocks that do not
 /// resolve, or sit off the grid, are skipped (`trials_lint` makes one in a bundled trial a failure).
 pub fn resolve_diorama(blocks: &[DioramaBlock]) -> Vec<Cube> {
-    let mut cubes: Vec<Cube> = blocks
-        .iter()
-        .take(crate::trials_diorama::MAX_DIORAMA_BLOCKS)
-        .filter(|b| b.at.iter().all(|c| c.abs() <= crate::trials_diorama::MAX_COORD))
-        .filter_map(|b| resolve_cube(&b.block, b.at))
-        .collect();
-    sort_back_to_front(&mut cubes);
-    cubes
+    crate::trials_diorama::scenes::resolve_diorama(blocks)
+}
+
+/// A trial's card picture: its authored scene (`assets/trials/card_scenes.json`)
+/// when it has one, else its `card_art`.
+pub fn card_picture(token: &str, art: Option<&CardArtDef>) -> CardArt {
+    match crate::trials_diorama::scenes::cubes_for(token, art) {
+        Some(cubes) => CardArt::Diorama(cubes),
+        None => resolve_card_art(art),
+    }
 }
 
 /// Resolve a `card_art` to a picture. `None` or a name the game does not know
@@ -257,6 +226,9 @@ pub fn race_art_cells(race_id: &str) -> &'static [(&'static str, [i32; 3])] {
 
 /// The picture for a bundled race.
 pub fn race_art(race_id: &str) -> CardArt {
+    if let Some(cubes) = crate::trials_diorama::scenes::cubes_for(race_id, None) {
+        return CardArt::Diorama(cubes);
+    }
     let Some((_, cells)) = RACE_ART.iter().find(|(id, _)| *id == race_id) else {
         return CardArt::Shelf;
     };
@@ -412,7 +384,7 @@ fn build_card(
                 steps: tasks.lines,
                 ordered: tasks.ordered,
                 satoshi: crate::scenario::trial_satoshi(token).0.to_string(),
-                art: resolve_card_art(def.card_art.as_ref()),
+                art: card_picture(token, def.card_art.as_ref()),
                 done: bests.is_challenge_done(display),
                 is_new: is_new(token, bests),
                 routes,
@@ -433,7 +405,7 @@ fn build_hint(token: &'static str, hint: String) -> Option<(RowKind, HintCard)> 
     let def = crate::scenario::named_builtin_def(token)?;
     Some((
         row_kind_of(*ttype, *tref),
-        HintCard { token, art: resolve_card_art(def.card_art.as_ref()), hint },
+        HintCard { token, art: card_picture(token, def.card_art.as_ref()), hint },
     ))
 }
 
@@ -600,6 +572,7 @@ pub(crate) fn board_rows(bests: &TrialBests, show_all: bool) -> Vec<(&'static st
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::trials_diorama::Shape;
 
     fn tokens(row: &RowSpec) -> Vec<&'static str> {
         row.entries

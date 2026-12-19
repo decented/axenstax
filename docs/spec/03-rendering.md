@@ -2800,6 +2800,8 @@ Inventory slots and crafting grids display block textures. These are extracted f
 
 For 3D block previews in the inventory (optional enhancement), a small offscreen render target (64×64 per block type) renders the block model at an isometric angle. These previews are cached and regenerated only on resource pack change.
 
+**Trial card pictures (as built).** The Trials cards, hero view and the island's doorway cards paint a small isometric scene in egui (`trials_diorama`, `trials_diorama_ui`) from these same per-layer textures, so a card wears the look the world is drawn with (Cider Hill by default, `texture_registry::base_textures`). Cubes show their top, left and right faces (shade 255, 220, 188), with a light rim on the upper edges and a cool contact shadow, never black. Shaped blocks draw their real boxes (`block_shape::render_cuboids`, each face windowed into its tile); animals draw their own model parts face by face with the mob layers (`trials_diorama::figure`); items draw their inventory picture (`inventory_art::tile_image`); marks (glow, sparks, a fishing line, a flag and so on) are drawn shapes. No new texture layers are used. Elements are ordered back to front by a depth key in sixteenths of a block. `paint_diorama` returns false and draws nothing until every texture it needs is uploaded, so a card is never drawn as grey boxes (the caller may show a stand-in). The headless look harness uploads the same base textures (`test_game_harness/tests/trials_look_inventory.rs`), since `Renderer::new_headless` does not.
+
 ### 8.6 GPU Overlay Pipelines (Non-egui)
 
 Three elements bypass egui and render directly via dedicated GPU pipelines for simplicity and performance:
