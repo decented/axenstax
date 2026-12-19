@@ -332,6 +332,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "trials_content_ground.rs"]
     mod trials_content_ground;
+    #[path = "trial_start_views.rs"]
+    mod trial_start_views;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "trials_content_new.rs"]
     mod trials_content_new;

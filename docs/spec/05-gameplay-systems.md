@@ -3719,6 +3719,45 @@ restoration).
   holds only an empty bucket, so it finishes together with (and is named over)
   the carry route when the pool is built first.
 
+### 8b.4a Ground and scenery (Trials P2-1 and P2-6, 2026-12-19)
+
+- **Every arena names its ground** (lint `every_arena_trial_names_its_ground`). Indoor-style
+  trials (the lab, power, piston, mill and turbine trials, Creative builds) stay on
+  `"world_type": "flat"`. Outdoor trials stand in real scenery: a pinned `arena_seed` on the
+  current generator plus an `arena.pad`, with every arena cell on the pad.
+- **The pad** (`ArenaSetup::pad`, laid by `arena_build::pad` before fills, blocks and mobs):
+  floor at the cell under the spawn's feet; each footprint column gets the floor block, its gap
+  below filled down to solid ground (at most 24), and open air above for `clear` cells (and
+  higher where the ground stood higher, so nothing hangs over it). A ring `blend` cells wide is
+  graded 1:1 to the land round it; a ring column with water on top is left as a shore. Tufts
+  and flowers stay where the ground was already level, except where a mob stands. With a pad,
+  every arena write is relit (`lighting::relight_stamped`). Caps: 4,096 columns, clear 2..48,
+  blend 0..12.
+- **The start view** (`ArenaSetup::look`): every seat faces that offset on the fresh launch;
+  on touch an authored `touch_focus` still wins. A race faces down its course, towards the
+  finish.
+- **A pinned seed is a current-generator seed.** The fresh-launch path no longer stamps the
+  legacy generator on a seeded arena (Scavenger, Dig Dash, Satori Rush and the races moved; a
+  Satori Rush world saved before keeps its own generator when resumed). Scavenger and Satori
+  Rush also carry a 5 x 5 pad and a `look`, so a fresh run starts facing land, not a tree
+  trunk or open sea.
+- **Races** are laid from the world's spawn column (`trials::course_cells`), each on its own
+  seed (`TrialDef::seed`), course `RACE_COURSE` 2. A trials store from an older course drops its
+  race bests and rival ghosts on load (`TrialBests::drop_old_courses`, store field
+  `race_course`; a store with no field is course 1) and never merges them in; challenge
+  progress is kept. A `.axeghost` file below version 2 ran the old course and is refused
+  ("This ghost ran the old course, so it can't race the new one.").
+- **Proof:** `test_integration::dressed_arenas` builds every dressed arena on its pinned seed
+  with no GPU (pad level and open to the sky, every arena block has a floor, every mob stands in
+  air on solid ground, scenery in the start view) and checks the race courses and the seeded
+  runs' spawns; `game_harness_trial_start_views` shoots each start view through the real launch
+  and checks it built where the proof did. `arena_seed_scan` (ignored) is the seed search.
+- **Dig Dash** (internal id and file `hash-dash`, kind `HashDash`): renamed from Hash Dash,
+  since nothing in it hashes. It scores `Scoring::BlocksMined`, one per block that comes out
+  for the player (a break that carries work: natural, harvestable, not instant), and the end
+  card says "You mined N blocks!". `Scoring::Work` remains only for the built-in `test`
+  scenario (its lines now read "Score").
+
 ### 8b.5 The Trials island (Part C §C.3; built 2026-11-08)
 
 A walkable hub where each unlocked trial is a doorway. Code:

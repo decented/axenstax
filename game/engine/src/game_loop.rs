@@ -3976,6 +3976,7 @@ impl super::GameState {
             &mut self.water,
             &mut self.lava,
             &mut self.ecs,
+            &self.registry,
             origin,
             arena,
         );
@@ -3994,13 +3995,17 @@ impl super::GameState {
             return;
         };
         self.reset_postcard();
-        let (sx, sz) = (def.start_xz[0], def.start_xz[1]);
-        let (fx, fz) = (def.finish_xz[0], def.finish_xz[1]);
+        // The course is laid from the world's spawn column, which is always
+        // generated and dry (the origin of a v4 world can be open sea).
+        let [sx, sz, fx, fz] = crate::trials::course_cells(def, crate::chunk_stream::world_spawn_xz(&self.world, &self.biome_gen));
         let s_surf = self.surface_y(sx, sz);
         let f_surf = self.surface_y(fx, fz);
         self.players[0].player.pos =
             glam::Vec3::new(sx as f32 + 0.5, s_surf as f32 + 1.0, sz as f32 + 0.5);
         self.players[0].player.velocity = glam::Vec3::ZERO;
+        // Face down the course, towards the finish.
+        self.players[0].camera.yaw = (-((fx - sx) as f32)).atan2(-((fz - sz) as f32));
+        self.players[0].camera.pitch = 0.0;
         // W2 — a trial start is a teleport, not a fall.
         self.players[0].player.reset_fall();
         self.players[0].let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
@@ -7666,6 +7671,9 @@ impl super::GameState {
                 self.scenario_fresh_arena = true;
                 if let Some(a) = &arena {
                     self.apply_arena_setup(a);
+                    for seat in &mut self.players {
+                        crate::arena_build::face_look(a, seat);
+                    }
                     if crate::touch_input::is_touch_device() && let Some(seat) = self.players.first_mut() {
                         crate::scenario::face_touch_focus(a, seat);
                     }
@@ -12053,14 +12061,10 @@ impl super::GameState {
                                 log::warn!("experience-world wipe failed for '{folder}': {e}");
                             }
                         let mut meta = crate::save::WorldMeta::new(&dname);
+                        // A fixed arena seed (the races, Scavenger, Dig Dash,
+                        // Satori Rush, a dressed arena) is a seed on the current
+                        // generator, as every new world is (`WorldMeta::new`).
                         meta.seed = seed;
-                        // A fixed arena seed (Hash Dash, Satori Rush, the
-                        // scavenger hunt) was picked for the v2 terrain it makes:
-                        // keep that map. An arena with no fixed seed is just a
-                        // new world.
-                        if launch.def.arena_seed.is_some() {
-                            meta.worldgen_version = crate::biome::LEGACY_GENERATOR;
-                        }
                         meta.commands_enabled = true;
                         // Data-driven world shape from the def. Hash Dash / Satori
                         // Rush leave all of these None (normal survival world); The

@@ -1,6 +1,6 @@
 //! Scenario runner — the permanent in-engine capability to RUN a challenge
 //! scenario from a declarative [`ScenarioDef`] (DATA), with **no specific game
-//! hardcoded**. The games (Hash Dash, Satori Rush) are `ScenarioDef` values
+//! hardcoded**. The games (Dig Dash, Satori Rush) are `ScenarioDef` values
 //! delivered as official open-stash mods; this module is only the runner.
 //!
 //! Design: a [`ScenarioState`] lives as `pub(crate) scenario: Option<ScenarioState>`
@@ -12,9 +12,10 @@
 //!   * [`ScenarioState::on_material_gained`] — when a material enters the
 //!     inventory (e.g. a Satori gem), arming objective completion.
 //!
-//! Scoring is **work** (the proof-of-play tally), computed from
-//! `crafting::block_work` — see `docs/foundations/2026-06-03-work-based-hashing.md`
-//! and `docs/superpowers/specs/2026-06-03-conference-demo-plan.md` §2/§2b.
+//! Scoring is a plain count a player can check (`Scoring`): Dig Dash counts the
+//! blocks mined, Scavenger the different things held. `Scoring::Work` (the
+//! hardness-weighted tally, `crafting::block_work`) is kept for the built-in
+//! `test` scenario and older saved defs.
 
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +27,10 @@ mod content_tests;
 #[cfg(test)]
 mod machine_trials_tests;
 pub(crate) mod stand_on;
+mod arena_pad;
+pub use arena_pad::{ArenaPad, MAX_PAD_COLUMNS, MAX_PAD_FILL_DEPTH};
+#[cfg(test)]
+pub(crate) use arena_pad::{MAX_PAD_BLEND, MAX_PAD_CLEAR};
 pub(crate) use touch::{face_touch_focus, trial_satoshi_touch, trial_satoshi_touch_for_display};
 
 /// Which built-in challenge a def describes. Defs are *data*, but the kind tags
@@ -128,7 +133,12 @@ pub struct KitItem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Scoring {
     /// Running score = total work (sum of `block_work` over `can_harvest` breaks).
+    /// Only the built-in `test` scenario and defs saved before Dig Dash use it.
     Work,
+    /// Running score = blocks mined: one for each break that yields its block
+    /// (natural, harvestable, not instant; the breaks that carry work), so the
+    /// number is exactly what the player dug. Dig Dash.
+    BlocksMined,
     /// Running score = the CUMULATIVE number of DISTINCT item KINDS the player has
     /// held at any point — the Scavenger trial (3 minutes, survival, from nothing:
     /// grab or craft as many DIFFERENT things as you can). Accumulated from the
@@ -637,6 +647,14 @@ pub struct ArenaSetup {
     /// entry. A missing target has no effect on the normal camera.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touch_focus: Option<[i32; 3]>,
+    /// Optional level ground for an arena on a natural world (`world_type`
+    /// not flat): laid before everything else. See [`ArenaPad`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad: Option<ArenaPad>,
+    /// Optional start view: every seat faces this `[dx, dy, dz]` offset from
+    /// spawn on the fresh launch (a touch seat's `touch_focus` still wins).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<[i32; 3]>,
     /// Blocks to place: `at` is a `[dx, dy, dz]` offset from spawn, `block` a
     /// `/give`-style block name (resolved via the same registry as kits).
     #[serde(default)]
@@ -813,10 +831,14 @@ impl ScenarioState {
     /// successful `can_harvest` break, or `0` for non-harvestable / creative /
     /// instant breaks (which do no work). Adds to the score when scoring is `Work`.
     pub fn on_block_broken(&mut self, work: u64) {
-        if self.ended || self.def.scoring != Scoring::Work {
+        if self.ended {
             return;
         }
-        self.score = self.score.saturating_add(self.weighted_work(work));
+        match self.def.scoring {
+            Scoring::Work => self.score = self.score.saturating_add(self.weighted_work(work)),
+            Scoring::BlocksMined if work > 0 => self.score = self.score.saturating_add(1),
+            _ => {}
+        }
     }
 
     /// Scavenger hook — fold the player's CURRENT item-kind keys (see
@@ -1145,8 +1167,9 @@ pub fn builtin_test_def() -> ScenarioDef {
     }
 }
 
-/// Hash Dash — the first official challenge mod (Goal 3): a timed WORK
-/// score-attack. DATA, not code: the JSON artifact is the source of truth (the
+/// Dig Dash (internal id `hash-dash`, kept so its aliases and kind stay
+/// keyed) — the first official challenge mod (Goal 3): three minutes to mine
+/// as many blocks as you can, counted one by one (`Scoring::BlocksMined`). DATA, not code: the JSON artifact is the source of truth (the
 /// same file Goal 5 publishes to the AxeNStax open-stash); this embeds + parses
 /// it so `/scenario hash-dash` works offline / before any live fetch.
 pub const HASH_DASH_JSON: &[u8] = include_bytes!("../assets/scenarios/hash-dash.json");
@@ -2078,7 +2101,7 @@ pub fn named_builtin_def(name: &str) -> Option<ScenarioDef> {
 /// challenges. The first name of a row is canonical (what Tab offers).
 const NAMED_BUILTINS: &[(&[&str], fn() -> Option<ScenarioDef>)] = &[
     (&["test"], || Some(builtin_test_def())),
-    (&["hash-dash", "hashdash"], || load_scenario_def(HASH_DASH_JSON).ok()),
+    (&["dig-dash", "hash-dash", "digdash", "hashdash"], || load_scenario_def(HASH_DASH_JSON).ok()),
     (&["satori-rush", "satorirush"], || load_scenario_def(SATORI_RUSH_JSON).ok()),
     (&["trials-island"], || load_scenario_def(TRIALS_ISLAND_JSON).ok()),
     (&["onboarding", "getting-started"], || load_scenario_def(ONBOARDING_JSON).ok()),
@@ -2649,17 +2672,15 @@ mod tests {
     fn hash_dash_def_shape() {
         let d = hash_dash_def();
         assert_eq!(d.kind, ScenarioKind::HashDash);
-        assert_eq!(d.scoring, Scoring::Work);
+        assert_eq!(d.scoring, Scoring::BlocksMined);
+        assert_eq!(d.display_name, "Dig Dash", "the name says what it is: no hashing happens in it");
         // Hard ~3-minute timer (3600 ticks @ 20 TPS = 180s).
         assert_eq!(d.objective, Objective::Timed { ticks: 3600 });
         // Hand-only start (owner call 2026-06-06): no kit — you begin bare-handed
         // and the winning strategy is to SPEED-CRAFT up the tool tree (punch wood
         // → wood tools → stone → harder blocks) inside the timer. Tooling up fast
         // IS the run, not a positioning decision off a free stone kit.
-        assert!(d.kit.is_empty(), "Hash Dash starts hand-only — no kit");
-        // Slightly steeper-than-linear so harder blocks out-rate easy ones — the
-        // lever that makes racing UP the tool tree pay off.
-        assert!(d.tuning.work_exponent > 1.0);
+        assert!(d.kit.is_empty(), "Dig Dash starts hand-only — no kit");
     }
 
     #[test]
@@ -2679,7 +2700,9 @@ mod tests {
         let mut s = ScenarioState::new(hash_dash_def());
         s.on_block_broken(crate::crafting::block_work(crate::block::STONE));
         s.on_block_broken(crate::crafting::block_work(crate::block::OAK_LOG));
-        assert!(s.score() > 0, "work must accrue into the Hash Dash score");
+        // A break that yields nothing (instant, placed or unharvestable) is not a block mined.
+        s.on_block_broken(0);
+        assert_eq!(s.score(), 2, "Dig Dash counts the blocks mined, one each");
         for _ in 0..3599 {
             assert!(!s.tick(), "must not end before the 3600th tick");
         }

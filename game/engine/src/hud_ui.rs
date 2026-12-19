@@ -2717,7 +2717,8 @@ pub fn draw_scenario_hud(
             let secs_total = scenario.remaining_ticks() / 20;
             let line = format!("⏱  {}:{:02}", secs_total / 60, secs_total % 60);
             match scenario.def().scoring {
-                crate::scenario::Scoring::Work => format!("{line}   Work {}", scenario.score()),
+                crate::scenario::Scoring::Work => format!("{line}   Score {}", scenario.score()),
+                crate::scenario::Scoring::BlocksMined => format!("{line}   ⛏ {} mined", scenario.score()),
                 crate::scenario::Scoring::InventoryVariety => {
                     format!("{line}   🎒 {} different", scenario.score())
                 }
@@ -2824,8 +2825,14 @@ fn draw_scenario_badge(ctx: &egui::Context, vp: &ViewportPts, player_index: usiz
         });
 }
 
+/// Dig Dash's result: how many blocks the player mined, said plainly.
+pub(crate) fn blocks_mined_line(n: u64) -> String {
+    let word = if n == 1 { "block" } else { "blocks" };
+    format!("You mined {n} {word}!")
+}
+
 /// The headline + detail lines for a finished scenario, by objective. Generic
-/// so the official mods (Hash Dash timed score-attack, Satori Rush speedrun)
+/// so the official mods (Dig Dash timed dig, Satori Rush speedrun)
 /// reuse the same end card unchanged.
 fn scenario_result_text(scenario: &crate::scenario::ScenarioState) -> (String, String) {
     match scenario.def().objective {
@@ -2836,7 +2843,9 @@ fn scenario_result_text(scenario: &crate::scenario::ScenarioState) -> (String, S
                     let word = if n == 1 { "different thing" } else { "different things" };
                     format!("{n} {word} collected!")
                 }
-                _ => format!("{} work done", scenario.score()),
+                crate::scenario::Scoring::BlocksMined => blocks_mined_line(scenario.score()),
+                // The built-in `test` scenario's hardness-weighted tally.
+                _ => format!("Score: {}", scenario.score()),
             };
             ("Time's up!".to_string(), detail)
         }

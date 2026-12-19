@@ -19,7 +19,8 @@ pub(crate) fn status(run: &ScenarioState) -> Option<String> {
             let secs = run.remaining_ticks() / 20;
             let time = format!("{}:{:02}", secs / 60, secs % 60);
             Some(match run.def().scoring {
-                Scoring::Work => format!("{time} · Work {}", run.score()),
+                Scoring::Work => format!("{time} · Score {}", run.score()),
+                Scoring::BlocksMined => format!("{time} · {} mined", run.score()),
                 Scoring::InventoryVariety => format!("{time} · {} different", run.score()),
                 Scoring::None => time,
             })

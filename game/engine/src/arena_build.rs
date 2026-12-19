@@ -3,12 +3,16 @@
 //! same code runs in the game (`GameState::apply_arena_setup`, which then
 //! re-meshes what changed) and in tests.
 //!
-//! Order: `fills` first, then `blocks` (so single blocks sit on top of a
-//! fill), then `mobs`. Offsets are from `origin`, the spawn cell.
+//! Order: the `pad` first (level ground on a natural world, `pad.rs`), then
+//! `fills`, then `blocks` (so single blocks sit on top of a fill), then `mobs`.
+//! Offsets are from `origin`, the spawn cell. With a pad, every cell the arena
+//! wrote is relit (a cut hill's floor would otherwise stay dark).
 
 use crate::scenario::ArenaSetup;
 use crate::water::WaterSystem;
 use crate::world::World;
+
+mod pad;
 
 /// The biggest box one fill may cover. A bundled fill is a few thousand cells;
 /// this stops a hostile community def from stalling the first tick.
@@ -90,7 +94,7 @@ pub(crate) fn build_fills(
     arena: &ArenaSetup,
 ) -> Vec<(i32, i32, i32)> {
     let mut touched = std::collections::HashMap::new();
-    lay_fills(world, water, lava, origin, arena, &mut touched);
+    lay_fills(world, water, lava, origin, arena, &mut touched, &mut Vec::new());
     touched.into_values().collect()
 }
 
@@ -103,6 +107,7 @@ fn lay_fills(
     (ox, oy, oz): (i32, i32, i32),
     arena: &ArenaSetup,
     touched: &mut Touched,
+    changes: &mut Vec<crate::lighting::CellChange>,
 ) {
     let mut note = |cell: (i32, i32, i32)| {
         touched.entry(World::block_to_chunk(cell.0, cell.1, cell.2)).or_insert(cell);
@@ -120,6 +125,7 @@ fn lay_fills(
             for dz in lo[2]..=hi[2] {
                 for dx in lo[0]..=hi[0] {
                     let cell = (ox + dx, oy + dy, oz + dz);
+                    changes.push((cell, world.get_block(cell.0, cell.1, cell.2), block_id));
                     put_cell(world, water, lava, cell, block_id);
                     // The terrain is the arena's, not the player's: a cell the
                     // player once placed into reads as natural again, with no
@@ -132,27 +138,29 @@ fn lay_fills(
     }
 }
 
-/// Build `arena` round `origin`. Returns one cell per chunk the blocks
-/// touched, for the caller to re-mesh.
+/// Build `arena` round `origin`. Returns one cell per chunk whose blocks or
+/// light changed, for the caller to re-mesh.
 pub(crate) fn build_arena(
     world: &mut World,
     water: &mut WaterSystem,
     lava: &mut crate::lava::LavaSystem,
     ecs: &mut hecs::World,
+    registry: &crate::block::BlockRegistry,
     origin: (i32, i32, i32),
     arena: &ArenaSetup,
 ) -> Vec<(i32, i32, i32)> {
     let (ox, oy, oz) = origin;
     let mut touched = Touched::new();
-    lay_fills(world, water, lava, origin, arena, &mut touched);
-    let mut note = |cell: (i32, i32, i32)| {
-        touched.entry(World::block_to_chunk(cell.0, cell.1, cell.2)).or_insert(cell);
+    let mut changes = match &arena.pad {
+        Some(p) => pad::lay(world, water, registry, origin, p),
+        None => Vec::new(),
     };
+    lay_fills(world, water, lava, origin, arena, &mut touched, &mut changes);
     for b in &arena.blocks {
         let Some(block_id) = arena_block(&b.block) else { continue };
         let cell = (ox + b.at[0], oy + b.at[1], oz + b.at[2]);
+        changes.push((cell, world.get_block(cell.0, cell.1, cell.2), block_id));
         put_cell(world, water, lava, cell, block_id);
-        note(cell);
     }
     for m in &arena.mobs {
         let Some(kind) = crate::mob::MobType::from_name(&m.mob) else {
@@ -166,6 +174,17 @@ pub(crate) fn build_arena(
                 (oy + m.at[1]) as f32 + 0.5,
                 (oz + m.at[2]) as f32 + 0.5,
             );
+            // On a pad, a tuft or flower the pad kept where a mob stands goes.
+            if arena.pad.is_some() {
+                for dy in 0..2 {
+                    let cell = (pos.x.floor() as i32, oy + m.at[1] + dy, oz + m.at[2]);
+                    let here = world.get_block(cell.0, cell.1, cell.2);
+                    if here != crate::block::AIR && !registry.is_solid(here) && !crate::block::is_fluid(here) {
+                        world.set_block(cell.0, cell.1, cell.2, crate::block::AIR);
+                        changes.push((cell, here, crate::block::AIR));
+                    }
+                }
+            }
             let e = crate::entity::spawn_mob(ecs, kind, pos);
             // A blimp may start with gas (`"gas": "full"`), so a trial can fly at once.
             if let Some(gas) = m.starting_gas()
@@ -178,5 +197,37 @@ pub(crate) fn build_arena(
             let _ = ecs.insert_one(e, crate::entity::Authored);
         }
     }
+    for &(cell, _, _) in &changes {
+        touched.entry(World::block_to_chunk(cell.0, cell.1, cell.2)).or_insert(cell);
+    }
+    if arena.pad.is_some() {
+        // Relighting spreads past the written sections, and a cut at a
+        // section's edge bares a face its neighbour draws: re-mesh every
+        // loaded section next to a written one as well.
+        crate::lighting::relight_stamped(world, registry, &changes);
+        let cs = crate::chunk::CHUNK_SIZE as i32;
+        let written: Vec<_> = touched.keys().copied().collect();
+        for (cx, cy, cz) in written {
+            for (dx, dy, dz) in (-1..=1).flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| (x, y, z)))) {
+                let n = (cx + dx, cy + dy, cz + dz);
+                if (0..=crate::world::MAX_CHUNK_Y).contains(&n.1) && world.has_chunk(n.0, n.1, n.2) {
+                    touched.entry(n).or_insert((n.0 * cs, n.1 * cs, n.2 * cs));
+                }
+            }
+        }
+    }
     touched.into_values().collect()
+}
+
+/// The start view (`ArenaSetup::look`): turn `seat` to face that offset from
+/// its spawn cell. Run once, on the fresh launch, after the arena is built.
+pub(crate) fn face_look(arena: &ArenaSetup, seat: &mut crate::player_slot::PlayerSlot) {
+    let Some(at) = arena.look else { return };
+    let target = seat.player.pos.floor() + glam::IVec3::from_array(at).as_vec3() + glam::Vec3::splat(0.5);
+    let d = target - seat.player.eye_pos();
+    if d.x.hypot(d.z) < 0.01 {
+        return;
+    }
+    seat.camera.yaw = (-d.x).atan2(-d.z);
+    seat.camera.pitch = d.y.atan2(d.x.hypot(d.z));
 }

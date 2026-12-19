@@ -106,6 +106,8 @@ mod handover_chain;
 mod handover_carry_fixture;
 pub mod audit_cross_wave;
 pub mod trials_lint;
+pub(crate) mod dressed_arenas; // Trials P2-1: arenas on a pad in real scenery, proven on their pinned seeds.
+mod arena_seed_scan; // Trials P2-1: the seed search the pinned seeds came from (ignored).
 mod trials_machines; // Trials audit P1-8: the machine trials' arenas against the rules they teach.
 pub mod packaging_copy_lint;
 pub mod weather;
