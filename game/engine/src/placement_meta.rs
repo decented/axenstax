@@ -129,7 +129,10 @@ pub fn placement_meta(placed: BlockId, face: [i32; 3], fwd: glam::Vec3) -> Optio
             crate::block_shape::BlockShape::Bed => {
                 crate::bed::foot_meta(crate::block_shape::facing_from_forward(fwd.x, fwd.z))
             }
-            crate::block_shape::BlockShape::FullCube => 0,
+            // The Wind Turbine faces the way the player looks: the power
+            // device stamp below writes it.
+            crate::block_shape::BlockShape::Turbine
+            | crate::block_shape::BlockShape::FullCube => 0,
         };
         stamped = Some(m);
     }

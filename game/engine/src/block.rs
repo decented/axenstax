@@ -3660,19 +3660,21 @@ impl BlockRegistry {
         });
         // Wind, Copper & Electricity wave §2.2 — the Wind Turbine, still / turning
         // (the Windmill until 2026-12; the registry names keep the old word, the
-        // player sees `Item::name`'s "Wind Turbine"). A slim mast, nacelle and
-        // three blades on each side (`turbine_art`); the turning twin's blades
-        // turn (`renderer::turbine`). Top + bottom are the iron block's steel.
-        // Emits no light (see `light_emission`).
+        // player sees `Item::name`'s "Wind Turbine"). A shaped block
+        // (`BlockShape::Turbine`, `turbine_shape`): a slim mast, nacelle and nose
+        // drawn from the iron block's steel (`tex_top`), and a cut-out rotor of
+        // three blades (`tex_side`, `turbine_art`); the turning twin's blades
+        // turn (`renderer::turbine`). `transparent` like every shaped solid, so
+        // light passes the slim mast. Emits no light (see `light_emission`).
         blocks.push(BlockDef { // 318 WINDMILL
             name: "electricity:windmill",
-            solid: true, transparent: false, gravity: false,
+            solid: true, transparent: true, gravity: false,
             color: [0.62, 0.78, 0.86],
             tex_top: TEX_IRON_BLOCK, tex_bottom: TEX_IRON_BLOCK, tex_side: TEX_WINDMILL,
         });
         blocks.push(BlockDef { // 319 WINDMILL_TURNING
             name: "electricity:windmill_turning",
-            solid: true, transparent: false, gravity: false,
+            solid: true, transparent: true, gravity: false,
             color: [0.64, 0.80, 0.88],
             tex_top: TEX_IRON_BLOCK, tex_bottom: TEX_IRON_BLOCK,
             tex_side: TEX_WINDMILL_TURNING,

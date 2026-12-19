@@ -761,6 +761,19 @@ fn emit_non_solid_blocks(
                         let uvs = shaped_cuboid_uvs(shape, index, cuboid, mn, mx, m);
                         emit_cuboid(mn, mx, tex, &uvs, light_f, sky_f, vertices, indices);
                     }
+                    // The Wind Turbine's rotor: a cut-out picture on two quads in
+                    // the cutout bucket, so the sky shows between the blades.
+                    if shape == crate::block_shape::BlockShape::Turbine {
+                        emit_turbine_rotor(
+                            [obx, oby, obz],
+                            crate::meta::facing(m),
+                            registry.tex_side(block_id),
+                            light_f,
+                            sky_f,
+                            &mut cutout.vertices,
+                            &mut cutout.indices,
+                        );
+                    }
                     // Wave 2c — a filled Item Frame draws its framed *block* item
                     // (non-block items show only on the read-on-look HUD) by the
                     // one item model (`item_model`): a cube item is the small cube
@@ -1206,6 +1219,11 @@ fn shaped_tex(id: BlockId, shape: crate::block_shape::BlockShape, m: u8, registr
         let half = if crate::block_shape::door_is_top(m) { registry.tex_top(id) } else { registry.tex_side(id) };
         return [half; 3];
     }
+    // The Wind Turbine's body is its steel (`tex_top`) all over; its side layer
+    // is the rotor picture, drawn on the rotor quads (`emit_turbine_rotor`).
+    if shape == crate::block_shape::BlockShape::Turbine {
+        return [registry.tex_top(id); 3];
+    }
     [registry.tex_top(id), registry.tex_side(id), registry.tex_bottom(id)]
 }
 
@@ -1227,6 +1245,11 @@ fn shaped_cuboid_uvs(
             CubeUvs::anchored(local.min, local.max)
         }
         (BlockShape::Lever, 1) => LEVER_HANDLE_UVS,
+        // Plain windows of the steel tile: pale mast, mid nacelle, white nose.
+        (BlockShape::Turbine, i) => {
+            let [x0, y0, x1, y1] = crate::turbine_shape::body_window(i);
+            CubeUvs::uniform(UvRect::texels(x0, y0, x1, y1))
+        }
         // Tiling material textures (slabs, stairs, walls, doors, the lever's
         // base, the item frame's plate, ...).
         _ => CubeUvs::corner(min, max),
@@ -1407,6 +1430,34 @@ fn emit_framed_sprite(
             vertices.push(Vertex {
                 position: (centre + to_cell(*corner)).to_array(),
                 normal,
+                tex_layer: layer | CUTOUT_FLAG,
+                uv,
+                light,
+                sky_light: sky,
+            });
+        }
+        indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+}
+
+/// The Wind Turbine's rotor (`turbine_shape::rotor_quads`) in the cell whose
+/// min corner is `cell`: its picture `layer` cut out ([`CUTOUT_FLAG`]), lit by
+/// the turbine cell's light, for the chunk's cutout bucket.
+fn emit_turbine_rotor(
+    cell: [f32; 3],
+    facing: crate::meta::Facing,
+    layer: u32,
+    light: f32,
+    sky: f32,
+    vertices: &mut Vec<Vertex>,
+    indices: &mut Vec<u32>,
+) {
+    for q in crate::turbine_shape::rotor_quads(facing) {
+        let base = vertices.len() as u32;
+        for (corner, uv) in q.corners.iter().zip(q.uvs) {
+            vertices.push(Vertex {
+                position: [cell[0] + corner[0], cell[1] + corner[1], cell[2] + corner[2]],
+                normal: q.normal,
                 tex_layer: layer | CUTOUT_FLAG,
                 uv,
                 light,

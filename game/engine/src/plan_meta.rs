@@ -41,6 +41,8 @@ pub fn kept(id: BlockId, m: u8) -> u8 {
         BlockShape::Stairs | BlockShape::Trapdoor | BlockShape::FenceGate | BlockShape::Bed => m & (FACING_MASK | STATE_MASK),
         BlockShape::Door => m & (FACING_MASK | STATE_MASK | DOOR_AUX),
         BlockShape::Slab | BlockShape::Sign | BlockShape::ItemFrame | BlockShape::Button | BlockShape::Lever => m & FACING_MASK,
+        // A power device's facing, as for the other power blocks below.
+        BlockShape::Turbine => m & FACING_MASK,
         BlockShape::SnowLayer => m & meta::AUX_MASK,
         BlockShape::Pane | BlockShape::Fence | BlockShape::Wall | BlockShape::PressurePlate => 0,
         BlockShape::FullCube => {

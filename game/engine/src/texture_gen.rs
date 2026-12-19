@@ -784,8 +784,8 @@ pub(crate) fn gen_water_wheel_turning() -> Vec<u8> {
     water_wheel_face(4821, std::f32::consts::FRAC_PI_8, true)
 }
 
-/// Wind Turbine still (509; the Windmill until 2026-12): blades parked in a Y on
-/// a slim mast (`turbine_art`, which the built-in look's tile is drawn from too).
+/// Wind Turbine still (509; the Windmill until 2026-12): the cut-out rotor, blades
+/// parked in a Y (`turbine_art`, which the built-in look's tile is drawn from too).
 fn gen_windmill() -> Vec<u8> {
     crate::turbine_art::idle()
 }
@@ -6396,8 +6396,8 @@ mod tests {
         );
     }
 
-    /// Wind, Copper & Electricity wave §2.2 — the two Wind Turbine faces are real,
-    /// distinct, opaque layers at their constants, and they must not read as
+    /// Wind, Copper & Electricity wave §2.2 — the two Wind Turbine rotors are real,
+    /// distinct, cut-out layers at their constants, and they must not read as
     /// the Water Wheel (the two sources sit side by side in the recipe book).
     #[test]
     fn windmill_layers_sit_at_their_constants_and_differ() {
@@ -6409,8 +6409,8 @@ mod tests {
         assert_eq!(idle.len(), PIXELS, "the still turbine is a 16x16 RGBA layer");
         assert_eq!(turning.len(), PIXELS, "the turning turbine is a 16x16 RGBA layer");
         assert!(
-            idle.chunks(4).all(|p| p[3] == 255),
-            "an opaque block face must be fully opaque"
+            idle.chunks(4).any(|p| p[3] == 0) && idle.chunks(4).any(|p| p[3] == 255),
+            "the turbine's rotor is a cut-out: blades on a clear background"
         );
         assert_ne!(idle, turning, "the turning blades must read differently from the still ones");
         assert_ne!(
