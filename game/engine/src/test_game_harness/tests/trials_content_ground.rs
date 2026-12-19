@@ -44,20 +44,20 @@ fn game_harness_arena_trials_have_ground_on_five_seeds() {
     let mut bad = Vec::new();
     for run in 0..5 {
         assert!(hg.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
-        // First Light: the campfire is arena cell [6,-1,1]; its ground is [6,-2,1].
+        // First Light: the campfire is arena cell [6,0,2]; its ground is [6,-1,2].
         play_from_lobby(&mut hg, crate::scenario::named_builtin_def("onboarding").unwrap());
         let sp = hg.state.arena_spawn.expect("arena laid");
         let o = (sp.x.floor() as i32, sp.y.floor() as i32, sp.z.floor() as i32);
         let w = &hg.state.world;
-        let fire = w.get_block(o.0 + 6, o.1 - 1, o.2 + 1);
-        let under = w.get_block(o.0 + 6, o.1 - 2, o.2 + 1);
+        let fire = w.get_block(o.0 + 6, o.1, o.2 + 2);
+        let under = w.get_block(o.0 + 6, o.1 - 1, o.2 + 2);
         let spawn_ground = w.get_block(o.0, o.1 - 1, o.2);
         let fire_is_fire = fire == crate::block::CAMPFIRE || fire == crate::block::CAMPFIRE_UNLIT;
         eprintln!(
             "GROUND onboarding run {run}: spawn y {} (block under spawn {spawn_ground}); campfire cell {fire} ({fire_is_fire}), under it {under} (solid {}); column at the fire, top first {:?}",
             o.1,
             solid_ground(under),
-            column(w, o.0 + 6, o.1 - 1, o.2 + 1)
+            column(w, o.0 + 6, o.1, o.2 + 2)
         );
         if !(fire_is_fire && solid_ground(under)) {
             bad.push(format!("onboarding run {run}: the campfire has no ground under it"));
