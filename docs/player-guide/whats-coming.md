@@ -159,7 +159,7 @@ More landed since then:
   piston pushes forward. See the [Electricity guide](electricity.md).
 - **Wind, Copper & Electricity wave** — **Copper Ore** now generates underground (a mid-depth
   stone band), so the whole electricity chain — dig, smelt, wire it up — is a normal Survival
-  playthrough for the first time. The **Windmill** turns in real, weather-driven wind (build it
+  playthrough for the first time. The **Wind Turbine** (then called the Windmill) turns in real, weather-driven wind (build it
   high for a reliable breeze). A batch of electricity bugs got fixed along the way: a Battery no
   longer tops itself up off its own wire forever, and a friend's own switches (Lever, Button,
   Hand Crank, Plunger Detonator, Mirror) now work on your hosted world. Six new Trials cover
@@ -259,7 +259,7 @@ workstations coming. See **[Farming](farming.md)**.
 
 Phases 1–2 (the wired grid + sensors) shipped, and so have both free-running
 generators — the **Water Wheel** (needs a *stream*, not a pond) and the
-**Windmill** (needs open sky and, ideally, some altitude). See
+**Wind Turbine** (needs open sky and, ideally, some altitude). See
 **[Electricity](electricity.md)**. Analog signal **strength** and an energy
 economy are what's left of Phase 3.
 

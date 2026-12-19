@@ -72,7 +72,7 @@ is never renumbered or reused, because a saved chunk stores the bare `u16`. Toda
 |---|---|
 | `0` | `genesis:air` |
 | `1..=282` | Terrain, wood families, workstations, economy blocks, electricity (`electricity:*`), signals and sensors |
-| `283..=319` | F1 shaped blocks (`STONE_SLAB` 283, `STONE_STAIRS` 284, `OAK_FENCE_GATE` 285, `OAK_TRAPDOOR` 286, `GLASS_PANE` 287, `IRON_BARS` 288, `OAK_DOOR` 289, `COBBLESTONE_WALL` 290, sign, frame), Spec 49 explosives, pistons, saplings, snow layer, pet bed, water wheel, windmill (`WINDMILL_TURNING` 319) |
+| `283..=319` | F1 shaped blocks (`STONE_SLAB` 283, `STONE_STAIRS` 284, `OAK_FENCE_GATE` 285, `OAK_TRAPDOOR` 286, `GLASS_PANE` 287, `IRON_BARS` 288, `OAK_DOOR` 289, `COBBLESTONE_WALL` 290, sign, frame), Spec 49 explosives, pistons, saplings, snow layer, pet bed, water wheel, wind turbine (`WINDMILL` 318 / `WINDMILL_TURNING` 319; the Windmill before 2026-12) |
 | `320..=372` | **Building variants** (53 ids): the slab, stairs, door, trapdoor, fence gate and wall of every wood and stone that did not have one. Generated from one table (`game/engine/src/building_variants.rs`); see Spec 05 §1.4 |
 | `373..=380` | Living world blocks (Feast Table 373 to Site Board 379) and the hand Lantern 380 |
 | `381..=384` | **Held for the Tier 3 branch** (Hearth 381, Sawmill 382, Stone Mill 383, Bloomery 384), registered as plain stone-looking stand-ins (`genesis:reserved_381` to `_384`) so 385 can follow; `block::is_reserved` keeps them out of the creative list, the pick, the recipes and a joiner's edits (refused as malformed). Replaced by the real blocks when the branches merge |

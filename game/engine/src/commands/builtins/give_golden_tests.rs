@@ -210,6 +210,9 @@ const GOLDEN: &[(&str, Expect)] = &[
     ("water_wheel", Expect::Block(block::WATER_WHEEL)),
     ("waterwheel", Expect::Block(block::WATER_WHEEL)),
     ("wheel", Expect::Block(block::WATER_WHEEL)),
+    ("wind_turbine", Expect::Block(block::WINDMILL)),
+    ("windturbine", Expect::Block(block::WINDMILL)),
+    ("turbine", Expect::Block(block::WINDMILL)),
     ("windmill", Expect::Block(block::WINDMILL)),
     ("wind_mill", Expect::Block(block::WINDMILL)),
     ("mill", Expect::Block(block::WINDMILL)),
@@ -838,4 +841,22 @@ fn block_names_is_the_placeable_subset() {
         assert!(item_names().contains(name));
         assert!(matches!(resolve_item(name, 1).unwrap().item, Item::Block(_)), "{name}");
     }
+}
+
+/// The Wind Turbine was called the Windmill until 2026-12. Both names (and the
+/// display names) must give the same block, so old kits, scenario JSON, saved
+/// commands and new typing all agree; the new name is the one suggested.
+#[test]
+fn wind_turbine_and_windmill_name_the_same_block() {
+    let reg = crate::block::BlockRegistry::new();
+    let item = resolve_item("wind_turbine", 1).unwrap().item;
+    assert_eq!(item, Item::Block(block::WINDMILL));
+    for name in ["windmill", "Windmill", "Wind Turbine", "wind turbine", "turbine", "wind_mill"] {
+        assert_eq!(resolve_item(name, 1).unwrap().item, item, "{name}");
+    }
+    assert_eq!(item.name(&reg), "Wind Turbine");
+    assert_eq!(Item::Block(block::WINDMILL_TURNING).name(&reg), "Wind Turbine Turning");
+    assert_eq!(resolve_item("Wind Turbine Turning", 1).unwrap().item, Item::Block(block::WINDMILL_TURNING));
+    let has = |n: &str| item_names().iter().any(|x| x == n);
+    assert!(has("wind_turbine") && !has("windmill"), "the new name is the one offered");
 }

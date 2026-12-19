@@ -2927,8 +2927,10 @@ so `server_raining` (and the divergence) no longer exist.
 
 #### Wind — SHIPPED 2026-09-07 (Wind, Copper & Electricity wave)
 
+> **Name (2026-12).** The block is the **Wind Turbine** to the player: it makes electricity, so it is not a mill. It was called the Windmill before 2026-12. The code keeps the old identifiers (`WINDMILL` 318, `WINDMILL_TURNING` 319, `PowerDeviceKind::Windmill`, `TurningSource::Windmill`, texture keys `blocks/windmill*`), so saves and the wire are unchanged, and `/give`, kits and arenas accept `windmill` alongside `wind_turbine`.
+
 `wind.rs` is a **pure, deterministic** derived signal — never saved, never
-synced, no protocol change — so a hosted world's Windmills behave identically
+synced, no protocol change — so a hosted world's Wind Turbines behave identically
 on the server and on every client. `wind::sample(tick, weather, seed, y)` is a
 function of state every side of the wire already agrees on: the tick counter,
 the synced weather window (`GameServer.weather`, "Weather sync (P9)" above)
@@ -2948,11 +2950,11 @@ and the world seed, plus the querying position's height.
   `+0.004`/block, needing +75 blocks for the cap — outside any legal build, so
   altitude wasn't really a lever at all; retuned before ship.)
 - Speed is clamped to `0.0..=1.0`. Direction is slow seeded noise (~5-minute
-  period) quantised to the eight compass points; the Windmill itself is
+  period) quantised to the eight compass points; the Wind Turbine itself is
   omnidirectional this wave — direction currently only drives the F3
   read-out and hover label.
-- One sea-level sample is taken per tick and lifted per-Windmill via
-  `wind::with_altitude` (cheaper than re-running the noise per mill; exactly
+- One sea-level sample is taken per tick and lifted per-turbine via
+  `wind::with_altitude` (cheaper than re-running the noise per turbine; exactly
   equal to sampling at that height directly, since `altitude_bonus(SEA_LEVEL)`
   is zero).
 
@@ -2960,23 +2962,23 @@ and the world seed, plus the querying position's height.
 `< 0.20`, **light** `< 0.35`, **fresh** `< 0.60`, **strong** `< 0.85`,
 **gale** `≥ 0.85`.
 
-**The Windmill turn rule** (`power::windmill_turns` / `windmill_is_exposed`):
+**The Wind Turbine turn rule** (`power::windmill_turns` / `windmill_is_exposed`):
 
 - **Exposed** — clear sky for `WINDMILL_SKY_SCAN` (8) cells directly above the
-  mill, **and** at least two of its four horizontal neighbours clear. An
-  enclosed mill never turns, however hard it blows.
+  turbine, **and** at least two of its four horizontal neighbours clear. An
+  enclosed turbine never turns, however hard it blows.
 - **"Clear" is SOLIDITY OR FLUID, not "not AIR."** `blocks_wind` reads the
   block registry's `solid` flag plus `block::is_fluid` (water/lava collide
   like solids but were never `solid`) — so glass, leaves, water, lava and snow
   layers all block the wind, while a Cable, torch or sapling standing on the
-  mill's own output face does **not** (found as a real bug: without this, a
-  mill could not be wired up through the one face that makes sense).
+  turbine's own output face does **not** (found as a real bug: without this, a
+  turbine could not be wired up through the one face that makes sense).
 - **Hysteresis** — `WINDMILL_START = 0.35` to start turning from still,
   `WINDMILL_STOP = 0.30` to stop once turning; the gap stops a lull flickering
-  the mill on and off. Sea-level duty cycle on a clear day sits ~0.38–0.51
-  across seeds (by design — intermittent); at +30 it is ~1.00 (a hilltop mill
+  the turbine on and off. Sea-level duty cycle on a clear day sits ~0.38–0.51
+  across seeds (by design — intermittent); at +30 it is ~1.00 (a hilltop turbine
   effectively never stops on a clear day — noted as a tester feel
-  question: if a hilltop mill should still stutter occasionally, the lever is
+  question: if a hilltop turbine should still stutter occasionally, the lever is
   `ALTITUDE_CAP`, not `ALTITUDE_PER_BLOCK`).
 - A transition (still → turning or turning → still) swaps the block to/from
   the `WINDMILL_TURNING` twin exactly once, pushes a `BlockChange`, marks
@@ -2984,7 +2986,7 @@ and the world seed, plus the querying position's height.
 
 **`weather_lock` is a LOCAL-tick pin, not a world rule.** A Trial can pin the
 sky (`ScenarioDef.weather_lock` — `"clear"` / `"rain"` / `"storm"`), which is
-how a windmill trial guarantees a breeze. It is applied in exactly one place:
+how a wind turbine trial guarantees a breeze. It is applied in exactly one place:
 the single-player / local client tick, after `weather::advance` and before the
 power step samples the wind. `GameServer::tick` knows nothing about it, so on a
 **joined** client the v59 weather sync would overwrite the pinned window with the
@@ -3331,7 +3333,7 @@ Middle mouse button, native and web; keyboard + mouse only (no gamepad or touch 
 
 - **Target**: the block `PlayerSlot::target_block` holds, the same ray break and place use (`effective_reach`: `REACH_DISTANCE` 5.0 plus any Reach Claw bonus). Fluids are never a ray target.
 - **Gating**: only with the cursor captured, so not while chat, the inventory or crafting screen, the Explorer, a container or any other panel is open (they free the cursor); not when dead; not during a Director shot, the scenario end card, a ghost (plan) preview or a frozen pack window.
-- **Item** (`pick_block::pick_item_for(block) -> Option<Item>`): the block's item form, built from the engine's existing mappings and not a parallel table. A crop stage gives the item that sows it (`use_edits::sown_crop` inverted: wheat seeds, carrot, potato, corn/cotton/hemp/flower seeds; papyrus gives the reed); a mature wild flower gives the flower block; a sapling or economy block gives the material that places as it (`item::material_as_placeable_block` inverted); lit and animated variants give the idle block (campfire to unlit campfire, lit furnace/cable/lamp/steam generator, turning wheel/windmill, deepslate variants, tapped rubber log), matching the normalisations `BlockRegistry::mine_drop` already makes; ore, log, leaves and stone give the block itself (not the raw drop). Doors, beds and torches are one block id each (half or facing is placement metadata), so the block is the item.
+- **Item** (`pick_block::pick_item_for(block) -> Option<Item>`): the block's item form, built from the engine's existing mappings and not a parallel table. A crop stage gives the item that sows it (`use_edits::sown_crop` inverted: wheat seeds, carrot, potato, corn/cotton/hemp/flower seeds; papyrus gives the reed); a mature wild flower gives the flower block; a sapling or economy block gives the material that places as it (`item::material_as_placeable_block` inverted); lit and animated variants give the idle block (campfire to unlit campfire, lit furnace/cable/lamp/steam generator, turning wheel/wind turbine, deepslate variants, tapped rubber log), matching the normalisations `BlockRegistry::mine_drop` already makes; ore, log, leaves and stone give the block itself (not the raw drop). Doors, beds and torches are one block id each (half or facing is placement metadata), so the block is the item.
 - **Picks nothing** (`pick_block::PICKS_NOTHING`, each with its reason): air, water, lava, fire, campfire smoke, the brigand hideout banner, the transient piston head, latent and cyanotype prints (they place from a per-instance Plan), and the worldgen-only crops that have no planting item (sugar beet, beetroot, pumpkin stems, berry bushes). A table test pins both directions over every registered block.
 - **Survival and Adventure**: only if the item is already carried (an item that places as the same block counts, so a legacy green log answers for an oak log; a birch log answers for a birch log). In the hotbar: select that slot (the selected slot first, then the lowest). In the bag: swap it with the selected hotbar slot, the old hotbar item going where the picked one came from. Not carried: nothing happens.
 - **Creative**: item already in the hotbar: select it. Otherwise a full stack goes into the selected slot if it is empty; else the selection moves to the first empty hotbar slot and the stack goes there; with a full hotbar the stack replaces the selected slot's item.
@@ -3625,7 +3627,7 @@ restoration).
 
 - A label must describe what the objective checks. Filtered `PlaceBlock`
   steps name the block (furnace, cable, lever, motion sensor, sticky piston,
-  rail, door, glass, pressure plate, water wheel, windmill, hand crank).
+  rail, door, glass, pressure plate, water wheel, wind turbine, hand crank).
 - First Workbench is a Checklist, not a Sequence: an ordered "pickaxe then
   sword" would strand a player who made the sword first (the three arena logs
   give just enough planks for one of each).

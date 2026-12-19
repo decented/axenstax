@@ -684,6 +684,10 @@ impl Item {
                     crate::block::ARCHITECT_PLAQUE => return "Mason's Mark".to_string(),
                     crate::block::DRAFTING_TABLE => return "Drafting Bench".to_string(),
                     crate::block::CRAFTING_TABLE => return "Workbench".to_string(),
+                    // It makes electricity, so it is a turbine, not a mill (called the
+                    // Windmill until 2026-12; the registry name keeps the old word).
+                    crate::block::WINDMILL => return "Wind Turbine".to_string(),
+                    crate::block::WINDMILL_TURNING => return "Wind Turbine Turning".to_string(),
                     _ => {}
                 }
                 let raw = registry.get(*id).name;
@@ -1978,7 +1982,8 @@ mod tests {
         let reg = crate::block::BlockRegistry::new();
         for (id, want) in [
             (crate::block::WATER_WHEEL, "Water Wheel"),
-            (crate::block::WINDMILL, "Windmill"),
+            (crate::block::WINDMILL, "Wind Turbine"),
+            (crate::block::WINDMILL_TURNING, "Wind Turbine Turning"),
             (crate::block::CABLE, "Cable"),
             (crate::block::STEAM_GENERATOR, "Steam Generator"),
             (crate::block::OAK_PLANKS, "Oak Planks"),

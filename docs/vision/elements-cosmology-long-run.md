@@ -123,7 +123,7 @@ differentiator.
 | **Hand Crank** | hand dynamo | manual bootstrap generation |
 | **Steam Generator** | dynamo | burn fuel → boiler → power; first real source (reuses the furnace fuel pattern) |
 | **Water Wheel** | water dynamo | flowing water → power ✅ *(shipped 2026-09-06 — turns beside or above a current; a still pond drives nothing)* |
-| **Windmill** | wind dynamo | wind → power *(needs a wind mechanic; later, Air-element)* |
+| **Wind Turbine** | wind dynamo | wind → power *(needs a wind mechanic; later, Air-element)* |
 | **Battery** | accumulator | stores charge; buffers intermittent sources |
 | **Electric Lamp** | filament / arc lamp | light when powered |
 | **Powered Rail** | electrified rail | the rail-spec Phase 2 consumer |
@@ -164,7 +164,7 @@ differentiator.
 4. **Sensors** — **Beam Sensor + Mirror**, **Motion Sensor**.
 5. **Consumers** — **Electric Lamp**, **Powered Rail**, …
 6. ✅ **Water Wheel** — shipped 2026-09-06 once directional water flow existed.
-7. **Later** — **Windmill** (needs wind), then the **Aether** (wireless) tier.
+7. **Later** — **Wind Turbine** (needs wind), then the **Aether** (wireless) tier.
 
 ## Related
 

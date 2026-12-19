@@ -50,7 +50,7 @@ pub(super) static BLOCK_NAMES: &[(&[&str], BlockId)] = &[
     (&["iron_chest_block"], block::IRON_CHEST),
     (&["diamond_chest_block"], block::DIAMOND_CHEST),
     (&["satori_chest_block"], block::SATORI_CHEST),
-    // The Mill (the grinding block); `mill` is the windmill.
+    // The Mill (the grinding block); `mill` is the Wind Turbine (once the Windmill).
     (&["grain_mill"], block::MILL),
     (&["oak_log", "log"], block::OAK_LOG),
     (&["oak_leaves", "leaves"], block::OAK_LEAVES),
@@ -173,8 +173,10 @@ pub(super) static BLOCK_NAMES: &[(&[&str], BlockId)] = &[
     (&["battery", "accumulator"], block::BATTERY),
     // Spec 48 Phase 4 — the stream-driven source.
     (&["water_wheel", "waterwheel", "wheel"], block::WATER_WHEEL),
-    // Wind, Copper & Electricity wave §2.2 — the wind-driven source.
-    (&["windmill", "wind_mill", "mill"], block::WINDMILL),
+    // Wind, Copper & Electricity wave §2.2 — the wind-driven source, the Wind Turbine. It was
+    // called the Windmill until 2026-12; the old names stay so saved kits, scenario JSON and
+    // typed commands keep working.
+    (&["wind_turbine", "windturbine", "turbine", "windmill", "wind_mill", "mill"], block::WINDMILL),
     // Spec 48 Phase 2 — sensors.
     (&["beam_sensor", "beamsensor", "beam"], block::BEAM_SENSOR),
     (&["mirror"], block::MIRROR),
