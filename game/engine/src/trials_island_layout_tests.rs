@@ -66,6 +66,7 @@ fn assert_apart(island: &IslandLayout) {
 #[test]
 fn every_trial_has_a_doorway_when_all_are_open() {
     let slots = all_open();
+    // The clock corner does not grow (`trials_lint` says what to do past it).
     assert!(slots.iter().filter(|s| s.district == District::Clock).count() <= CLOCK_DOORWAYS);
     let island = layout(&slots);
     assert_eq!(island.doorways.len(), TRIAL_ORDER.len(), "every trial has a doorway when all are open");

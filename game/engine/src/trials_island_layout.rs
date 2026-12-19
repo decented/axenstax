@@ -467,7 +467,10 @@ pub fn layout(slots: &[SlotInput]) -> IslandLayout {
 /// The footprint name of the island's shared works (signposts, lamps, the bridge, the tree).
 pub const SHARED: &str = "island";
 
-/// The clock corner's doorways: one on each side of the track.
+/// The clock corner's doorways: one on each side of the track. The corner does
+/// not grow with the trials, as the districts do: a fifth race-shelf trial
+/// would get no doorway, so `trials_lint::every_clock_trial_has_a_doorway_on_the_island`
+/// fails first, naming the fix (another shelf, or a second ring here).
 pub const CLOCK_DOORWAYS: usize = 4;
 
 #[path = "trials_island_frame.rs"]

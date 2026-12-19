@@ -630,7 +630,10 @@ existing entries for examples: `Make` = building/crafting/production, `Tend`
 = animals/farming/trade, `Brave` = combat/danger, `Tech` = electricity/
 logic/mechanisms, `Bloom` = act two: bring a place back to life (the Bloom
 shelf, 🌸 soft pink, after Brave in the gallery; on the Trials island its
-trials stand in the Tend wedge), `Race` = movement).
+trials stand in the Tend wedge), `Race` = movement). The Trials island's clock
+corner, where the races and every `Race` trial stand, holds four doorways and
+does not grow; a fifth fails `trials_lint::every_clock_trial_has_a_doorway_on_the_island`,
+which names the fix (another shelf, or a second ring in `trials_island_layout.rs`).
 **Failure mode if skipped:** the test `trial_order_covers_every_trial_once`
 (in `trials.rs`) **fails** with `"every Challenge must appear in TRIAL_ORDER"`
 — your trial exists (from step 2) but never appears in the in-game Trials

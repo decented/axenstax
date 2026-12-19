@@ -1779,3 +1779,45 @@ fn check_stand_on_hook_and_gas_bites() {
     gas.arena.as_mut().unwrap().mobs[0].gas = Some("half".to_string());
     assert!(check_stand_on_hook_and_gas(&[("half", gas)]).unwrap_err().contains("\"full\""));
 }
+
+// ─────────────────────────────────────────────────────────────────────────
+// The island's clock corner
+// ─────────────────────────────────────────────────────────────────────────
+
+/// `Ok` when the clock corner has a doorway for every trial that stands in it.
+/// The corner holds [`CLOCK_DOORWAYS`](crate::trials_island_layout::CLOCK_DOORWAYS)
+/// (one on each side of the running track) and does not grow: a trial past it
+/// would get no doorway on the island, silently.
+fn check_clock_corner_fits(tokens: &[&str]) -> Result<(), String> {
+    let cap = crate::trials_island_layout::CLOCK_DOORWAYS;
+    if tokens.len() <= cap {
+        return Ok(());
+    }
+    Err(format!(
+        "{} trials stand in the island's clock corner ({}), which holds {cap} doorways: the ones past {cap} \
+         would have no doorway on the island. Put the trial on another shelf (its TrialType in TRIAL_ORDER), \
+         or give the clock corner a second ring in trials_island_layout.rs (layout's clock loop, \
+         CLOCK_DOORWAYS) and cover it in trials_island_layout_tests.",
+        tokens.len(),
+        tokens.join(", ")
+    ))
+}
+
+#[test]
+fn every_clock_trial_has_a_doorway_on_the_island() {
+    let tokens: Vec<&str> = crate::trials_island_build::inputs(&crate::trials::TrialBests::default())
+        .into_iter()
+        .filter(|s| s.district == crate::trials_island_layout::District::Clock)
+        .map(|s| s.token)
+        .collect();
+    check_clock_corner_fits(&tokens).unwrap();
+}
+
+#[test]
+fn check_clock_corner_fits_bites_on_one_trial_too_many() {
+    let cap = crate::trials_island_layout::CLOCK_DOORWAYS;
+    let five: Vec<&str> = ["a", "b", "c", "d", "e", "f"].into_iter().take(cap + 1).collect();
+    assert!(check_clock_corner_fits(&five[..cap]).is_ok());
+    let err = check_clock_corner_fits(&five).unwrap_err();
+    assert!(err.contains("clock corner"), "{err}");
+}
