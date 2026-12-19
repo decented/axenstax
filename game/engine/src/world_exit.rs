@@ -322,6 +322,28 @@ pub(crate) fn queued_launch_step(
 pub(crate) const QUEUED_LAUNCH_TIMED_OUT: &str =
     "That Trial couldn't open — pick it again from Trials.";
 
+/// Shown in the lobby when a Trial's fresh world could not be made ready (the
+/// old arena would not go, or the new one's settings would not save).
+pub(crate) const ARENA_SETUP_FAILED: &str =
+    "That Trial couldn't be set up. Try it again from Trials.";
+
+/// Make a Trial's fresh world ready on disk: remove the old arena first when
+/// `wipe` asks, then write the new world's settings. Either failing stops the
+/// launch (review 2026-12-19, #8): an old arena left in place would bring its
+/// inventory, mobs and ground into the new run, and missing settings lose the
+/// trial's world shape and pace. The error is for the log; the player is told
+/// [`ARENA_SETUP_FAILED`].
+pub(crate) fn prepare_fresh_arena(
+    wipe: bool,
+    delete: impl FnOnce() -> Result<(), String>,
+    write_meta: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if wipe {
+        delete().map_err(|e| format!("the old arena would not go: {e}"))?;
+    }
+    write_meta().map_err(|e| format!("the new arena's settings would not save: {e}"))
+}
+
 /// Does [`GameState::leave_world`] write the world? Only when the player chose
 /// Save, a world is live, and it is ours to write — a joined session is
 /// discarded on leave, whatever was chosen (`joined_now` covers a session
@@ -1387,6 +1409,23 @@ mod tests {
         bare.arena = None;
         assert_eq!(retry_mode(&bare, false, true), RetryMode::InPlace);
         assert_eq!(retry_mode(&bare, false, false), RetryMode::InPlace);
+    }
+
+    /// Review 2026-12-19 #8: a wipe that fails stops the launch before the new
+    /// settings are written, and a settings write that fails stops it too.
+    #[test]
+    fn a_failed_wipe_or_meta_write_stops_the_launch() {
+        let mut wrote = false;
+        let r = prepare_fresh_arena(true, || Err("busy".to_string()), || {
+            wrote = true;
+            Ok(())
+        });
+        assert!(r.is_err_and(|e| e.contains("busy")));
+        assert!(!wrote, "nothing written over an old arena that would not go");
+        assert!(prepare_fresh_arena(false, || panic!("no wipe asked"), || Err("full".to_string())).is_err());
+        assert!(prepare_fresh_arena(true, || Ok(()), || Err("full".to_string())).is_err());
+        assert!(prepare_fresh_arena(true, || Ok(()), || Ok(())).is_ok());
+        assert!(prepare_fresh_arena(false, || panic!("no wipe asked"), || Ok(())).is_ok());
     }
 
     #[test]

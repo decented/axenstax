@@ -12063,16 +12063,14 @@ impl super::GameState {
                     // Refused: no wipe, no fresh meta, no armed launch, not entered
                     // — the player stays in the lobby with the notice.
                     let refused = refusal.is_some();
+                    // A fresh world that could not be made ready: nothing armed,
+                    // not entered, and the lobby says so.
+                    let mut setup_failed: Option<String> = None;
                     if is_fresh && !refused {
                         // Fresh world seeded by arena_seed. For Reuse over a stale
                         // world, wipe first on native. The browser checks the
                         // previous arena without deleting it. Arm the runner to
                         // install on the first play tick.
-                        #[cfg(not(target_arch = "wasm32"))]
-                        if wipe
-                            && let Err(e) = crate::save::delete_world(&folder) {
-                                log::warn!("experience-world wipe failed for '{folder}': {e}");
-                            }
                         let mut meta = crate::save::WorldMeta::new(&dname);
                         // A fixed arena seed (the races, Scavenger, Dig Dash,
                         // Satori Rush, a dressed arena) is a seed on the current
@@ -12112,15 +12110,28 @@ impl super::GameState {
                         }
                         // A Place trial's world is made with the pace its tuning names (no turn otherwise).
                         crate::place_trial::turn::set_trial_world_pace(&mut meta, &launch.def);
-                        if let Err(e) = crate::save::save_world_meta(&folder, &meta) {
-                            log::error!("experience world meta save failed: {e}");
+                        // The browser keeps the previous arena and replaces it on load.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let (wipe_now, delete) = (wipe, || crate::save::delete_world(&folder));
+                        #[cfg(target_arch = "wasm32")]
+                        let (wipe_now, delete) = (false, || Ok(()));
+                        match crate::world_exit::prepare_fresh_arena(wipe_now, delete, || {
+                            crate::save::save_world_meta(&folder, &meta)
+                        }) {
+                            Ok(()) => self.pending_scenario_launch = Some(launch),
+                            Err(e) => {
+                                log::error!("experience world '{folder}' not launched: {e}");
+                                self.pending_scenario_launch = None;
+                                setup_failed = Some(crate::world_exit::ARENA_SETUP_FAILED.to_string());
+                            }
                         }
-                        self.pending_scenario_launch = Some(launch);
                     }
                     // Resume: create + arm nothing — entering the existing world
                     // resumes its persisted run via restore_world_stats_and_scenario.
                     #[cfg(target_arch = "wasm32")]
-                    {
+                    if let Some(why) = setup_failed {
+                        menu_state.notice = Some(why);
+                    } else {
                         let pubkey = crate::save::wasm_storage_key();
                         let slot: crate::wasm_save::LocalLoad =
                             std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -12142,7 +12153,7 @@ impl super::GameState {
                         menu_state.loading_world_name = Some(folder.clone());
                     }
                     #[cfg(not(target_arch = "wasm32"))]
-                    match refusal {
+                    match refusal.or(setup_failed) {
                         Some(why) => menu_state.notice = Some(why),
                         None => load_world = Some(folder),
                     }
