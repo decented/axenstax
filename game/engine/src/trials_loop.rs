@@ -10,13 +10,17 @@ use crate::trials::{TrialBests, TrialRef, TRIAL_ORDER};
 use crate::trials_unlock::{next_trial, ref_token, shown_tokens};
 
 /// A trial's short title: its display name before the dash ("Bring the Wall
-/// Down — blast open the raider's wall…" → "Bring the Wall Down"). The badge,
-/// the start toast, the Steps title and the end card use it.
-///
-/// The gallery splits names the same way (`trials_gallery`); this is a small
-/// copy kept here so the HUD does not reach into the gallery.
+/// Down — blast open the raider's wall…" → "Bring the Wall Down"). The one
+/// split every Trials surface uses: the badge, the start toast, the Steps
+/// title, the end card, the gallery's cards, the J board and the home tile.
 pub fn trial_title(display: &str) -> &str {
-    display.split_once(" \u{2014} ").map_or(display, |(title, _)| title).trim()
+    trial_title_and_premise(display).0
+}
+
+/// A display name split at its dash into the short title and the premise after
+/// it (`""` when there is no dash). See [`trial_title`].
+pub fn trial_title_and_premise(display: &str) -> (&str, &str) {
+    display.split_once(" \u{2014} ").map_or((display.trim(), ""), |(title, premise)| (title.trim(), premise))
 }
 
 /// The launchable def for a trial in `TRIAL_ORDER` (a challenge token or a
