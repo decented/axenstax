@@ -1,6 +1,7 @@
 //! The postcard moment: when a trial is finished, a burst of colour and a
 //! chime in the world, then (a moment later, so the burst is in the picture)
-//! the world view is captured without the HUD, reduced to a postcard, kept
+//! the world is captured without the HUD (16:9, framed on the trial's subject
+//! when it has one: `postcard::aim`), reduced to a postcard, kept
 //! locally (`postcard.rs`) and shown on the completion card. A capture that
 //! fails is silent: the trial completes exactly as before, just without a
 //! picture. One postcard per finished run; a retry or a new world resets it.
@@ -22,8 +23,9 @@ pub(crate) enum PostcardFlow {
     /// No trial finished in this run yet.
     #[default]
     Idle,
-    /// The burst is playing; the picture is taken at `at`.
-    Moment { token: &'static str, at: Instant },
+    /// The burst is playing; the picture is taken at `at`, through `aim` (the
+    /// postcard camera's eye and target) when the trial has a subject to frame.
+    Moment { token: &'static str, at: Instant, aim: Option<(glam::Vec3, glam::Vec3)> },
     /// The picture is being read back from the GPU; `frames` counts the
     /// frames spent waiting (see [`READBACK_FRAME_LIMIT`]).
     Capturing { token: &'static str, frames: u32 },
@@ -73,21 +75,39 @@ impl crate::GameState {
         }
         let eye = self.players[0].player.eye_pos();
         let ahead = self.players[0].camera.forward();
-        let at = eye + glam::Vec3::new(ahead.x, 0.0, ahead.z).normalize_or_zero() * 2.5
-            - glam::Vec3::new(0.0, 0.6, 0.0);
+        let aim = self.postcard_subject().and_then(|s| crate::postcard::aim(eye, ahead, s));
+        // With a subject the burst goes up over it, so it frames the picture
+        // instead of filling the lens; otherwise just ahead of the player.
+        let at = match (aim, self.postcard_subject()) {
+            (Some(_), Some(subject)) => subject + glam::Vec3::new(0.0, 3.5, 0.0),
+            _ => eye + glam::Vec3::new(ahead.x, 0.0, ahead.z).normalize_or_zero() * 2.5 - glam::Vec3::new(0.0, 0.6, 0.0),
+        };
         let seed = crate::postcard::now_ms();
         self.particles.burst_confetti(at, 70, seed);
         self.audio.play_gem_pickup();
-        self.postcard = PostcardFlow::Moment { token, at: Instant::now() + MOMENT };
+        self.postcard = PostcardFlow::Moment { token, at: Instant::now() + MOMENT, aim };
+    }
+
+    /// What a finished trial's postcard should show: a race's finish beacon, or the
+    /// middle of a Place trial's first area. `None` for other trials (the player's
+    /// own view, through the postcard's wider lens).
+    fn postcard_subject(&self) -> Option<glam::Vec3> {
+        if let Some(at) = self.active_trial.as_ref() {
+            return Some(glam::Vec3::from(at.finish));
+        }
+        let scenario = self.scenario.as_ref()?;
+        let leaf = crate::objective_progress::place_leaves(&scenario.def().objective).into_iter().next()?;
+        let (min, max) = leaf.area.world_box(self.place_origin());
+        Some((min.as_vec3() + max.as_vec3() + glam::Vec3::ONE) * 0.5)
     }
 
     /// Advance the postcard flow by one frame. `aspect` is player 0's viewport
     /// width / height. Never blocks.
-    pub(crate) fn step_postcard(&mut self, aspect: f32) {
+    pub(crate) fn step_postcard(&mut self, _aspect: f32) {
         match &self.postcard {
-            PostcardFlow::Moment { token, at } if Instant::now() >= *at => {
-                let token = *token;
-                self.postcard = if self.renderer.start_postcard_capture(0, aspect) {
+            PostcardFlow::Moment { token, at, aim } if Instant::now() >= *at => {
+                let (token, aim) = (*token, *aim);
+                self.postcard = if self.renderer.start_postcard_capture(0, aim) {
                     PostcardFlow::Capturing { token, frames: 0 }
                 } else {
                     PostcardFlow::Shown { tex: None }
@@ -140,7 +160,7 @@ mod tests {
     #[test]
     fn the_slot_is_held_while_developing_and_empty_when_nothing_was_kept() {
         assert_eq!(PostcardFlow::Idle.slot(), PostcardSlot::None);
-        let moment = PostcardFlow::Moment { token: "sprint", at: Instant::now() };
+        let moment = PostcardFlow::Moment { token: "sprint", at: Instant::now(), aim: None };
         assert_eq!(moment.slot(), PostcardSlot::Developing);
         assert_eq!(PostcardFlow::Capturing { token: "sprint", frames: 0 }.slot(), PostcardSlot::Developing);
         assert_eq!(PostcardFlow::Shown { tex: None }.slot(), PostcardSlot::None);

@@ -2464,6 +2464,15 @@ insufficient. Submit the draws before freeing those textures. The GPU check
 `a_postcard_released_on_its_last_draw_is_painted_then_freed` reads back both a
 cached image and an image created and released in one frame.
 
+The postcard capture itself (`renderer/postcard_capture.rs`) draws the world once more,
+into a 640 x 360 target, through its own camera (`postcard_view_proj`): the player's
+projection read back from the cached view-projection (x and y scale and the two depth
+terms), rebuilt 16:9 with the vertical lens widened about 15%, either over the player's
+view or from an aimed eye at the trial's subject (`postcard::aim`). It writes that matrix
+into the player's camera buffer for the capture pass and writes the player's own back
+straight after the submit, so the frame is unchanged; other camera fields (fog, sky, the
+bloom grid) stay the player's. The frustum for culling is built from the postcard matrix.
+
 The `egui-wgpu` renderer handles font atlas management internally. Inventory and HUD artwork is registered as mipmapped native egui textures (§5.10).
 
 **Crosshair exception:** The crosshair overlay continues to use the dedicated GPU crosshair pipeline (2px lines at screen centre). It is rendered before the egui pass. This avoids pulling a simple 12-vertex draw into egui's tessellation/texture pipeline.
