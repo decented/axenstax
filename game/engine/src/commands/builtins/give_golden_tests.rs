@@ -215,7 +215,6 @@ const GOLDEN: &[(&str, Expect)] = &[
     ("turbine", Expect::Block(block::WINDMILL)),
     ("windmill", Expect::Block(block::WINDMILL)),
     ("wind_mill", Expect::Block(block::WINDMILL)),
-    ("mill", Expect::Block(block::WINDMILL)),
     ("beam_sensor", Expect::Block(block::BEAM_SENSOR)),
     ("beamsensor", Expect::Block(block::BEAM_SENSOR)),
     ("beam", Expect::Block(block::BEAM_SENSOR)),

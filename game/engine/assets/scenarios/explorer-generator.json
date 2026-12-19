@@ -1,13 +1,13 @@
 {
   "kind": "Challenge",
-  "display_name": "Power Plant \u2014 make your own electricity with a water wheel, a windmill in the storm, or a hand crank",
+  "display_name": "Power Plant \u2014 make your own electricity with a water wheel, a wind turbine in the storm, or a hand crank",
   "card_art": [
     { "block": "stone", "at": [0, 0, 0] },
     { "block": "stone", "at": [1, 0, 0] },
     { "block": "stone", "at": [2, 0, 0] },
     { "block": "stone", "at": [0, 0, 1] },
     { "block": "water_wheel", "at": [0, 1, 0] },
-    { "block": "windmill", "at": [1, 1, 0] },
+    { "block": "wind_turbine", "at": [1, 1, 0] },
     { "block": "hand_crank", "at": [2, 1, 0] },
     { "block": "lamp", "at": [0, 1, 1] }
   ],
@@ -23,7 +23,7 @@
       "count": 1
     },
     {
-      "name": "windmill",
+      "name": "wind_turbine",
       "count": 1
     },
     {
@@ -86,7 +86,7 @@
           }
         },
         {
-          "name": "Windmill",
+          "name": "Wind turbine",
           "objective": {
             "Sequence": {
               "steps": [

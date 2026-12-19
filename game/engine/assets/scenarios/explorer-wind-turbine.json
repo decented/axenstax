@@ -43,7 +43,7 @@
       ]
     },
     {
-      "block": "windmill",
+      "block": "wind_turbine",
       "at": [
         0,
         4,
@@ -74,7 +74,7 @@
   },
   "kit": [
     {
-      "name": "windmill",
+      "name": "wind_turbine",
       "count": 1
     },
     {

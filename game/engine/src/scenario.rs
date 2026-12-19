@@ -214,7 +214,7 @@ pub enum ChallengeEvent {
     /// of the circuit (a lamp lighting): this is the source itself catching the
     /// stream or the wind, so a trial can say "get the wheel turning" and then
     /// "and now light something with it" as two separate steps. `kind` is a
-    /// required filter — a water wheel and a windmill are different lessons.
+    /// required filter — a water wheel and a wind turbine are different lessons.
     SourceTurned { kind: TurningSource },
     /// A build-along guide was finished — every cell of the laid plan verifies
     /// Correct (`build_guide::verify`).
@@ -305,7 +305,8 @@ impl WorksMachine {
 pub enum TurningSource {
     /// A Water Wheel caught a current.
     WaterWheel,
-    /// A Windmill caught the wind.
+    /// A wind turbine caught the wind.
+    #[serde(alias = "WindTurbine")]
     Windmill,
 }
 
@@ -619,7 +620,7 @@ pub struct ScenarioDef {
     /// re-applied every tick from the running scenario, so `/scenario <token>`
     /// in your own world pins the weather too — and it lands BEFORE the tick
     /// samples the wind, which is what makes a storm-locked trial actually turn
-    /// a windmill. `None` = the world rolls its own weather. Applied by
+    /// a wind turbine. `None` = the world rolls its own weather. Applied by
     /// `weather::locked_window`; an unrecognised value is ignored at runtime and
     /// fails `trials_lint` at test time.
     #[serde(default)]
@@ -1376,7 +1377,7 @@ pub fn event_task_label(event: &ChallengeEvent, count: u32) -> String {
         ChallengeEvent::BreedAnimals { .. } => "Breed a pair of animals".to_string(),
         ChallengeEvent::SourceTurned { kind } => match kind {
             TurningSource::WaterWheel => "Get the water wheel turning".to_string(),
-            TurningSource::Windmill => "Get the windmill turning".to_string(),
+            TurningSource::Windmill => "Get the wind turbine turning".to_string(),
         },
         ChallengeEvent::CompleteBuildGuide => "Finish the build-along guide".to_string(),
         ChallengeEvent::SaveSkin => "Save your painted skin and wear it".to_string(),
@@ -1564,7 +1565,7 @@ pub fn trial_task_labels(token: &str) -> &'static [&'static str] {
         "lava-floor" => &["Place 10 blocks to make a path across the lava", "Stand on the purple block on the far island"],
         "funny-farm" => &["Tame an animal", "Breed a pair of animals", "Ride an animal", "Shear a sheep or milk a cow"],
         "champion" => &["Defeat the valley's fiercest raider"],
-        "generator" => &["Place the water wheel in the falling water", "Get the wheel turning in the current", "Wire it up and light a lamp", "Place the windmill on the hilltop platform", "Let the storm get the sails turning", "Wire it up and light a lamp", "Place the hand crank", "Wire it to a lamp and crank it until the lamp lights"],
+        "generator" => &["Place the water wheel in the falling water", "Get the wheel turning in the current", "Wire it up and light a lamp", "Place the wind turbine on the hilltop platform", "Let the storm get the blades turning", "Wire it up and light a lamp", "Place the hand crank", "Wire it to a lamp and crank it until the lamp lights"],
         "obsidian" => &["Pour lava beside water, then mine the obsidian you made"],
         "dye" => &["Mix red and yellow into orange dye", "Mix yellow and blue into green dye", "Mix blue and red into purple dye"],
         "copper-rush" => &["Mine 3 copper ore out of the rock face", "Smelt copper ore into a copper ingot", "Craft your first length of cable"],
@@ -1761,8 +1762,8 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
             "This is a real boss fight. You've got an iron sword, a bow with arrows, and bread to heal. Soften the berserker from range first — hold the bow (press 2) and right-click to fire arrows. When it closes in, switch to your sword (press 1) and LEFT-CLICK, backing away between swings. Eat bread (hold right-click) whenever your health drops. Stand your ground until the giant falls!",
         ),
         "generator" => (
-            "Make your own electricity three ways — a water wheel, a windmill in the storm, or a hand crank.",
-            "No lever this time — you're making the power yourself. Pick a way. Water wheel: place it where the spring tumbles off the stone pillar so the falling water turns it. Windmill: place it up on the hilltop platform and let the storm wind spin the sails. Hand crank: place it and turn it yourself. Then run copper cable from your power source to an electric lamp and watch it glow. (In a normal world the copper for all of this comes out of the ground — Copper Rush is the trial that teaches the dig.)",
+            "Make your own electricity three ways — a water wheel, a wind turbine in the storm, or a hand crank.",
+            "No lever this time — you're making the power yourself. Pick a way. Water wheel: place it where the spring tumbles off the stone pillar so the falling water turns it. Wind turbine: place it up on the hilltop platform and let the storm wind spin the blades. Hand crank: place it and turn it yourself. Then run copper cable from your power source to an electric lamp and watch it glow. (In a normal world the copper for all of this comes out of the ground — Copper Rush is the trial that teaches the dig.)",
         ),
         "obsidian" => (
             "Handle a bucket of lava, meet it with water, and forge the toughest stone there is.",
@@ -1986,8 +1987,8 @@ pub fn trial_satoshi(name: &str) -> (&'static str, &'static str) {
             "Fire arrows with the bow (key 2) while he's far off, swap to the sword up close, and eat bread the moment your health dips.",
         ),
         "generator" => (
-            "A switch borrows power. A generator makes it. Wheel, windmill or crank: bring your own light.",
-            "Run cable from your power source all the way to a lamp — it lights when power reaches it. The storm keeps the windmill turning.",
+            "A switch borrows power. A generator makes it. Wheel, wind turbine or crank: bring your own light.",
+            "Run cable from your power source all the way to a lamp — it lights when power reaches it. The storm keeps the wind turbine turning.",
         ),
         "obsidian" => (
             "Fire and water don't cancel out. Together they make obsidian. Mind your toes around the lava.",
@@ -2998,14 +2999,14 @@ mod tests {
     #[test]
     fn source_turned_counts_only_the_source_the_objective_names() {
         // Wind, Copper & Electricity wave §4 — a wheel trial must not be finished
-        // by a windmill that happens to be spinning somewhere else in the world
+        // by a wind turbine that happens to be spinning somewhere else in the world
         // (and vice versa). `SourceTurned` has no "any" option for exactly this.
         let mut wheel = ScenarioState::new(challenge_def(Objective::Action {
             event: ChallengeEvent::SourceTurned { kind: TurningSource::WaterWheel },
             count: 1,
         }));
         wheel.on_event(ChallengeEvent::SourceTurned { kind: TurningSource::Windmill });
-        assert!(!wheel.is_ended(), "a windmill must not finish a water-wheel objective");
+        assert!(!wheel.is_ended(), "a wind turbine must not finish a water-wheel objective");
         wheel.on_event(ChallengeEvent::SourceTurned { kind: TurningSource::WaterWheel });
         assert!(wheel.is_ended(), "the named source finishes it");
 
@@ -3014,7 +3015,7 @@ mod tests {
             count: 1,
         }));
         mill.on_event(ChallengeEvent::SourceTurned { kind: TurningSource::WaterWheel });
-        assert!(!mill.is_ended(), "a water wheel must not finish a windmill objective");
+        assert!(!mill.is_ended(), "a water wheel must not finish a wind turbine objective");
         mill.on_event(ChallengeEvent::SourceTurned { kind: TurningSource::Windmill });
         assert!(mill.is_ended());
     }
