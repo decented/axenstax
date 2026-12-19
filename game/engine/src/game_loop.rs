@@ -21350,10 +21350,12 @@ impl super::GameState {
                 }
                 let slot = if pidx == 0 { self.postcard.slot() } else { crate::postcard_flow::PostcardSlot::None };
                 // Next and what this run unlocked, worked out once, after the
-                // run was marked done above.
+                // run was marked done above. No Next in a networked session.
+                let networked = self.networked();
                 let settled = challenge_name.as_deref().map(|name| {
                     let token = crate::postcard::token_for_challenge(name);
-                    self.trial_end.settle(token, &self.trial_bests, crate::trials_loop::show_every_trial()).clone()
+                    let settled = self.trial_end.settle(token, &self.trial_bests, crate::trials_loop::show_every_trial()).clone();
+                    crate::trials_loop::offered(settled, networked)
                 });
                 let act = crate::hud_ui::draw_scenario_end_screen(
                     &self.renderer.egui.ctx,

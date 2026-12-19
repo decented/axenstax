@@ -75,6 +75,16 @@ pub fn settle(token: Option<&str>, shown_before: &[&str], bests: &TrialBests, sh
     Settled { next, new_trials: fresh.iter().filter_map(|t| title_for(t)).collect() }
 }
 
+/// What the end card offers in this session: in a networked one (hosting for
+/// others, or joined) there is no Next, as there is no arena hop there without
+/// dropping people (review 2026-12-19, #2).
+pub fn offered(mut settled: Settled, networked: bool) -> Settled {
+    if networked {
+        settled.next = None;
+    }
+    settled
+}
+
 /// The end card's state for one run, held on `GameState` (reset whenever a
 /// scenario starts or the world changes).
 #[derive(Clone, Debug, Default)]
@@ -132,6 +142,14 @@ impl crate::GameState {
     /// exactly as the gallery's Play would.
     pub(crate) fn play_next_trial(&mut self, token: &'static str) {
         if self.handover_blocks_world_action() {
+            return;
+        }
+        // The card offers no Next online (`offered`); this holds whatever asks.
+        if self.networked() {
+            self.toast = Some((
+                crate::world_exit::ARENA_ONLINE_REFUSAL.to_string(),
+                web_time::Instant::now() + std::time::Duration::from_secs(5),
+            ));
             return;
         }
         let Some(def) = def_for(token) else { return };
@@ -197,6 +215,19 @@ mod tests {
         // Worked out once: later changes do not move the card.
         bests.mark_challenge_done(&crate::scenario::named_builtin_def("fish").unwrap().display_name);
         assert_eq!(card.settle(Some("onboarding"), &bests, false), &settled);
+    }
+
+    /// Review 2026-12-19 #2: a networked end card offers no Next.
+    #[test]
+    fn a_networked_end_card_offers_no_next() {
+        let bests = TrialBests::default();
+        let mut card = EndCard::begin(&bests, false);
+        let settled = card.settle(Some("mine"), &bests, false).clone();
+        assert!(settled.next.is_some());
+        assert_eq!(offered(settled.clone(), false), settled);
+        let online = offered(settled.clone(), true);
+        assert!(online.next.is_none(), "no Next while networked");
+        assert_eq!(online.new_trials, settled.new_trials, "the unlock line stays");
     }
 
     #[test]
