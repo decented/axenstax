@@ -150,12 +150,6 @@ impl GameState {
                 MachineFact::PistonUsed => {
                     self.fire_challenge(crate::scenario::ChallengeEvent::UsePiston)
                 }
-                MachineFact::PlanBuilt => self.fire_challenge(crate::scenario::ChallengeEvent::PlanBuilt),
-                MachineFact::WorksOutput(kind) => {
-                    if let Some(kind) = crate::scenario::WorksMachine::from_kind(kind) {
-                        self.fire_challenge(crate::scenario::ChallengeEvent::WorksOutput { kind });
-                    }
-                }
                 MachineFact::Keg {
                     pos,
                     hits,
@@ -185,6 +179,10 @@ impl GameState {
                     self.fire_challenge(crate::scenario::ChallengeEvent::Detonate);
                 }
             }
+        }
+        // Committed trial outcomes come apart from the facts, so a full batch never loses one.
+        for ev in batch.trial_outcomes().events() {
+            self.fire_challenge(ev);
         }
         for ejection in batch.ejections {
             match ejection.effect {

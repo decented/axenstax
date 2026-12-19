@@ -35,12 +35,49 @@ pub enum MachineFact {
         close_chests: u8,
         detonated: bool,
     },
-    /// A Plan's auto-build completed (not a Great Work's stage). A Trials fact
-    /// (`ChallengeEvent::PlanBuilt`); never policy.
-    PlanBuilt,
-    /// A Works machine of this record kind (`places::works`) committed a beat's
-    /// item output. A Trials fact (`ChallengeEvent::WorksOutput`); never policy.
-    WorksOutput(u8),
+}
+
+/// Committed trial outcomes of one machine phase, counted apart from the
+/// facts so a full fact batch never loses one: a finished Plan cannot finish
+/// again, and a beat's output is already in its chest. Each count saturates
+/// (far beyond any trial's need); only a batch that delivers locally counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrialOutcomes {
+    /// Plan auto-builds completed (not a Great Work's stage): `ChallengeEvent::PlanBuilt`.
+    pub plans_built: u16,
+    /// Item outputs per Works machine, `[Sawmill, Stone Mill, Bloomery]`:
+    /// `ChallengeEvent::WorksOutput`.
+    pub works: [u16; 3],
+}
+
+impl TrialOutcomes {
+    fn works_slot(kind: u8) -> Option<usize> {
+        use crate::scenario::WorksMachine;
+        WorksMachine::from_kind(kind).map(|m| match m {
+            WorksMachine::Sawmill => 0,
+            WorksMachine::StoneMill => 1,
+            WorksMachine::Bloomery => 2,
+        })
+    }
+
+    /// The Works output count for a record kind (0 for a kind that makes no item).
+    #[cfg(test)]
+    pub fn works_of(&self, kind: u8) -> u16 {
+        Self::works_slot(kind).map_or(0, |i| self.works[i])
+    }
+
+    /// The trial events these outcomes fire, one per counted outcome: Plans
+    /// built, then each Works machine's outputs (Sawmill, Stone Mill, Bloomery).
+    pub fn events(&self) -> impl Iterator<Item = crate::scenario::ChallengeEvent> {
+        use crate::scenario::{ChallengeEvent, WorksMachine};
+        let works = [WorksMachine::Sawmill, WorksMachine::StoneMill, WorksMachine::Bloomery];
+        std::iter::repeat_n(ChallengeEvent::PlanBuilt, usize::from(self.plans_built)).chain(
+            works
+                .into_iter()
+                .zip(self.works)
+                .flat_map(|(kind, n)| std::iter::repeat_n(ChallengeEvent::WorksOutput { kind }, usize::from(n))),
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,6 +107,8 @@ pub struct MachineBatch {
     pub rack_ready: bool,
     pub building_completed: bool,
     pub build_name: String,
+    /// Committed trial outcomes, delivered apart from `facts` (local only).
+    trial: TrialOutcomes,
 }
 
 impl MachineBatch {
@@ -100,6 +139,9 @@ impl MachineBatch {
     pub fn facts(&self) -> &[MachineFact] {
         &self.facts
     }
+    pub fn trial_outcomes(&self) -> TrialOutcomes {
+        self.trial
+    }
     fn room(&self) -> bool {
         !self.deliver_local || self.facts.len() < MAX_MACHINE_FACTS
     }
@@ -116,12 +158,19 @@ impl MachineBatch {
             self.facts.push(fact);
         }
     }
-    /// A Trials fact: recorded when there is room, dropped when the batch is
-    /// full. The outcome it reports has already happened and is never deferred
-    /// for it (a full batch means 128 facts in one four-tick phase).
-    fn note(&mut self, fact: MachineFact) {
-        if self.deliver_local && self.room() {
-            self.facts.push(fact);
+    /// A Plan auto-build completed: counted for the local client, whatever
+    /// the facts hold.
+    fn plan_built(&mut self) {
+        if self.deliver_local {
+            self.trial.plans_built = self.trial.plans_built.saturating_add(1);
+        }
+    }
+    /// A Works machine of record kind `kind` committed a beat's item.
+    fn works_output(&mut self, kind: u8) {
+        if self.deliver_local
+            && let Some(i) = TrialOutcomes::works_slot(kind)
+        {
+            self.trial.works[i] = self.trial.works[i].saturating_add(1);
         }
     }
     /// Tier 3 S7 — note a crew's beat for the local client, when there is room. Never waits on room:
@@ -296,9 +345,7 @@ pub fn step(
     }
     // Tier 3 S3 (T §5) — the Works blocks' cycle: a machine in every world, whatever its pace, in
     // loaded chunks only, in record (cell) order, never in the Places step.
-    for kind in crate::places::mill::tick(ctx.world, ctx.tick, changes) {
-        batch.note(MachineFact::WorksOutput(kind));
-    }
+    crate::places::mill::tick_reporting(ctx.world, ctx.tick, changes, |kind| batch.works_output(kind));
     tick_construction(ctx.world, ctx.ecs, batch, changes);
 }
 
@@ -387,7 +434,7 @@ fn tick_construction(
             let plan_build = !crate::works::build::is_work_anchor(world, anchor);
             if let Some(done) = crate::plan::complete_build(world, anchor) {
                 if plan_build {
-                    batch.note(MachineFact::PlanBuilt);
+                    batch.plan_built();
                 }
                 // A Plan that skipped a claim cell hands its item back as a
                 // ground stack, on every path (the same world the build ran in).

@@ -184,7 +184,7 @@ fn game_harness_keep_playing_leaves_the_rider_mounted() {
     crate::riding::mount(&mut hg.state.ecs, horse, &mut hg.state.players[0].ride);
     hg.state.players[0].riding = Some(horse);
     hg.state.fire_challenge(ChallengeEvent::RideEntity);
-    finish(&mut hg, ChallengeEvent::StandOn { block: Some(crate::block::AMETHYST_BLOCK) }, 1);
+    finish(&mut hg, ChallengeEvent::StandOn { block: Some(crate::block::AMETHYST_BLOCK), mounted: Some(crate::scenario::Mount::Steed) }, 1);
     assert!(hg.state.cursor_must_be_free(), "the card's buttons can be clicked");
 
     hg.state.keep_playing();

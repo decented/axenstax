@@ -59,6 +59,14 @@ fn is_keepable_plant(registry: &BlockRegistry, id: BlockId) -> bool {
         && !block::is_any_log_block(id)
 }
 
+/// Whether every chunk column over `lo..=hi` (block x, z, inclusive) holds its
+/// generated ground.
+fn columns_present(world: &World, lo: (i32, i32), hi: (i32, i32)) -> bool {
+    let cs = crate::chunk::CHUNK_SIZE as i32;
+    (lo.0.div_euclid(cs)..=hi.0.div_euclid(cs))
+        .all(|cx| (lo.1.div_euclid(cs)..=hi.1.div_euclid(cs)).all(|cz| world.column_holds_blocks(cx, cz)))
+}
+
 /// Lay `pad` round `origin`. Returns every cell it changed (old and new block),
 /// for the caller to relight and re-mesh.
 pub(crate) fn lay(
@@ -69,8 +77,18 @@ pub(crate) fn lay(
     pad: &ArenaPad,
 ) -> Vec<CellChange> {
     let mut changes = Vec::new();
-    if pad.columns() > crate::scenario::MAX_PAD_COLUMNS {
-        log::warn!("arena: pad of {} columns is over the cap; skipped", pad.columns());
+    if !pad.within_limits() {
+        log::warn!("arena: pad {:?}..{:?} is over its caps (columns or reach); skipped", pad.from, pad.to);
+        return changes;
+    }
+    // Every column it would write, ring included, must be in the world and
+    // generated: a write past the arena would conjure empty chunks there.
+    let Some(((x0, z0), (x1, z1))) = pad.world_reach((origin.0, origin.2)) else {
+        log::warn!("arena: pad round {origin:?} leaves the world; skipped");
+        return changes;
+    };
+    if origin.1.checked_sub(1).is_none() || !columns_present(world, (x0, z0), (x1, z1)) {
+        log::warn!("arena: pad round {origin:?} reaches ground not generated yet; skipped");
         return changes;
     }
     let resolve = |name: &str, fallback: BlockId| {
@@ -151,4 +169,34 @@ pub(crate) fn lay(
         }
     }
     changes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pad(from: [i32; 2], to: [i32; 2]) -> ArenaPad {
+        ArenaPad { from, to, floor: "grass".into(), under: "dirt".into(), clear: 8, blend: 4 }
+    }
+
+    #[test]
+    fn a_pad_is_laid_only_on_generated_ground_round_the_spawn() {
+        let (mut world, mut water, registry) = (World::new(), WaterSystem::new(), BlockRegistry::new());
+        let origin = (0, 61, 0);
+        assert!(lay(&mut world, &mut water, &registry, origin, &pad([-2, -2], [2, 2])).is_empty(), "no ground yet");
+        assert!(!world.column_holds_blocks(0, 0), "and nothing conjured");
+        for x in -16..16 {
+            for z in -16..16 {
+                world.set_block(x, 60, z, block::STONE);
+            }
+        }
+        // A small pad far off: under the column cap, but over its reach.
+        assert!(lay(&mut world, &mut water, &registry, origin, &pad([9_000, 9_000], [9_002, 9_002])).is_empty());
+        assert!(!world.column_holds_blocks(9_000 / 16, 9_000 / 16), "nothing written out there");
+        // One whose ring reaches a column not generated yet.
+        assert!(lay(&mut world, &mut water, &registry, origin, &pad([-2, -2], [14, 2])).is_empty());
+        assert!(!world.column_holds_blocks(1, 0));
+        // At the spawn, on generated ground: laid.
+        assert!(!lay(&mut world, &mut water, &registry, origin, &pad([-2, -2], [2, 2])).is_empty());
+    }
 }

@@ -24,7 +24,7 @@
       "steps": [
         { "Action": { "event": { "PlaceBlock": { "block": 260 } }, "count": 3 } },
         { "Action": { "event": "RideEntity", "count": 1 } },
-        { "Action": { "event": { "StandOn": { "block": 73 } }, "count": 1 } }
+        { "Action": { "event": { "StandOn": { "block": 73, "mounted": "Cart" } }, "count": 1 } }
       ]
     }
   },

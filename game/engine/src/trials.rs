@@ -758,7 +758,24 @@ pub struct ActiveTrial {
     /// Campaign G — an imported friend's ghost racing alongside (orange to the
     /// PB's cyan). `None` when no rival is stored for this race.
     pub rival: Option<RivalGhost>,
+    /// The run is on the race's pinned course (launched in its own arena, see
+    /// [`on_pinned_course`]). Anything else is practice: timed and shown, but
+    /// never a best, never against the ghosts, never exported.
+    pub canonical: bool,
+    /// The ground under the finish beacon once it is planted (the lanterns
+    /// stand on `base + 1 ..= base + 3`). Set once; the beacon never grows.
+    pub beacon_base: Option<i32>,
 }
+
+/// Is a race launched in a world on its pinned course: the world is the race's
+/// own arena (the running scenario arms this race) on the race's seed? A
+/// `/trial` in any other world is practice.
+pub fn on_pinned_course(def: &TrialDef, scenario_race: Option<&str>, world_seed: u32) -> bool {
+    scenario_race == Some(def.id) && world_seed == def.seed
+}
+
+/// The end card's line for a practice run.
+pub const PRACTICE_LINE: &str = "Practice run: only the Trials board's course keeps your best.";
 
 /// Format a tick count (20 TPS) as a runner-friendly time string.
 pub fn format_time(ticks: u32) -> String {
@@ -806,6 +823,11 @@ const OLD_TRIAL_NAMES: &[(&str, &str)] = &[
         "Power Plant — make your own electricity, no switch required",
         "Power Plant — make your own electricity with a water wheel, a wind turbine in the storm, or a hand crank",
     ),
+    // The title 0.7.2 shipped (the windmill became a wind turbine after it).
+    (
+        "Power Plant — make your own electricity with a water wheel, a windmill in the storm, or a hand crank",
+        "Power Plant — make your own electricity with a water wheel, a wind turbine in the storm, or a hand crank",
+    ),
     (
         "Two of Every Kind — Feed the cows their favourite wheat until love blooms and a calf appears.",
         "Two of Every Kind — feed a pair wheat until a baby appears, or pair a horse with a donkey for a mule",
@@ -820,13 +842,37 @@ const OLD_TRIAL_NAMES: &[(&str, &str)] = &[
     ),
 ];
 
+/// `AnyOf` route names that changed since the last release, `(trial's current
+/// display name, old route, new route)`. Run after [`OLD_TRIAL_NAMES`], so the
+/// ways a store kept under an old title are renamed too; old and new records
+/// merge as a union.
+const OLD_ROUTE_NAMES: &[(&str, &str, &str)] = &[(
+    "Power Plant — make your own electricity with a water wheel, a wind turbine in the storm, or a hand crank",
+    "Windmill",
+    "Wind turbine",
+)];
+
 impl TrialBests {
     /// Rewrite old display names to their new ones (completions and ways),
     /// and mark a renamed, finished trial's card as opened so it never wears
     /// the "new" mark. Returns `true` if anything changed. Run before the
     /// unlock back-fill, so the prerequisites hold under the new names.
     pub fn upgrade_old_names(&mut self) -> bool {
-        self.upgrade_names_with(OLD_TRIAL_NAMES)
+        let names = self.upgrade_names_with(OLD_TRIAL_NAMES);
+        self.upgrade_routes_with(OLD_ROUTE_NAMES) || names
+    }
+
+    fn upgrade_routes_with(&mut self, table: &[(&str, &str, &str)]) -> bool {
+        let mut changed = false;
+        for (trial, old, new) in table {
+            if let Some(ways) = self.ways_done.get_mut(*trial)
+                && ways.remove(*old)
+            {
+                ways.insert((*new).to_string());
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn upgrade_names_with(&mut self, table: &[(&str, &str)]) -> bool {
@@ -1288,6 +1334,17 @@ mod tests {
     }
 
     #[test]
+    fn only_the_race_s_own_arena_is_its_course() {
+        let sprint = find_def("sprint").unwrap();
+        let other = CATALOG.iter().find(|d| d.id != "sprint").unwrap();
+        assert!(on_pinned_course(sprint, Some("sprint"), sprint.seed), "the gallery's launch");
+        assert!(!on_pinned_course(sprint, None, sprint.seed), "a /trial in a world with no race arena");
+        assert!(!on_pinned_course(sprint, None, 12345), "a /trial in the player's own world");
+        assert!(!on_pinned_course(sprint, Some(other.id), other.seed), "another race's arena");
+        assert!(!on_pinned_course(sprint, Some("sprint"), sprint.seed ^ 1), "the arena on another seed");
+    }
+
+    #[test]
     fn reached_is_horizontal_only() {
         let finish = [0.0, 64.0, 60.0];
         assert!(reached([1.0, 99.0, 61.0], finish, 2.5), "within radius, any height");
@@ -1495,6 +1552,46 @@ mod tests {
         }
         let olds: std::collections::BTreeSet<_> = OLD_TRIAL_NAMES.iter().map(|(o, _)| o).collect();
         assert_eq!(olds.len(), OLD_TRIAL_NAMES.len());
+    }
+
+    /// A `trials.json` exactly as 0.7.2 wrote it (no `race_course`; Power
+    /// Plant under its released title, done by the windmill and the crank).
+    const TRIALS_JSON_0_7_2: &str = r#"{"bests":{"sprint":{"ticks":812,"ghost":{"frames":[{"pos":[0.5,64.0,0.5],"yaw":0.0,"pitch":0.0}]}}},"completed_challenges":["Chop a tree","Power Plant — make your own electricity with a water wheel, a windmill in the storm, or a hand crank"],"rivals":{},"unlocked":["generator"],"events_seen":[],"ways_done":{"Power Plant — make your own electricity with a water wheel, a windmill in the storm, or a hand crank":["Hand crank","Windmill"]},"cards_opened":["generator"]}"#;
+
+    #[test]
+    fn a_0_7_2_store_keeps_power_plant_its_ways_and_what_it_unlocks() {
+        use crate::trials_unlock::{catalogue, is_unlocked};
+        let released = catalogue().iter().find(|e| e.token == "generator").unwrap().display_name.clone();
+        let b = TrialBests::from_stored(TRIALS_JSON_0_7_2);
+        assert!(b.is_challenge_done(&released), "the released completion survives the rename");
+        assert_eq!(b.ways_done(&released), vec!["Hand crank", "Wind turbine"], "the windmill way is the turbine way now");
+        assert!(is_unlocked("wind-turbine", &b), "Catch the Wind still follows Power Plant");
+        assert!(b.completed_challenges.iter().all(|n| !n.contains("windmill")));
+        assert!(b.ways_done.keys().all(|n| !n.contains("windmill")));
+        assert_eq!(TrialBests::from_stored(&b.to_json()), b, "loading again changes nothing");
+    }
+
+    #[test]
+    fn old_and_new_power_plant_records_merge_as_a_union() {
+        let (old, new) = OLD_TRIAL_NAMES.iter().find(|(o, _)| o.contains("windmill in the storm")).copied().unwrap();
+        let mut b = TrialBests::default();
+        b.mark_way_done(old, "Windmill");
+        b.mark_way_done(new, "Water wheel");
+        b.mark_way_done(new, "Wind turbine");
+        assert!(b.upgrade_old_names());
+        assert_eq!(b.ways_done(new), vec!["Water wheel", "Wind turbine"]);
+        assert!(b.ways_done(old).is_empty());
+        assert!(!b.upgrade_old_names(), "nothing left to rewrite");
+    }
+
+    #[test]
+    fn every_renamed_route_is_a_live_route_of_its_trial() {
+        let cat = crate::trials_unlock::catalogue();
+        for (trial, old, new) in OLD_ROUTE_NAMES {
+            let e = cat.iter().find(|e| e.display_name == *trial).expect("route table names a live trial");
+            assert!(e.routes.iter().any(|r| r == new), "{new:?} is not a route of {trial:?}");
+            assert!(!e.routes.iter().any(|r| r == old), "{old:?} is still a live route");
+        }
     }
 
     #[test]

@@ -156,7 +156,7 @@ pub fn show_rig_studio(
                     let shown = if assigned == AIR {
                         "—".to_string()
                     } else {
-                        registry.get(assigned).name.to_string()
+                        crate::item::Item::Block(assigned).name(registry)
                     };
                     ui.label(RichText::new(shown).color(GOLD));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

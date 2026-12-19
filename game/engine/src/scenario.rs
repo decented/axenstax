@@ -28,7 +28,11 @@ mod content_tests;
 mod machine_trials_tests;
 pub(crate) mod stand_on;
 mod arena_pad;
-pub use arena_pad::{ArenaPad, MAX_PAD_COLUMNS, MAX_PAD_FILL_DEPTH};
+mod power_events;
+pub use power_events::power_challenge_events;
+pub use arena_pad::{ArenaPad, MAX_PAD_FILL_DEPTH};
+#[cfg(test)]
+pub use arena_pad::{MAX_PAD_COLUMNS, MAX_PAD_REACH};
 #[cfg(test)]
 pub(crate) use arena_pad::{MAX_PAD_BLEND, MAX_PAD_CLEAR};
 pub(crate) use touch::{face_touch_focus, trial_satoshi_touch, trial_satoshi_touch_for_display};
@@ -242,8 +246,9 @@ pub enum ChallengeEvent {
     /// on placement from `game_loop.rs`.
     ClaimCommons,
     /// A Plan's auto-build ("Build it automatically") finished: its last cell
-    /// was stamped and the build completed. Recorded as a machine fact in the
-    /// machine phase (`sim_machines`) and fired by the local client's drain
+    /// was stamped and the build completed. Counted in the machine phase
+    /// (`sim_machines::TrialOutcomes`, apart from the bounded facts, so a full
+    /// batch never loses it) and fired by the local client's drain
     /// (`machine_client::apply_machine_batch`), so a standalone game and a
     /// lending host fire it; a dedicated server and a joined seat fire nothing.
     /// A Great Work's stage is not a Plan build and fires nothing.
@@ -259,7 +264,10 @@ pub enum ChallengeEvent {
     /// arrival, never every tick while it stays, and only while the running
     /// trial has an open `StandOn` leaf (`scenario::stand_on`), so normal play
     /// pays nothing. The filter must name a block (`trials_lint`).
-    StandOn { block: Option<crate::block::BlockId> },
+    /// `mounted` (a riding trial): the arriving seat itself must be riding
+    /// that kind of mount at the moment it arrives; `None` (on foot or
+    /// riding, either counts). A fired event carries the seat's mount.
+    StandOn { block: Option<crate::block::BlockId>, mounted: Option<Mount> },
     /// A local seat's grappling hook took: its rope went from none to some on
     /// a fire. A missed shot fires nothing.
     GrappleHook,
@@ -316,6 +324,33 @@ pub enum TurningSource {
     Windmill,
 }
 
+/// What a seat is riding, for [`ChallengeEvent::StandOn`]'s `mounted` filter:
+/// a riding trial counts an arrival only from the seat that rode there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mount {
+    /// A rideable animal: a horse, donkey, mule or Nostrich.
+    Steed,
+    /// A cart.
+    Cart,
+    /// A blimp.
+    Blimp,
+}
+
+impl Mount {
+    /// The kind of `mount`, an entity a seat is riding; `None` for an entity
+    /// that is none of these.
+    pub fn of(ecs: &hecs::World, mount: hecs::Entity) -> Option<Self> {
+        if ecs.get::<&crate::cart::CartData>(mount).is_ok() {
+            return Some(Mount::Cart);
+        }
+        match ecs.get::<&crate::entity::MobKind>(mount).ok()?.0 {
+            crate::mob::MobType::Blimp => Some(Mount::Blimp),
+            kind if crate::mob::is_rideable(kind) => Some(Mount::Steed),
+            _ => None,
+        }
+    }
+}
+
 /// The serialised shape of [`ChallengeEvent`] — serde's remote mirror, so a
 /// variant added to the real enum without being added here is a compile error.
 #[derive(Serialize, Deserialize)]
@@ -353,7 +388,11 @@ enum ChallengeEventWire {
     ClaimCommons,
     PlanBuilt,
     WorksOutput { kind: WorksMachine },
-    StandOn { block: Option<crate::block::BlockId> },
+    StandOn {
+        block: Option<crate::block::BlockId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mounted: Option<Mount>,
+    },
     GrappleHook,
     FoundPlace,
     PlaceCamp,
@@ -395,7 +434,9 @@ impl ChallengeEvent {
             (SourceTurned { kind: a }, SourceTurned { kind: b }) => a == b,
             (WorksOutput { kind: a }, WorksOutput { kind: b }) => a == b,
             (CraftItem { item: pat }, CraftItem { item: got }) => pat.is_none() || pat == got,
-            (StandOn { block: pat }, StandOn { block: got }) => pat.is_none() || pat == got,
+            (StandOn { block: pat, mounted: on }, StandOn { block: got, mounted: riding }) => {
+                (pat.is_none() || pat == got) && (on.is_none() || on == riding)
+            }
             (CookAtCampfire, CookAtCampfire)
             | (TameMob, TameMob)
             | (VendorSale, VendorSale)
@@ -1409,7 +1450,8 @@ pub fn event_task_label(event: &ChallengeEvent, count: u32) -> String {
             }
             WorksMachine::Bloomery => "Let the Bloomery make an iron ingot".to_string(),
         },
-        ChallengeEvent::StandOn { .. } => "Get to the marked spot".to_string(),
+        ChallengeEvent::StandOn { mounted: None, .. } => "Get to the marked spot".to_string(),
+        ChallengeEvent::StandOn { mounted: Some(_), .. } => "Ride to the marked spot".to_string(),
         ChallengeEvent::GrappleHook => {
             if n == 1 { "Throw your hook and make it catch".to_string() } else { format!("Make your hook catch {n} times") }
         }
@@ -2202,6 +2244,8 @@ const NAMED_BUILTINS: &[(&[&str], fn() -> Option<ScenarioDef>)] = &[
 /// world from outside this machine (a file import, a live handover) keeps its scenario only when it
 /// is one of the build's own (the 2026-12 security review); any other is dropped and the world opens
 /// without it.
+/// A world saved by an earlier release keeps the definition that release shipped: each one listed in
+/// [`RELEASED_DEFS`] is trusted exactly as frozen.
 pub fn is_builtin_def_json(json: &str) -> bool {
     let Ok(def) = load_scenario_def(json.as_bytes()) else { return false };
     let Ok(theirs) = def.to_json() else { return false };
@@ -2209,8 +2253,22 @@ pub fn is_builtin_def_json(json: &str) -> bool {
         .iter()
         .filter_map(|(_, load)| load())
         .chain(EXPLORER_CHALLENGES.iter().filter_map(|(_, bytes)| load_scenario_def(bytes).ok()))
+        .chain(RELEASED_DEFS.iter().filter_map(|bytes| load_scenario_def(bytes).ok()))
         .any(|ours| ours.to_json().is_ok_and(|j| j == theirs))
 }
+
+/// Satori Rush as 0.7.2 wrote it into a world's `world_meta.json` (its own serialiser: every field, in
+/// its order, with nulls), for the import and handover tests.
+#[cfg(test)]
+pub(crate) const SATORI_RUSH_0_7_2_SAVED: &str = r#"{"kind":"SatoriRush","display_name":"Satori Rush","kit":[],"objective":"FirstSatori","scoring":"None","arena_seed":21000000,"tuning":{"work_exponent":1.0,"bloom_time_scale":1.0},"lock_creative":true,"arena_mode":"Resume","world_type":null,"game_mode":null,"time_lock":null,"weather_lock":null,"mobs_enabled":null,"ground":null,"water_depth":null,"trial_race":null,"arena":null,"card_art":null,"unlock":null}"#;
+
+/// Built-in definitions an earlier release shipped and saved into worlds (`WorldMeta.scenario_def`;
+/// only a resumable run is saved), frozen byte for byte from that release. Only these, exactly:
+/// every other definition still has to match what this build ships.
+const RELEASED_DEFS: &[&[u8]] = &[
+    // 0.7.2's Satori Rush, before its arena pad.
+    include_bytes!("../assets/scenarios/released/satori-rush-0.7.2.json"),
+];
 
 /// Every canonical name `named_builtin_def` accepts (what `/scenario` Tab
 /// completion offers), without loading any scenario.
@@ -2307,6 +2365,16 @@ pub fn provision_all_players(players: &mut [crate::player_slot::PlayerSlot], def
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_0_7_2_satori_rush_is_trusted_and_a_changed_one_is_not() {
+        assert!(is_builtin_def_json(SATORI_RUSH_0_7_2_SAVED), "the released definition, as 0.7.2 saved it");
+        assert!(is_builtin_def_json(&satori_rush_def().to_json().unwrap()), "today's definition");
+        let renamed = SATORI_RUSH_0_7_2_SAVED.replace("\"display_name\":\"Satori Rush\"", "\"display_name\":\"meet me at the oak\"");
+        assert!(!is_builtin_def_json(&renamed), "any other text is still refused");
+        let reseeded = SATORI_RUSH_0_7_2_SAVED.replace("21000000", "21000001");
+        assert!(!is_builtin_def_json(&reseeded));
+    }
     use super::*;
 
     fn timed_work_def(ticks: u32) -> ScenarioDef {

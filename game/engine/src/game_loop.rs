@@ -3950,14 +3950,23 @@ impl super::GameState {
         if !self.finish_column_loaded(fx, fz) {
             return;
         }
-        let surf = self.surface_y(fx, fz);
-        if self.world.get_block(fx, surf + 1, fz) == crate::block::PAPER_LANTERN_YELLOW {
-            return; // already settled at the real surface
+        if at.beacon_base.is_some() {
+            return; // planted once; never re-read (its own lanterns are not ground)
         }
+        let surf = self.surface_y(fx, fz);
+        self.plant_trial_beacon(fx, surf, fz);
+    }
+
+    /// Plant the three finish lanterns on `surf` and record that base, so the
+    /// beacon settles once and never grows.
+    fn plant_trial_beacon(&mut self, fx: i32, surf: i32, fz: i32) {
         for dy in 1..=3 {
             self.world
                 .set_block(fx, surf + dy, fz, crate::block::PAPER_LANTERN_YELLOW);
             self.rebuild_chunk_at(fx, surf + dy, fz);
+        }
+        if let Some(at) = self.active_trial.as_mut() {
+            at.beacon_base = Some(surf);
         }
     }
 
@@ -3998,6 +4007,13 @@ impl super::GameState {
         // The course is laid from the world's spawn column, which is always
         // generated and dry (the origin of a v4 world can be open sea).
         let [sx, sz, fx, fz] = crate::trials::course_cells(def, crate::chunk_stream::world_spawn_xz(&self.world, &self.biome_gen));
+        // A retry after a long course: the start column may have streamed out.
+        // Bring it back before reading its ground, or the runner lands at the
+        // sea-level fallback inside the hill it regenerates into.
+        let start_col = crate::chunk_stream::column_of_block(sx, sz);
+        if !self.joined_push_only && !self.loaded_columns.contains(&start_col) {
+            self.load_one_column(start_col.0, start_col.1);
+        }
         let s_surf = self.surface_y(sx, sz);
         let f_surf = self.surface_y(fx, fz);
         self.players[0].player.pos =
@@ -4009,26 +4025,20 @@ impl super::GameState {
         // W2 — a trial start is a teleport, not a fall.
         self.players[0].player.reset_fall();
         self.players[0].let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
-        // Plant the finish beacon ONLY if its column has actually generated. For
-        // a far course (cross-country / marathon) the finish is well outside the
-        // loaded area at launch: surface_y would return the sea-level fallback
-        // (wrong Y), and `set_block` would CREATE a phantom chunk that
-        // `generate_column` later skips — a void gap at the finish. Instead,
-        // `settle_trial_beacon` plants it for real once that column streams in
-        // (which happens before the runner is close enough to see it anyway).
-        if self.finish_column_loaded(fx, fz) {
-            for dy in 1..=3 {
-                self.world
-                    .set_block(fx, f_surf + dy, fz, crate::block::PAPER_LANTERN_YELLOW);
-                self.rebuild_chunk_at(fx, f_surf + dy, fz);
-            }
-        }
-        let chase = self.trial_bests.best(id).map(|b| b.ghost.clone());
+        // Only the race's own arena is its course: a `/trial` anywhere else is
+        // practice, run against no ghost and kept as no best.
+        let canonical = crate::trials::on_pinned_course(
+            def,
+            self.scenario.as_ref().and_then(|s| s.def().trial_race.as_deref()),
+            self.biome_gen.seed,
+        );
+        let chase = self.trial_bests.best(id).filter(|_| canonical).map(|b| b.ghost.clone());
         // Campaign G — arm the imported rival ghost (orange) alongside the PB.
-        let rival = self.trial_bests.rivals.get(id).cloned();
+        let rival = self.trial_bests.rivals.get(id).filter(|_| canonical).cloned();
         let pb = self
             .trial_bests
             .best(id)
+            .filter(|_| canonical)
             .map(|b| crate::trials::format_time(b.ticks));
         let mut run = crate::trials::RaceRun::default();
         run.start();
@@ -4040,7 +4050,19 @@ impl super::GameState {
             run,
             chase,
             rival,
+            canonical,
+            beacon_base: None,
         });
+        // Plant the finish beacon ONLY if its column has actually generated. For
+        // a far course (cross-country / marathon) the finish is well outside the
+        // loaded area at launch: surface_y would return the sea-level fallback
+        // (wrong Y), and `set_block` would CREATE a phantom chunk that
+        // `generate_column` later skips — a void gap at the finish. Instead,
+        // `settle_trial_beacon` plants it for real once that column streams in
+        // (which happens before the runner is close enough to see it anyway).
+        if self.finish_column_loaded(fx, fz) {
+            self.plant_trial_beacon(fx, f_surf, fz);
+        }
         // Auto-show the in-game objective panel at the start of a Race; H toggles.
         self.show_objective = true;
         self.steps_with_pad = self.p1_gamepad.is_some();
@@ -4051,6 +4073,7 @@ impl super::GameState {
             return;
         }
         let tail = match pb {
+            _ if !canonical => " Practice run.".to_string(),
             Some(t) => format!(" Beat your best: {t}."),
             None => " Set the first time!".to_string(),
         };
@@ -6570,20 +6593,8 @@ impl super::GameState {
     /// this client's own power pass, or — on a lent world — by the server's
     /// (`tick_hosted_server`).
     fn fire_power_challenges(&mut self, changes: &[crate::protocol::BlockChange]) {
-        if changes.iter().any(|bc| bc.new_block == crate::block::ELECTRIC_LAMP_LIT) {
-            self.fire_challenge(crate::scenario::ChallengeEvent::PowerDevice);
-        }
-        for bc in changes {
-            let kind = match bc.new_block {
-                crate::block::WATER_WHEEL_TURNING => {
-                    Some(crate::scenario::TurningSource::WaterWheel)
-                }
-                crate::block::WINDMILL_TURNING => Some(crate::scenario::TurningSource::Windmill),
-                _ => None,
-            };
-            if let Some(kind) = kind {
-                self.fire_challenge(crate::scenario::ChallengeEvent::SourceTurned { kind });
-            }
+        for ev in crate::scenario::power_challenge_events(changes) {
+            self.fire_challenge(ev);
         }
     }
 
@@ -7772,10 +7783,15 @@ impl super::GameState {
                 if let Some(ticks) = at.run.finish() {
                     let ghost = std::mem::take(&mut at.run.recording);
                     let had_prev = self.trial_bests.best(&at.id).is_some();
-                    let improved = self.trial_bests.submit(&at.id, ticks, ghost);
-                    self.trial_bests.save();
+                    // Practice (not the pinned course) is timed, never kept.
+                    let improved = at.canonical && self.trial_bests.submit(&at.id, ticks, ghost);
+                    if at.canonical {
+                        self.trial_bests.save();
+                    }
                     let t = crate::trials::format_time(ticks);
-                    let mut headline = if improved && had_prev {
+                    let mut headline = if !at.canonical {
+                        format!("{t}\n{}", crate::trials::PRACTICE_LINE)
+                    } else if improved && had_prev {
                         format!("{t}   ⭐ new best!")
                     } else if improved {
                         format!("{t}   ⭐ first time!")
@@ -22201,7 +22217,7 @@ impl super::GameState {
                         .inventory
                         .hotbar_slot(hotbar)
                         .map(|s| match &s.item {
-                            crate::item::Item::Block(b) => self.registry.get(*b).name.to_string(),
+                            crate::item::Item::Block(b) => crate::item::Item::Block(*b).name(&self.registry),
                             crate::item::Item::Material(m) => format!("{:?}", m),
                             crate::item::Item::Tool(_) => "tool".to_string(),
                             crate::item::Item::Plan(_) => "plan".to_string(),
@@ -24299,7 +24315,7 @@ impl super::GameState {
                             &screen.viewport,
                             &at.name,
                             at.run.elapsed_ticks,
-                            self.trial_bests.best(&at.id).map(|b| b.ticks),
+                            self.trial_bests.best(&at.id).filter(|_| at.canonical).map(|b| b.ticks),
                             blocks_done,
                             blocks_total,
                         );
@@ -24504,7 +24520,7 @@ impl super::GameState {
                         };
                         let time = crate::trials::format_time(at.run.elapsed_ticks);
                         let mut progress = format!("{time} · {done} / {total} blocks run");
-                        if let Some(best) = self.trial_bests.best(&at.id) {
+                        if let Some(best) = self.trial_bests.best(&at.id).filter(|_| at.canonical) {
                             progress.push_str(&format!(" · Best {}", crate::trials::format_time(best.ticks)));
                         }
                         (

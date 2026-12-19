@@ -175,6 +175,12 @@ fn every_objective_event_is_fired_in_gameplay() {
         "\n",
         include_str!("../machine_client.rs"),
         "\n",
+        // `PlanBuilt` and `WorksOutput` are counted outcomes the machine drain fires.
+        include_str!("../sim_machines.rs"),
+        "\n",
+        // A power batch's `SourceTurned` and `PowerDevice`, in the order a trial hears them.
+        include_str!("../scenario/power_events.rs"),
+        "\n",
         // `StandOn` is judged and fired from the scenario's own look.
         include_str!("../scenario/stand_on.rs"),
         "\n",
@@ -1618,7 +1624,18 @@ fn check_every_arena_trial_names_its_ground_bites_on_an_arena_with_no_ground() {
     assert!(err.contains("seeded") && err.contains("pad"), "{err}");
     def.arena.as_mut().unwrap().pad =
         Some(crate::scenario::ArenaPad { from: [-3, -3], to: [3, 3], floor: "grass".into(), under: "dirt".into(), clear: 8, blend: 3 });
-    check_every_arena_trial_names_its_ground(&[("seeded", def)]).expect("a fixed seed and a pad name its ground");
+    check_every_arena_trial_names_its_ground(&[("seeded", def.clone())]).expect("a fixed seed and a pad name its ground");
+    // A small pad far from the spawn: under the column cap, but over its reach.
+    def.arena.as_mut().unwrap().pad = Some(crate::scenario::ArenaPad {
+        from: [10_000, 10_000],
+        to: [10_002, 10_002],
+        floor: "grass".into(),
+        under: "dirt".into(),
+        clear: 8,
+        blend: 3,
+    });
+    let err = check_every_arena_trial_names_its_ground(&[("far", def)]).expect_err("a far-off pad must be rejected");
+    assert!(err.contains("far") && err.contains("reaches"), "{err}");
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1639,16 +1656,22 @@ fn check_stand_on_hook_and_gas(defs: &[(&str, ScenarioDef)]) -> Result<(), Strin
     for (token, def) in defs {
         for (event, _) in collect_leaf_events(&def.objective) {
             match event {
-                ChallengeEvent::StandOn { block: None } => {
+                ChallengeEvent::StandOn { block: None, .. } => {
                     return Err(format!(
                         "{token}: a StandOn leaf must name its block (`{{\"StandOn\": {{\"block\": 73}}}}`); \
                          an unnamed one is never looked for and can never complete."
                     ));
                 }
-                ChallengeEvent::StandOn { block: Some(id) } if !arena_lays(def.arena.as_ref(), *id) => {
+                ChallengeEvent::StandOn { block: Some(id), .. } if !arena_lays(def.arena.as_ref(), *id) => {
                     return Err(format!(
                         "{token}: a StandOn leaf waits for block id {id}, but the arena never lays one. \
                          Add the marked spot to arena.blocks or arena.fills."
+                    ));
+                }
+                ChallengeEvent::StandOn { mounted: Some(m), .. } if !gives_mount(def, *m) => {
+                    return Err(format!(
+                        "{token}: a StandOn leaf says `\"mounted\": \"{m:?}\"`, but nothing in the trial gives \
+                         that mount. A Steed or Blimp needs that mob in arena.mobs; a Cart needs a cart in the kit."
                     ));
                 }
                 ChallengeEvent::GrappleHook
@@ -1686,6 +1709,21 @@ fn check_stand_on_hook_and_gas(defs: &[(&str, ScenarioDef)]) -> Result<(), Strin
     Ok(())
 }
 
+/// Does the trial give a seat this mount to ride: the mob in its arena, or a
+/// cart in its kit?
+fn gives_mount(def: &ScenarioDef, m: crate::scenario::Mount) -> bool {
+    use crate::scenario::Mount;
+    let mut mobs = def.arena.iter().flat_map(|a| a.mobs.iter()).filter_map(|am| MobType::from_name(&am.mob));
+    match m {
+        Mount::Blimp => mobs.any(|k| k == MobType::Blimp),
+        Mount::Steed => mobs.any(|k| k != MobType::Blimp && crate::mob::is_rideable(k)),
+        Mount::Cart => {
+            let cart = resolve_item("cart", 1).ok().map(|s| s.item);
+            cart.is_some() && def.kit.iter().any(|k| resolve_item(&k.name, 1).ok().map(|s| s.item) == cart)
+        }
+    }
+}
+
 #[test]
 fn stand_on_hook_and_gas_rows_are_sound() {
     check_stand_on_hook_and_gas(&all_bundled_defs()).unwrap_or_else(|e| panic!("{e}"));
@@ -1695,10 +1733,10 @@ fn stand_on_hook_and_gas_rows_are_sound() {
 fn check_stand_on_hook_and_gas_bites() {
     let amethyst = Some(crate::block::AMETHYST_BLOCK);
     // An unnamed StandOn.
-    let def = fixture_def(Objective::Action { event: ChallengeEvent::StandOn { block: None }, count: 1 });
+    let def = fixture_def(Objective::Action { event: ChallengeEvent::StandOn { block: None, mounted: None }, count: 1 });
     assert!(check_stand_on_hook_and_gas(&[("unnamed", def)]).unwrap_err().contains("name its block"));
     // A StandOn on a block the arena never lays, then laid by a fill.
-    let mut def = fixture_def(Objective::Action { event: ChallengeEvent::StandOn { block: amethyst }, count: 1 });
+    let mut def = fixture_def(Objective::Action { event: ChallengeEvent::StandOn { block: amethyst, mounted: None }, count: 1 });
     def.arena = Some(ArenaSetup::default());
     assert!(check_stand_on_hook_and_gas(&[("bare", def.clone())]).unwrap_err().contains("never lays"));
     def.arena.as_mut().unwrap().fills.push(crate::scenario::ArenaFill {
@@ -1711,10 +1749,19 @@ fn check_stand_on_hook_and_gas_bites() {
     let mut unlock = fixture_def(Objective::Action { event: ChallengeEvent::KillMob, count: 1 });
     unlock.unlock = Some(Box::new(crate::trials_unlock::TrialUnlock {
         after: vec![],
-        on: vec![ChallengeEvent::StandOn { block: amethyst }],
+        on: vec![ChallengeEvent::StandOn { block: amethyst, mounted: None }],
         hint: "Somewhere purple".to_string(),
     }));
     assert!(check_stand_on_hook_and_gas(&[("unlock", unlock)]).unwrap_err().contains("unlock"));
+    // A riding leaf whose trial gives no such mount, then one that does.
+    let mut ride = def.clone();
+    ride.objective = Objective::Action {
+        event: ChallengeEvent::StandOn { block: amethyst, mounted: Some(crate::scenario::Mount::Cart) },
+        count: 1,
+    };
+    assert!(check_stand_on_hook_and_gas(&[("nocart", ride.clone())]).unwrap_err().contains("gives"));
+    ride.kit.push(crate::scenario::KitItem { name: "cart".to_string(), count: 1 });
+    check_stand_on_hook_and_gas(&[("cart", ride)]).expect("the kit holds the cart");
     // A hook trial with no hook, then with one.
     let mut hook = fixture_def(Objective::Action { event: ChallengeEvent::GrappleHook, count: 1 });
     assert!(check_stand_on_hook_and_gas(&[("nohook", hook.clone())]).unwrap_err().contains("grappling hook"));

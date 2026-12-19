@@ -596,7 +596,7 @@ fn format_slot(stack: Option<&crate::item::ItemStack>, registry: &BlockRegistry)
         Some(s) => {
             let label = match &s.item {
                 Item::Material(m) => format!("{:?}", m),
-                Item::Block(b) => registry.get(*b).name.to_string(),
+                Item::Block(b) => Item::Block(*b).name(registry),
                 Item::Tool(_) => "tool".to_string(),
                 Item::Plan(_) => "plan".to_string(),
                 Item::Armour(_) => "armour".to_string(),
@@ -618,6 +618,16 @@ pub use crate::vendor::preview_refusal;
 mod tests {
     use super::*;
     use crate::vendor::VendorData;
+
+    /// A turbine in a stall reads as the player knows it, not as its registry id.
+    #[test]
+    fn a_stall_slot_shows_the_player_facing_block_name() {
+        let registry = BlockRegistry::new();
+        let turbine = crate::item::ItemStack::new_block(crate::block::WINDMILL, 2);
+        assert_eq!(format_slot(Some(&turbine), &registry), "Wind Turbine ×2");
+        let stone = crate::item::ItemStack::new_block(crate::block::STONE, 1);
+        assert!(!format_slot(Some(&stone), &registry).contains(':'));
+    }
 
     /// Review W4 S4 — the owner's picker offers no sats mode unless sats are
     /// on for the server AND the player (and never on web).

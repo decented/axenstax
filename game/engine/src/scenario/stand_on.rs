@@ -18,9 +18,13 @@
 //!   `Sequence`, every unfinished `Checklist` item, every route of an `AnyOf`).
 //!   With none open the world is never read. A leaf that opens while a seat is
 //!   already over its block (standing, riding or carted there) does not count
-//!   that seat: it must leave and come back.
+//!   that seat: it must leave and come back;
+//! - the event keeps **which seat** arrived and what it is riding then
+//!   (`mounted`), so a riding trial (`"mounted": "Steed"`, `"Cart"` or
+//!   `"Blimp"` on the leaf) counts only the seat that rode there: a seat that
+//!   gets off and walks, or a second seat on foot, does not finish it.
 
-use super::{ChallengeEvent, Objective, ScenarioState};
+use super::{ChallengeEvent, Mount, Objective, ScenarioState};
 use crate::block::BlockId;
 use crate::objective_progress::{first_incomplete_step, route_spans};
 
@@ -49,7 +53,7 @@ pub(crate) fn open_targets(obj: &Objective, progress: &[u32]) -> Vec<BlockId> {
 
 fn leaf_target(o: &Objective, done: u32) -> Option<BlockId> {
     match o {
-        Objective::Action { event: ChallengeEvent::StandOn { block: Some(id) }, count } if done < *count => Some(*id),
+        Objective::Action { event: ChallengeEvent::StandOn { block: Some(id), .. }, count } if done < *count => Some(*id),
         _ => None,
     }
 }
@@ -86,15 +90,15 @@ pub(crate) fn column_under(foot: glam::Vec3, block_at: &mut impl FnMut(i32, i32,
 
 impl StandOnTrack {
     /// One look: `targets` are the open leaves' blocks, `seats` each live local
-    /// seat's index and the position it is judged at. Answers the blocks some
-    /// seat has just arrived over, one entry per arrival. With no target the
+    /// seat's index and the position it is judged at. Answers `(seat, block)`
+    /// for each seat that has just arrived over a block. With no target the
     /// world is never read (`block_at` is not called) and the record is cleared.
     pub(crate) fn look(
         &mut self,
         targets: &[BlockId],
         seats: &[(usize, glam::Vec3)],
         mut block_at: impl FnMut(i32, i32, i32) -> BlockId,
-    ) -> Vec<BlockId> {
+    ) -> Vec<(usize, BlockId)> {
         if targets.is_empty() {
             self.over.clear();
             self.armed.clear();
@@ -111,7 +115,7 @@ impl StandOnTrack {
         let arrived = now
             .iter()
             .filter(|p| !self.over.contains(p) && armed.contains(&p.1))
-            .map(|p| p.1)
+            .copied()
             .collect();
         self.over = now;
         self.armed = targets.to_vec();
@@ -128,18 +132,23 @@ impl ScenarioState {
         open_targets(&self.def.objective, &self.progress)
     }
 
-    /// Look at the seats (see [`StandOnTrack::look`]) and answer one
-    /// `StandOn` event per arrival, for the caller to fire.
+    /// Look at the seats (see [`StandOnTrack::look`]; each with what it is
+    /// riding) and answer one `StandOn` event per arrival, carrying the
+    /// arriving seat's own mount, for the caller to fire.
     pub(crate) fn look_for_stand_on(
         &mut self,
-        seats: &[(usize, glam::Vec3)],
+        seats: &[(usize, glam::Vec3, Option<Mount>)],
         block_at: impl FnMut(i32, i32, i32) -> BlockId,
     ) -> Vec<ChallengeEvent> {
         let targets = self.stand_on_targets();
+        let at: Vec<(usize, glam::Vec3)> = seats.iter().map(|&(i, pos, _)| (i, pos)).collect();
         self.stand_on
-            .look(&targets, seats, block_at)
+            .look(&targets, &at, block_at)
             .into_iter()
-            .map(|id| ChallengeEvent::StandOn { block: Some(id) })
+            .map(|(seat, id)| ChallengeEvent::StandOn {
+                block: Some(id),
+                mounted: seats.iter().find(|s| s.0 == seat).and_then(|s| s.2),
+            })
             .collect()
     }
 }
@@ -164,7 +173,7 @@ impl crate::GameState {
             }
             return;
         }
-        let seats: Vec<(usize, glam::Vec3)> = self
+        let seats: Vec<(usize, glam::Vec3, Option<Mount>)> = self
             .players
             .iter()
             .enumerate()
@@ -174,7 +183,7 @@ impl crate::GameState {
                     .riding
                     .and_then(|m| self.ecs.get::<&crate::entity::Position>(m).ok().map(|pos| pos.0))
                     .unwrap_or(p.player.pos);
-                (i, at)
+                (i, at, p.riding.and_then(|m| Mount::of(&self.ecs, m)))
             })
             .collect();
         let world = &self.world;
@@ -194,8 +203,12 @@ mod tests {
     use crate::block::{AIR, AMETHYST_BLOCK, STONE};
     use glam::Vec3;
 
+    fn ride_to(mounted: Mount) -> Objective {
+        Objective::Action { event: ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK), mounted: Some(mounted) }, count: 1 }
+    }
+
     fn stand_on(count: u32) -> Objective {
-        Objective::Action { event: ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK) }, count }
+        Objective::Action { event: ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK), mounted: None }, count }
     }
 
     fn place(count: u32) -> Objective {
@@ -253,7 +266,7 @@ mod tests {
         let mut t = StandOnTrack::default();
         let targets = [AMETHYST_BLOCK];
         assert!(t.look(&targets, &[(0, OFF)], floor).is_empty(), "not there yet");
-        assert_eq!(t.look(&targets, &[(0, ON)], floor), vec![AMETHYST_BLOCK], "arrival fires");
+        assert_eq!(t.look(&targets, &[(0, ON)], floor), vec![(0, AMETHYST_BLOCK)], "arrival fires");
         for _ in 0..40 {
             assert!(t.look(&targets, &[(0, ON)], floor).is_empty(), "standing there fires nothing more");
         }
@@ -273,9 +286,9 @@ mod tests {
         // the rail cell plus the cart's small lift.
         let rail = |x: i32, y: i32, z: i32| if (x, y) == (5, 1) { crate::rail::TRACK } else { floor(x, y, z) };
         let cart = Vec3::new(5.5, 1.0 + crate::cart::CART_Y_OFFSET, 0.5);
-        assert_eq!(armed().look(&targets, &[(0, cart)], rail), vec![AMETHYST_BLOCK]);
+        assert_eq!(armed().look(&targets, &[(0, cart)], rail), vec![(0, AMETHYST_BLOCK)]);
         // A mount (a horse, or a blimp come down on a pad) is judged at its own feet.
-        assert_eq!(armed().look(&targets, &[(0, ON)], floor), vec![AMETHYST_BLOCK]);
+        assert_eq!(armed().look(&targets, &[(0, ON)], floor), vec![(0, AMETHYST_BLOCK)]);
         // A blimp hovering low over the pad still counts; one high above does not.
         assert_eq!(armed().look(&targets, &[(0, ON + Vec3::Y * 1.5)], floor).len(), 1);
         assert!(armed().look(&targets, &[(0, ON + Vec3::Y * 3.0)], floor).is_empty());
@@ -310,13 +323,13 @@ mod tests {
     #[test]
     fn a_leaf_that_opens_with_the_seat_already_there_does_not_count_it() {
         let mut s = ScenarioState::new(def(Objective::Sequence { steps: vec![place(1), stand_on(1)] }));
-        assert!(s.look_for_stand_on(&[(0, ON)], floor).is_empty(), "the place step is open, not this one");
+        assert!(s.look_for_stand_on(&[(0, ON, None)], floor).is_empty(), "the place step is open, not this one");
         s.on_event(ChallengeEvent::PlaceBlock { block: Some(STONE) });
-        assert!(s.look_for_stand_on(&[(0, ON)], floor).is_empty(), "already there when the leaf opened");
-        assert!(s.look_for_stand_on(&[(0, ON)], floor).is_empty(), "still there");
-        assert!(s.look_for_stand_on(&[(0, OFF)], floor).is_empty());
-        let evs = s.look_for_stand_on(&[(0, ON)], floor);
-        assert_eq!(evs, vec![ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK) }], "leaving and coming back counts");
+        assert!(s.look_for_stand_on(&[(0, ON, None)], floor).is_empty(), "already there when the leaf opened");
+        assert!(s.look_for_stand_on(&[(0, ON, None)], floor).is_empty(), "still there");
+        assert!(s.look_for_stand_on(&[(0, OFF, None)], floor).is_empty());
+        let evs = s.look_for_stand_on(&[(0, ON, None)], floor);
+        assert_eq!(evs, vec![ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK), mounted: None }], "leaving and coming back counts");
         for ev in evs {
             s.on_event(ev);
         }
@@ -331,21 +344,95 @@ mod tests {
         let rail = |x: i32, y: i32, z: i32| if (x, y) == (5, 1) { crate::rail::TRACK } else { floor(x, y, z) };
         let cart = Vec3::new(5.5, 1.0 + crate::cart::CART_Y_OFFSET, 0.5);
         let mut s = ScenarioState::new(def(Objective::Sequence { steps: vec![place(1), stand_on(1)] }));
-        assert!(s.look_for_stand_on(&[(0, cart)], rail).is_empty());
+        assert!(s.look_for_stand_on(&[(0, cart, None)], rail).is_empty());
         s.on_event(ChallengeEvent::PlaceBlock { block: Some(crate::rail::TRACK) });
-        assert!(s.look_for_stand_on(&[(0, cart)], rail).is_empty(), "no ride, no finish");
+        assert!(s.look_for_stand_on(&[(0, cart, None)], rail).is_empty(), "no ride, no finish");
         assert!(!s.is_ended());
         // The cart rolls away and comes back: now it is a ride.
-        assert!(s.look_for_stand_on(&[(0, OFF)], rail).is_empty());
-        assert_eq!(s.look_for_stand_on(&[(0, cart)], rail).len(), 1);
+        assert!(s.look_for_stand_on(&[(0, OFF, None)], rail).is_empty());
+        assert_eq!(s.look_for_stand_on(&[(0, cart, None)], rail).len(), 1);
     }
 
     #[test]
     fn a_stand_on_pattern_matches_only_its_block() {
-        let pat = ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK) };
-        assert!(pat.matches(&ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK) }));
-        assert!(!pat.matches(&ChallengeEvent::StandOn { block: Some(STONE) }));
+        let pat = ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK), mounted: None };
+        assert!(pat.matches(&ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK), mounted: None }));
+        assert!(!pat.matches(&ChallengeEvent::StandOn { block: Some(STONE), mounted: None }));
         assert!(!pat.matches(&ChallengeEvent::GrappleHook));
+    }
+
+    /// Saddle Up, Rail Rider and Up and Away: mount, then get off and walk to
+    /// the marker. A riding leaf does not count the walk; it counts the ride.
+    #[test]
+    fn a_riding_leaf_counts_only_a_seat_that_rides_there() {
+        for mount in [Mount::Steed, Mount::Cart, Mount::Blimp] {
+            let mut s = ScenarioState::new(def(Objective::Sequence {
+                steps: vec![Objective::Action { event: ChallengeEvent::RideEntity, count: 1 }, ride_to(mount)],
+            }));
+            s.on_event(ChallengeEvent::RideEntity);
+            assert!(s.look_for_stand_on(&[(0, OFF, None)], floor).is_empty());
+            for ev in s.look_for_stand_on(&[(0, ON, None)], floor) {
+                s.on_event(ev);
+            }
+            assert!(!s.is_ended(), "{mount:?}: dismounted and walked there");
+            assert!(s.look_for_stand_on(&[(0, OFF, Some(mount))], floor).is_empty());
+            let wrong = if mount == Mount::Blimp { Mount::Steed } else { Mount::Blimp };
+            for ev in s.look_for_stand_on(&[(0, ON, Some(wrong))], floor) {
+                s.on_event(ev);
+            }
+            assert!(!s.is_ended(), "{mount:?}: arrived on the wrong mount");
+            assert!(s.look_for_stand_on(&[(0, OFF, Some(mount))], floor).is_empty());
+            for ev in s.look_for_stand_on(&[(0, ON, Some(mount))], floor) {
+                s.on_event(ev);
+            }
+            assert!(s.is_ended(), "{mount:?}: rode there");
+        }
+    }
+
+    /// Split-screen: seat 0 mounts while seat 1 walks to the marker. Only the
+    /// seat that rides there counts.
+    #[test]
+    fn a_riding_leaf_ignores_another_seat_on_foot() {
+        let mut s = ScenarioState::new(def(Objective::Sequence {
+            steps: vec![Objective::Action { event: ChallengeEvent::RideEntity, count: 1 }, ride_to(Mount::Steed)],
+        }));
+        s.on_event(ChallengeEvent::RideEntity);
+        assert!(s.look_for_stand_on(&[(0, OFF, Some(Mount::Steed)), (1, OFF, None)], floor).is_empty());
+        let evs = s.look_for_stand_on(&[(0, OFF, Some(Mount::Steed)), (1, ON, None)], floor);
+        assert_eq!(evs, vec![ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK), mounted: None }], "the event keeps seat 1's state");
+        for ev in evs {
+            s.on_event(ev);
+        }
+        assert!(!s.is_ended(), "seat 1 walked; seat 0 is the rider");
+        for ev in s.look_for_stand_on(&[(0, ON, Some(Mount::Steed)), (1, ON, None)], floor) {
+            s.on_event(ev);
+        }
+        assert!(s.is_ended(), "seat 0 rode there");
+    }
+
+    #[test]
+    fn a_seat_s_mount_is_told_by_what_it_rides() {
+        use crate::{entity::MobKind, mob::MobType};
+        let mut ecs = hecs::World::new();
+        let horse = ecs.spawn((MobKind(MobType::Horse),));
+        let nostrich = ecs.spawn((MobKind(MobType::Nostrich),));
+        let blimp = ecs.spawn((MobKind(MobType::Blimp),));
+        let cart = ecs.spawn((crate::cart::CartData::default(),));
+        let cow = ecs.spawn((MobKind(MobType::Cow),));
+        assert_eq!(Mount::of(&ecs, horse), Some(Mount::Steed));
+        assert_eq!(Mount::of(&ecs, nostrich), Some(Mount::Steed));
+        assert_eq!(Mount::of(&ecs, blimp), Some(Mount::Blimp));
+        assert_eq!(Mount::of(&ecs, cart), Some(Mount::Cart));
+        assert_eq!(Mount::of(&ecs, cow), None);
+    }
+
+    #[test]
+    fn a_mounted_stand_on_reads_and_writes_its_json() {
+        let ev: ChallengeEvent = serde_json::from_str(r#"{"StandOn":{"block":73,"mounted":"Cart"}}"#).unwrap();
+        assert_eq!(ev, ChallengeEvent::StandOn { block: Some(73), mounted: Some(Mount::Cart) });
+        let plain: ChallengeEvent = serde_json::from_str(r#"{"StandOn":{"block":73}}"#).unwrap();
+        assert_eq!(plain, ChallengeEvent::StandOn { block: Some(73), mounted: None });
+        assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"StandOn":{"block":73}}"#, "an on-foot leaf writes as before");
     }
 
     #[test]

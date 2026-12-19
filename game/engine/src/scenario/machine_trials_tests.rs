@@ -148,3 +148,21 @@ fn the_machine_trials_keep_to_the_hard_lines() {
         assert!(intro.chars().count() <= 140 && t_intro.chars().count() <= 140, "{token}");
     }
 }
+
+/// One power batch can turn the turbine and light the lamp together (the
+/// cable was wired first). The trial still ends: the turn is heard first.
+#[test]
+fn a_turbine_and_lamp_in_one_power_batch_finish_the_wind_trials() {
+    use crate::protocol::BlockChange;
+    let lamp = BlockChange { x: 0, y: 70, z: 0, new_block: crate::block::ELECTRIC_LAMP_LIT, meta: 0 };
+    let turning = BlockChange { x: 0, y: 90, z: 4, new_block: crate::block::WINDMILL_TURNING, meta: 0 };
+    let batch = super::power_challenge_events(&[lamp, turning]);
+    let turbine = placed(crate::block::WINDMILL);
+    let turned = ChallengeEvent::SourceTurned { kind: TurningSource::Windmill };
+    // The order the batch used to be heard in drops the lamp: the trial waits on.
+    assert!(!play("wind-turbine", &[turbine, ChallengeEvent::PowerDevice, turned]).is_ended());
+    let mut events = vec![turbine];
+    events.extend(batch.iter().copied());
+    assert!(play("wind-turbine", &events).is_ended(), "Catch the Wind: {batch:?}");
+    assert!(play("generator", &events).is_ended(), "Power Plant's turbine way: {batch:?}");
+}

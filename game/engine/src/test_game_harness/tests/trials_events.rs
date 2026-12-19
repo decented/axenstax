@@ -269,7 +269,7 @@ fn game_harness_a_joined_client_observes_no_spot_for_a_trial() {
     let mut def = named_builtin_def("ride").unwrap();
     def.arena = None;
     def.objective = crate::scenario::Objective::Action {
-        event: ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK) },
+        event: ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK), mounted: None },
         count: 1,
     };
     hg.state.scenario = Some(crate::scenario::ScenarioState::new(def));

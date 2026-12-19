@@ -245,7 +245,9 @@ returns a parse error. Fields with a default are optional.
     // cut to floor+d or built to floor-d; a column with water on top is left
     // as a shore). Tufts and flowers stay where the ground was already level,
     // except where a mob stands. Every arena cell must be on the pad and below
-    // `clear` (lint). Caps: 4,096 columns, clear 2..48, blend 0..12.
+    // `clear` (lint). Caps: 4,096 columns, clear 2..48, blend 0..12, and the
+    // footprint plus its ring within 48 cells of the spawn (a pad further out
+    // is not laid).
     "pad": { "from": [-3, -4], "to": [9, 5], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
 
     // OPTIONAL (default: null). The start view: every seat faces this
@@ -463,7 +465,12 @@ specific one" — see §6 for what that implies for your arena.
 Put the marked spot in the arena and say where it is in the steps ("the purple
 block on the island"). It pairs with a step before it: `Sequence [RideEntity,
 StandOn]` is "ride there", `Sequence [PlaceBlock x10, StandOn]` is "build your
-way there". `GrappleHook` is a bare string like `RideEntity`:
+way there". For a riding trial add `"mounted"` so the seat has to arrive
+riding, not walk the last bit after getting off: `"Steed"` (a horse, donkey,
+mule or Nostrich), `"Cart"` or `"Blimp"`, e.g.
+`{ "StandOn": { "block": 73, "mounted": "Cart" } }`. The lint checks the trial
+gives that mount (the mob in `arena.mobs`, a cart in the kit).
+`GrappleHook` is a bare string like `RideEntity`:
 `{ "Action": { "event": "GrappleHook", "count": 1 } }`.
 
 **`SourceTurned` JSON encoding:**
