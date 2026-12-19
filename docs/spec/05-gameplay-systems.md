@@ -3418,6 +3418,23 @@ craft filter), `trials_unlock.rs` (unlock by doing), `trials.rs` (`TRIAL_ORDER`,
   so turning it off gives the child's view back exactly.
 - **The J board** is titled "Trials", grouped by shelf with short titles, and lists exactly the
   challenge trials the gallery lists (`challenge_board_ui::board_rows`), the switch included.
+  It is a centred panel (at most 520 points wide, the screen less 32 points tall) over a dimmed
+  game: each shelf heading carries its emblem in the shelf colour, each 48-point row a 48 x 32
+  picture of the card and a green Start of at least 76 x 40 (44 high on touch); the running trial's
+  row is Forest green and says "Playing".
+- **Shelf emblems** (`trials_gallery_ui/emblem.rs`): six hand-drawn 16 x 16 pixel pictures (a
+  copper hammer, two mint leaves in soil, a gold bolt, crossed silver blades, a pink five-petal
+  flower, a chequered flag) replace the emoji on the shelf headings, the card and step marks, the
+  J board and the home tile. Drawn as untextured squares on the screen's pixel grid: no texture
+  layer and no bundle bytes. `TrialType::icon` (the emoji) remains for text-only places.
+- **Narrow shelves**: below 420 usable points two whole cards fill a shelf (12-point gap, the
+  picture 0.545 of the card's width) and round chevrons (44 points) beside a heading page along a
+  shelf that holds more; a page lands on a card's edge and focuses the first card in view.
+- **A finished card keeps its cover art**: its newest postcard is a small 54 x 32 inset (in
+  proportion on the hero picture) in the picture's bottom-left corner, on a cream paper edge,
+  instead of replacing the picture (`trials_gallery_ui::paint_art`). The album shows postcards whole.
+- **The home tile** shows all six emblems, the clock's flag included, in equal bands (a phone tile
+  is 180 points tall, so its strip is 60); "Play again" is a 44-point row with a replay arrow.
   "Challenge" is not player-facing text there (the key's name in Controls is still "Challenges").
   A trial picked there or with `/scenario` starts in place only when it needs nothing of its own
   (`world_exit::needs_fresh_world`: no `arena`, no kit, no cleared bag); every bundled trial needs
@@ -3503,7 +3520,16 @@ the title. The premise, steps or alternative routes, race details and
 Satoshi's advice scroll above a fixed action row. Wide panels put the first
 steps beside the picture. Narrow panels give them the full width below it.
 The available area excludes platform insets, the lobby margins and the
-header. Larger desktop panels retain the full-width picture. The island
+header. A larger desktop panel (art pass, 2026-12-19) keeps Play in a fixed
+76-point footer: Play (220 x 52) and How it works side by side, the ghost
+links after them, with only the reading area above scrolling. Its content
+is at most 920 points wide, centred; above 900 points the picture takes a
+420-point column and the words (title, shelf, premise, race details,
+Satoshi, then the steps or ways) a 420 to 460-point column beside it, so
+picture, title, premise and Play show without scrolling at 1280 x 800. A
+trial with several ways lists them under "Ways to finish": a small forked
+path marks a way not yet done and a green tick one done; nothing there is
+a button. The island
 doorway reuses the briefing with Play alone and leaves keyboard focus free
 for movement (§8b.5).
 

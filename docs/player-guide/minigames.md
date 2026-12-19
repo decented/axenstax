@@ -46,6 +46,8 @@ how to unlock another Trial.
 On a phone or tablet, swipe up to read the steps and Satoshi's advice.
 **Play** and **How it works** stay in reach. Choose **How it works** for
 the task list and any recipe hints. **Cancel** brings you back to the card.
+On a phone held upright each shelf shows two pictures at a time: swipe
+sideways, or tap the arrows beside the shelf's name, to see the rest.
 On a keyboard, use the arrows to pick a picture, press **Enter** to open
 it and press **Enter** again to play. Click a picture twice, quickly, to play
 it without opening it. The home Trials tile shows **Play again** for the last

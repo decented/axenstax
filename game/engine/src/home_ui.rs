@@ -106,7 +106,8 @@ pub(crate) fn draw(ui: &mut egui::Ui, state: &mut MenuState, m: &Metrics, keys: 
                     let text_h = if w < m.px(480.0) { m.px(170.0) } else { m.px(104.0) };
                     hero(ui, state, m, &icons, egui::vec2(w, pic_h + text_h), pic_h, keys, &mut action);
                     ui.add_space(gap);
-                    let th = if layout == Layout::Phone { m.px(150.0) } else { m.px(210.0) };
+                    // A phone's strip of shelf emblems stays 60 points tall (the tile's words take 96, its inset 24).
+                    let th = if layout == Layout::Phone { m.px(180.0) } else { m.px(210.0) };
                     let hit = crate::trials_gallery_ui::draw_trials_tile(
                         ui, egui::vec2(w, th), m.scale, again.as_ref().map(|a| a.1.as_str()));
                     trials_hit(hit, again.as_ref(), state, &mut action);

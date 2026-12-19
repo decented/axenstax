@@ -49,6 +49,8 @@ pub struct GalleryState {
     /// Write `bests` back to the profile when a card is first opened (false
     /// for the screenshot fixtures, which must not touch the profile).
     persist: bool,
+    /// Each shelf's sideways scroll as last drawn, for its chevrons.
+    row_scroll: Vec<shelves::RowScroll>,
 }
 
 impl GalleryState {
@@ -224,22 +226,18 @@ fn backdrop_colours(shelf: egui::Color32) -> (egui::Color32, egui::Color32) {
 
 /// Paint a card's picture into `rect`: a shelf-coloured gradient (rounded by
 /// `radii`, nw/ne/se/sw), then the picture: an isometric block diorama, a flat
-/// swatch, or the shelf glyph. This is the one place the picture is made, so
+/// swatch, or the shelf's emblem. This is the one place the picture is made, so
 /// real arena art can replace it here later without touching the layout.
-fn paint_art(
+pub(crate) fn paint_art(
     painter: &egui::Painter,
     rect: egui::Rect,
     radii: [f32; 4],
     art: &CardArt,
     shelf: egui::Color32,
-    glyph: &str,
+    kind: RowKind,
     icons: &[egui::TextureId],
     postcard: Option<egui::TextureId>,
 ) {
-    if let Some(tex) = postcard {
-        paint_picture(painter, rect, radii, tex);
-        return;
-    }
     let (top, bottom) = backdrop_colours(shelf);
     paint_backdrop(painter, rect, radii, top, bottom);
     let centre = rect.center();
@@ -271,15 +269,34 @@ fn paint_art(
             );
         }
         CardArt::Shelf => {
-            painter.text(
-                centre,
-                egui::Align2::CENTER_CENTER,
-                glyph,
-                egui::FontId::proportional(icon_px * 0.85),
-                mix(shelf, egui::Color32::WHITE, 0.25),
-            );
+            let side = emblem::crisp_side(icon_px * 0.9);
+            emblem::paint(painter, egui::Rect::from_center_size(centre, egui::Vec2::splat(side)), emblem::for_row(kind), 1.0);
         }
     }
+    // A finished trial keeps its cover; its newest postcard sits in a corner.
+    if let Some(tex) = postcard {
+        paint_postcard_inset(painter, rect, tex);
+    }
+}
+
+/// A postcard's small inset on a card's picture: 54 x 32 on a shelf card (larger,
+/// in proportion, on a bigger picture), bottom left, with a paper edge.
+pub(crate) fn postcard_inset_rect(rect: egui::Rect) -> egui::Rect {
+    let k = (rect.height() / ART_H).clamp(0.5, 2.0);
+    let size = egui::vec2(54.0, 32.0) * k;
+    let m = 7.0 * k;
+    egui::Rect::from_min_size(egui::pos2(rect.min.x + m, rect.max.y - m - size.y), size)
+}
+
+fn paint_postcard_inset(painter: &egui::Painter, rect: egui::Rect, tex: egui::TextureId) {
+    if rect.height() < 48.0 {
+        return;
+    }
+    let inset = postcard_inset_rect(rect);
+    let paper = inset.expand(2.0);
+    painter.rect_filled(paper.translate(egui::vec2(1.0, 2.0)), egui::CornerRadius::same(4), egui::Color32::from_black_alpha(90));
+    painter.rect_filled(paper, egui::CornerRadius::same(4), egui::Color32::from_rgb(255, 240, 201));
+    paint_picture(painter, inset, [3.0; 4], tex);
 }
 
 /// The part of a 16:9 postcard that covers a rect of another aspect (centred).
@@ -333,240 +350,14 @@ pub(crate) fn steady_focus(painter: &egui::Painter, rect: egui::Rect, radius: u8
         egui::Stroke::new(1.5_f32, brand::DEEP_FRONTIER), egui::StrokeKind::Inside);
 }
 
-/// Paint one card. `lift` runs 0..1 (eased): the card grows and its shadow deepens.
-fn paint_card(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    card: &Card,
-    lift: f32,
-    icons: &[egui::TextureId],
-    postcard: Option<egui::TextureId>,
-) {
-    let shelf = rgb(card.row.color_rgb());
-    let r = egui::Rect::from_center_size(rect.center(), rect.size() * (1.0 + LIFT_SCALE * lift));
-    let cr = egui::CornerRadius::same(12);
-    painter.add(
-        egui::Shadow {
-            offset: [0, (3.0 + 7.0 * lift) as i8],
-            blur: (6.0 + 14.0 * lift) as u8,
-            spread: 0,
-            color: egui::Color32::from_black_alpha((70.0 + 80.0 * lift) as u8),
-        }
-        .as_shape(r, cr),
-    );
-    painter.rect_filled(r, cr, brand::SURFACE);
-    let art_rect = egui::Rect::from_min_size(r.min, egui::vec2(r.width(), r.height() * ART_H / CARD_H));
-    paint_art(painter, art_rect, [12.0, 12.0, 0.0, 0.0], &card.art, shelf, card.row.glyph(), icons, postcard);
-    // The shelf-colour band between picture and title.
-    painter.rect_filled(
-        egui::Rect::from_min_size(egui::pos2(r.min.x, art_rect.max.y), egui::vec2(r.width(), 3.0)),
-        0.0,
-        shelf,
-    );
-    // Title under the art: up to two lines.
-    let mut job = egui::text::LayoutJob::simple(
-        card.title.clone(),
-        egui::FontId::proportional(15.0),
-        TEXT,
-        r.width() - 20.0,
-    );
-    job.wrap.max_rows = 2;
-    let galley = painter.layout_job(job);
-    painter.galley(egui::pos2(r.min.x + 10.0, art_rect.max.y + 9.0), galley, TEXT);
-    // Frame in the shelf colour: soft at rest, full when lifted.
-    painter.rect_stroke(
-        r,
-        cr,
-        egui::Stroke::new(2.0_f32, mix(mix(brand::BORDER, shelf, 0.55), shelf, lift)),
-        egui::StrokeKind::Inside,
-    );
-    if card.done || postcard.is_some() {
-        paint_done_mark(painter, egui::pos2(r.max.x - 18.0, r.min.y + 18.0));
-    }
-    if card.is_new {
-        paint_new_badge(painter, egui::pos2(r.min.x + 9.0, r.min.y + 9.0));
-    }
-}
-
-/// The quiet "New" mark: a small warm pill in a card's top-left corner.
-fn paint_new_badge(painter: &egui::Painter, top_left: egui::Pos2) {
-    let galley = painter.layout_no_wrap(
-        "New".to_string(),
-        egui::FontId::proportional(12.0),
-        brand::DEEP_FRONTIER,
-    );
-    let pill = egui::Rect::from_min_size(top_left, galley.size() + egui::vec2(16.0, 6.0));
-    painter.rect_filled(pill.translate(egui::vec2(0.0, 1.5)), egui::CornerRadius::same(9), egui::Color32::from_black_alpha(80));
-    painter.rect_filled(pill, egui::CornerRadius::same(9), brand::LANTERN);
-    painter.galley(pill.min + egui::vec2(8.0, 3.0), galley, brand::DEEP_FRONTIER);
-}
-
-/// A tick in a small circle: filled green when `done`, a hollow ring when not.
-/// One per way (`AnyOf` route) in the hero view; never added up.
-fn paint_pip(painter: &egui::Painter, centre: egui::Pos2, done: bool) {
-    let r = 8.0;
-    if done {
-        painter.circle_filled(centre, r, DONE_GREEN);
-        painter.add(egui::Shape::line(
-            vec![
-                centre + egui::vec2(-3.6, 0.2),
-                centre + egui::vec2(-1.0, 3.0),
-                centre + egui::vec2(3.8, -2.8),
-            ],
-            egui::Stroke::new(2.0_f32, egui::Color32::WHITE),
-        ));
-    } else {
-        painter.circle_stroke(centre, r, egui::Stroke::new(1.5_f32, brand::BORDER));
-    }
-}
-
-/// Paint a frosted hint card: the hidden trial's picture under a milky veil,
-/// no title, one italic line of nudge. It is a hint, not a button: hovering
-/// only warms its frame a little.
-fn paint_hint_card(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    hint: &HintCard,
-    kind: RowKind,
-    hovered: bool,
-    icons: &[egui::TextureId],
-) {
-    let shelf = rgb(kind.color_rgb());
-    let cr = egui::CornerRadius::same(12);
-    painter.add(
-        egui::Shadow { offset: [0, 3], blur: 6, spread: 0, color: egui::Color32::from_black_alpha(60) }
-            .as_shape(rect, cr),
-    );
-    painter.rect_filled(rect, cr, brand::SURFACE);
-    let art_rect = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), rect.height() * ART_H / CARD_H));
-    paint_art(painter, art_rect, [12.0, 12.0, 0.0, 0.0], &hint.art, shelf, kind.glyph(), icons, None);
-    // The frost: a milky veil, with a few soft pale pools in it.
-    let veil_cr = egui::CornerRadius { nw: 12, ne: 12, se: 0, sw: 0 };
-    let veil = mix(mix(brand::SURFACE, shelf, 0.25), egui::Color32::WHITE, 0.5);
-    painter.rect_filled(art_rect, veil_cr, with_alpha(veil, if hovered { 190 } else { 205 }));
-    let frost = painter.with_clip_rect(art_rect);
-    let c = art_rect.center();
-    for (dx, dy, rad, a) in [(-0.26, -0.12, 0.34, 26u8), (0.22, 0.1, 0.4, 22), (0.02, -0.34, 0.24, 20)] {
-        frost.circle_filled(
-            c + egui::vec2(art_rect.width() * dx, art_rect.height() * dy),
-            art_rect.height() * rad,
-            with_alpha(egui::Color32::WHITE, a),
-        );
-    }
-    painter.rect_filled(
-        egui::Rect::from_min_size(egui::pos2(rect.min.x, art_rect.max.y), egui::vec2(rect.width(), 3.0)),
-        0.0,
-        with_alpha(shelf, 90),
-    );
-    // The hint, in italics.
-    let mut job = egui::text::LayoutJob::default();
-    job.wrap.max_width = rect.width() - 20.0;
-    job.wrap.max_rows = 2;
-    job.append(
-        &hint.hint,
-        0.0,
-        egui::TextFormat {
-            font_id: egui::FontId::proportional(15.0),
-            color: if hovered { TEXT } else { MUTED },
-            italics: true,
-            ..Default::default()
-        },
-    );
-    let galley = painter.layout_job(job);
-    painter.galley(egui::pos2(rect.min.x + 10.0, art_rect.max.y + 8.0), galley, MUTED);
-    painter.rect_stroke(
-        rect,
-        cr,
-        egui::Stroke::new(
-            1.5_f32,
-            with_alpha(mix(brand::BORDER, shelf, if hovered { 0.7 } else { 0.25 }), if hovered { 230 } else { 150 }),
-        ),
-        egui::StrokeKind::Inside,
-    );
-}
+mod shelves;
+use shelves::{ShelfResult, draw_shelves};
+mod tile;
+pub use tile::{TileHit, draw_trials_tile};
+pub(crate) mod emblem;
 
 /// The quiet per-device switch's label.
 pub const SHOW_EVERY_TRIAL: &str = "Show every trial";
-
-/// What the shelves view found this frame.
-#[derive(Default)]
-struct ShelfResult {
-    opened: Option<(usize, usize)>,
-    hovered: Option<(usize, usize)>,
-}
-
-fn draw_shelves(
-    ui: &mut egui::Ui,
-    rows: &[BuiltRow],
-    focus: (usize, usize),
-    scroll_to_focus: bool,
-    icons: &[egui::TextureId],
-    art: &HashMap<String, egui::TextureId>,
-) -> ShelfResult {
-    let mut out = ShelfResult::default();
-    let still = crate::egui_integration::reduce_motion(ui.ctx());
-    let pointer_moved = ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
-    egui::ScrollArea::vertical().id_salt("trials_gallery_rows").auto_shrink([false, false]).show(ui, |ui| {
-        for (ri, row) in rows.iter().enumerate() {
-            let colour = rgb(row.kind.color_rgb());
-            ui.add_space(14.0);
-            ui.label(
-                egui::RichText::new(format!("{}  {}", row.kind.glyph(), row.kind.title()))
-                    .size(20.0)
-                    .strong()
-                    .color(colour),
-            );
-            ui.add_space(4.0);
-            egui::ScrollArea::horizontal()
-                .id_salt(("trials_gallery_row", ri))
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = CARD_GAP;
-                        ui.add_space(6.0);
-                        for (ci, card) in row.cards.iter().enumerate() {
-                            let (rect, resp) =
-                                ui.allocate_exact_size(egui::vec2(CARD_W, CARD_H), egui::Sense::click());
-                            let is_focus = focus == (ri, ci);
-                            let lift = if still {
-                                0.0
-                            } else {
-                                ui.ctx().animate_bool_with_time_and_easing(
-                                    resp.id, is_focus, 0.14, egui::emath::easing::cubic_out,
-                                )
-                            };
-                            if resp.clicked() {
-                                out.opened = Some((ri, ci));
-                            }
-                            if resp.hovered() && pointer_moved {
-                                out.hovered = Some((ri, ci));
-                            }
-                            if is_focus && scroll_to_focus {
-                                ui.scroll_to_rect(rect.expand(28.0), None);
-                            }
-                            paint_card(ui.painter(), rect, card, lift, icons, art.get(card.token).copied());
-                            if still && is_focus {
-                                steady_focus(ui.painter(), rect, 12);
-                            }
-                            resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                        }
-                        // Frosted nudges toward what is still hidden: look, don't click.
-                        for hint in &row.hints {
-                            let (rect, _) =
-                                ui.allocate_exact_size(egui::vec2(CARD_W, CARD_H), egui::Sense::hover());
-                            let resp = ui.interact(rect, egui::Id::new(("trial_hint", hint.token)), egui::Sense::hover());
-                            paint_hint_card(ui.painter(), rect, hint, row.kind, resp.hovered(), icons);
-                        }
-                        ui.add_space(6.0);
-                    });
-                    ui.add_space(10.0);
-                });
-        }
-        ui.add_space(16.0);
-    });
-    out
-}
 
 /// What the hero view found this frame.
 #[derive(Default)]
@@ -656,6 +447,8 @@ pub fn draw(
     let fresh = std::mem::take(&mut st.hero_fresh);
     let scroll_to_focus = std::mem::take(&mut st.scroll_to_focus);
     let focus = st.focus;
+    let last_scrolls = std::mem::take(&mut st.row_scroll);
+    let mut drew_shelves = false;
 
     #[allow(deprecated)]
     egui::CentralPanel::default()
@@ -716,23 +509,37 @@ pub fn draw(
                     hero_result = draw_hero(ui, card, icons, fresh, art.get(card.token).copied(), true)
                 }
                 None => {
-                    ui.label(egui::RichText::new("Pick one to look into it, then play.").size(15.0).color(MUTED));
-                    let mut on = crate::graphics_settings::show_every_trial();
-                    ui.scope(|ui| {
-                        ui.spacing_mut().interact_size.y = crate::ui_safe_area::HIT;
-                        if ui
-                            .checkbox(&mut on, egui::RichText::new(SHOW_EVERY_TRIAL).size(15.0).color(MUTED))
-                            .on_hover_text("Opens every trial on this device. It does not change your progress.")
-                            .changed()
-                        {
-                            switch = Some(on);
-                        }
-                    });
-                    shelf_result = draw_shelves(ui, rows, focus, scroll_to_focus, icons, &art);
+                    // The line and the quiet switch share a row when there is room (a landscape
+                    // phone keeps its height for the shelves).
+                    let mut line_and_switch = |ui: &mut egui::Ui| {
+                        ui.label(egui::RichText::new("Pick one to look into it, then play.").size(15.0).color(MUTED));
+                        let mut on = crate::graphics_settings::show_every_trial();
+                        ui.scope(|ui| {
+                            ui.spacing_mut().interact_size.y = crate::ui_safe_area::HIT;
+                            if ui
+                                .checkbox(&mut on, egui::RichText::new(SHOW_EVERY_TRIAL).size(15.0).color(MUTED))
+                                .on_hover_text("Opens every trial on this device. It does not change your progress.")
+                                .changed()
+                            {
+                                switch = Some(on);
+                            }
+                        });
+                    };
+                    if stacked {
+                        line_and_switch(ui);
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.set_min_height(crate::ui_safe_area::HIT);
+                            line_and_switch(ui);
+                        });
+                    }
+                    shelf_result = draw_shelves(ui, rows, focus, scroll_to_focus, icons, &art, &last_scrolls);
+                    drew_shelves = true;
                 }
             }
         }));
 
+    st.row_scroll = if drew_shelves { std::mem::take(&mut shelf_result.scrolls) } else { last_scrolls };
     if modal_open {
         return out;
     }
@@ -757,6 +564,9 @@ pub fn draw(
         st.rebuild();
     }
     if let Some(pos) = shelf_result.hovered {
+        st.focus = pos;
+    }
+    if let Some(pos) = shelf_result.paged {
         st.focus = pos;
     }
     if let Some(pos) = shelf_result.opened {
@@ -795,120 +605,6 @@ pub fn draw(
         out.how_it_works = Some(card.key.clone());
     }
     out
-}
-
-// ---------------------------------------------------------------------------
-// The lobby tile that opens the gallery
-// ---------------------------------------------------------------------------
-
-/// The big "Trials" tile on the home page, beside Continue (home page
-/// overhaul spec §3): the four shelf colours as band art across the top, then
-/// the title and its line. `scale` is the lobby's large-screen scale. Returns
-/// true when pressed.
-pub fn draw_trials_tile(ui: &mut egui::Ui, size: egui::Vec2, scale: f32, again: Option<&str>) -> TileHit {
-    let mut hit = TileHit::None;
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let painter = ui.painter();
-    let cr = egui::CornerRadius::same(16);
-    let hot = resp.hovered() || resp.has_focus();
-    painter.rect_filled(rect, cr, if hot { brand::SURFACE_HOVER } else { brand::SURFACE });
-    // The four shelves as tall coloured bands, each with its glyph.
-    let text_h = 96.0 * scale;
-    let art = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, (rect.max.y - text_h).max(rect.min.y + 24.0)));
-    let shelves = [TrialType::Make, TrialType::Tend, TrialType::Tech, TrialType::Brave, TrialType::Bloom];
-    let gap = 6.0 * scale;
-    let inner = art.shrink(12.0 * scale);
-    let seg = (inner.width() - gap * 3.0) / shelves.len() as f32;
-    for (i, t) in shelves.iter().enumerate() {
-        let r = egui::Rect::from_min_size(
-            egui::pos2(inner.min.x + (seg + gap) * i as f32, inner.min.y),
-            egui::vec2(seg, inner.height()),
-        );
-        let c = rgb(t.color_rgb());
-        let (top, bottom) = backdrop_colours(c);
-        paint_backdrop(painter, r, [10.0; 4], top, bottom);
-        painter.rect_filled(
-            egui::Rect::from_min_max(egui::pos2(r.min.x, r.max.y - 6.0), r.max),
-            egui::CornerRadius { nw: 0, ne: 0, se: 10, sw: 10 },
-            c,
-        );
-        painter.text(
-            r.center(),
-            egui::Align2::CENTER_CENTER,
-            t.icon(),
-            egui::FontId::proportional((r.height() * 0.4).min(r.width() * 0.6).max(10.0)),
-            mix(c, egui::Color32::WHITE, 0.3),
-        );
-    }
-    let tx = rect.min.x + 18.0 * scale;
-    painter.text(
-        egui::pos2(tx, rect.max.y - text_h + 34.0 * scale),
-        egui::Align2::LEFT_CENTER,
-        "Trials",
-        egui::FontId::proportional(26.0 * scale),
-        brand::COPPER,
-    );
-    if let Some(title) = again {
-        // One press to run the last trial again, in place of the tagline.
-        let h = (crate::ui_safe_area::HIT).max(30.0 * scale);
-        let pill = egui::Rect::from_min_max(
-            egui::pos2(tx, rect.max.y - text_h + 68.0 * scale - h / 2.0),
-            egui::pos2(rect.max.x - 56.0 * scale, rect.max.y - text_h + 68.0 * scale + h / 2.0),
-        );
-        let pr = ui.interact(pill, resp.id.with("play_again"), egui::Sense::click());
-        let fill = if pr.hovered() || pr.has_focus() { mix(brand::SURFACE_HOVER, brand::COPPER, 0.25) } else { mix(brand::SURFACE, brand::COPPER, 0.14) };
-        let painter = ui.painter();
-        painter.rect_filled(pill, egui::CornerRadius::same(8), fill);
-        painter.rect_stroke(pill, egui::CornerRadius::same(8), egui::Stroke::new(1.0_f32, brand::COPPER), egui::StrokeKind::Inside);
-        let mut job = egui::text::LayoutJob::simple(
-            again_label(title),
-            egui::FontId::proportional(15.0 * scale),
-            TEXT,
-            pill.width() - 16.0 * scale,
-        );
-        job.wrap.max_rows = 1;
-        let galley = painter.layout_job(job);
-        painter.galley(egui::pos2(pill.min.x + 8.0 * scale, pill.center().y - galley.size().y / 2.0), galley, TEXT);
-        if pr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            hit = TileHit::PlayAgain;
-        }
-    } else {
-        ui.painter().text(
-            egui::pos2(tx, rect.max.y - text_h + 68.0 * scale),
-            egui::Align2::LEFT_CENTER,
-            "Little trials. Pick one and play.",
-            egui::FontId::proportional(15.0 * scale),
-            MUTED,
-        );
-    }
-    let painter = ui.painter();
-    painter.text(
-        egui::pos2(rect.max.x - 18.0 * scale, rect.max.y - text_h / 2.0),
-        egui::Align2::RIGHT_CENTER,
-        "\u{203A}",
-        egui::FontId::proportional(34.0 * scale),
-        brand::COPPER,
-    );
-    painter.rect_stroke(rect, cr, egui::Stroke::new(1.0_f32, brand::BORDER), egui::StrokeKind::Inside);
-    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && hit == TileHit::None {
-        hit = TileHit::Open;
-    }
-    hit
-}
-
-/// What a press on the home Trials tile asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TileHit {
-    None,
-    /// Open the gallery.
-    Open,
-    /// Run the last trial again.
-    PlayAgain,
-}
-
-/// The pill's words for the last trial played.
-pub fn again_label(title: &str) -> String {
-    format!("Play again: {title}")
 }
 
 #[cfg(test)]
