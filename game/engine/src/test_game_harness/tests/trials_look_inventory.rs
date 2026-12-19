@@ -407,6 +407,20 @@ fn view_png(hg: &mut HeadlessGame, path: &str, eye: Vec3, at: Vec3, preset: Grap
     eprintln!("LOOKSHOT {path}");
 }
 
+/// Nothing opaque stands between a district shot's camera and its doorway.
+fn assert_clear_view(hg: &HeadlessGame, eye: Vec3, at: Vec3, what: &str) {
+    let len = (at - eye).length();
+    let dir = (at - eye) / len;
+    let mut t = 0.0;
+    while t < len - 0.5 {
+        let p = (eye + dir * t).floor().as_ivec3();
+        let b = hg.state.world.get_block(p.x, p.y, p.z);
+        let def = hg.state.registry.get(b);
+        assert!(!def.solid || def.transparent, "{what}: the view to the doorway is blocked by {} at {p}", def.name);
+        t += 0.1;
+    }
+}
+
 fn island_part(out: &str) {
     use crate::trials_island_layout::GROUND_Y;
     let d = sub(out, "island");
@@ -476,8 +490,13 @@ fn island_part(out: &str) {
             .collect();
         let token = here.remove(here.len() / 2);
         let (dw, at, f) = door(token);
-        let eye = Vec3::from(dw.return_pos) - f * 9.0 + v(0.0, 5.2, 0.0);
-        view_png(&mut hg, &format!("{d}/island-district-{slug}.png"), eye, at, high);
+        // From the walk between this row and the one in front (2.5 back from where a
+        // player comes out, so still clear of that row's arch), raised to see the
+        // whole arch with its sign and diorama, aimed into the doorway.
+        let eye = Vec3::from(dw.return_pos) - f * 2.5 + v(0.0, 5.6, 0.0);
+        let aim = at + v(0.0, 2.7, 0.0);
+        assert_clear_view(&hg, eye, aim, slug);
+        view_png(&mut hg, &format!("{d}/island-district-{slug}.png"), eye, aim, high);
     }
     // Doorway close-ups: the arch and its diorama (the plain one, then with its card open).
     for token in ["craft", "wind-turbine", "sprint"] {
