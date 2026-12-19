@@ -564,6 +564,7 @@ pub const TRIAL_ORDER: &[(TrialType, TrialRef)] = &[
     (TrialType::Make, TrialRef::Challenge("bucket")),
     (TrialType::Make, TrialRef::Challenge("obsidian")),
     (TrialType::Make, TrialRef::Challenge("follow-the-plan")),
+    (TrialType::Make, TrialRef::Challenge("stand-back")),
     (TrialType::Make, TrialRef::Challenge("fresh-coat")),
     (TrialType::Make, TrialRef::Challenge("bouncer")),
     (TrialType::Make, TrialRef::Challenge("bookbinder")),
@@ -579,8 +580,12 @@ pub const TRIAL_ORDER: &[(TrialType, TrialRef)] = &[
     (TrialType::Tech, TrialRef::Challenge("logic-gate")),
     (TrialType::Tech, TrialRef::Challenge("piston")),
     (TrialType::Tech, TrialRef::Challenge("generator")),
+    (TrialType::Tech, TrialRef::Challenge("wind-turbine")),
     (TrialType::Tech, TrialRef::Challenge("copper-rush")),
     (TrialType::Tech, TrialRef::Challenge("rail-rider")),
+    (TrialType::Tech, TrialRef::Challenge("mill-yard")),
+    (TrialType::Tech, TrialRef::Challenge("stone-mill")),
+    (TrialType::Tech, TrialRef::Challenge("bloomery")),
     (TrialType::Brave, TrialRef::Challenge("lava-floor")),
     (TrialType::Brave, TrialRef::Challenge("breach-and-clear")),
     (TrialType::Brave, TrialRef::Challenge("armour-up")),
@@ -1076,10 +1081,10 @@ mod tests {
                 assert!(def.unlock.is_some(), "{token} must appear by doing (give it an unlock)");
             }
         }
-        // 37 trials in the list: the front shelf, the 26 that appear by doing,
+        // 42 trials in the list: the front shelf, the 31 that appear by doing,
         // and Scavenger.
         let challenges = TRIAL_ORDER.iter().filter(|(_, r)| matches!(r, TrialRef::Challenge(_))).count();
-        assert_eq!(challenges, 37);
+        assert_eq!(challenges, 42);
     }
 
     #[test]

@@ -1,0 +1,92 @@
+{
+  "kind": "Challenge",
+  "display_name": "Stand Back \u2014 set down a Plan and watch a little hut build itself",
+  "card_art": [
+    {
+      "block": "grass",
+      "at": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "block": "grass",
+      "at": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "block": "grass",
+      "at": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "block": "grass",
+      "at": [
+        1,
+        0,
+        1
+      ]
+    },
+    {
+      "block": "oak_planks",
+      "at": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "block": "oak_planks",
+      "at": [
+        1,
+        1,
+        0
+      ]
+    },
+    {
+      "block": "oak_planks",
+      "at": [
+        0,
+        1,
+        1
+      ]
+    },
+    {
+      "block": "glass",
+      "at": [
+        1,
+        2,
+        0
+      ]
+    }
+  ],
+  "unlock": {
+    "after": [
+      "follow-the-plan"
+    ],
+    "hint": "Something about a hut that builds itself\u2026"
+  },
+  "kit": [
+    {
+      "name": "hut_plan",
+      "count": 1
+    }
+  ],
+  "objective": {
+    "Action": {
+      "event": "PlanBuilt",
+      "count": 1
+    }
+  },
+  "game_mode": "creative",
+  "time_lock": "day",
+  "world_type": "flat",
+  "mobs_enabled": false
+}

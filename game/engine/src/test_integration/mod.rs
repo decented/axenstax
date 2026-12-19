@@ -106,6 +106,7 @@ mod handover_chain;
 mod handover_carry_fixture;
 pub mod audit_cross_wave;
 pub mod trials_lint;
+mod trials_machines; // Trials audit P1-8: the machine trials' arenas against the rules they teach.
 pub mod packaging_copy_lint;
 pub mod weather;
 mod clock_authority; // D4 slice 2 — clock + weather owned by the server on a lent world.

@@ -107,6 +107,8 @@ fn event_variant_name(e: &ChallengeEvent) -> &'static str {
         ChallengeEvent::PlaceWentGrey => "PlaceWentGrey",
         ChallengeEvent::HoldFeast => "HoldFeast",
         ChallengeEvent::ClaimCommons => "ClaimCommons",
+        ChallengeEvent::PlanBuilt => "PlanBuilt",
+        ChallengeEvent::WorksOutput { .. } => "WorksOutput",
     }
 }
 

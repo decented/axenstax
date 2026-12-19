@@ -35,6 +35,12 @@ pub enum MachineFact {
         close_chests: u8,
         detonated: bool,
     },
+    /// A Plan's auto-build completed (not a Great Work's stage). A Trials fact
+    /// (`ChallengeEvent::PlanBuilt`); never policy.
+    PlanBuilt,
+    /// A Works machine of this record kind (`places::works`) committed a beat's
+    /// item output. A Trials fact (`ChallengeEvent::WorksOutput`); never policy.
+    WorksOutput(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -107,6 +113,14 @@ impl MachineBatch {
     fn record(&mut self, fact: MachineFact) {
         if self.deliver_local {
             assert!(self.room(), "reserve machine delivery before mutation");
+            self.facts.push(fact);
+        }
+    }
+    /// A Trials fact: recorded when there is room, dropped when the batch is
+    /// full. The outcome it reports has already happened and is never deferred
+    /// for it (a full batch means 128 facts in one four-tick phase).
+    fn note(&mut self, fact: MachineFact) {
+        if self.deliver_local && self.room() {
             self.facts.push(fact);
         }
     }
@@ -282,7 +296,9 @@ pub fn step(
     }
     // Tier 3 S3 (T §5) — the Works blocks' cycle: a machine in every world, whatever its pace, in
     // loaded chunks only, in record (cell) order, never in the Places step.
-    crate::places::mill::tick(ctx.world, ctx.tick, changes);
+    for kind in crate::places::mill::tick(ctx.world, ctx.tick, changes) {
+        batch.note(MachineFact::WorksOutput(kind));
+    }
     tick_construction(ctx.world, ctx.ecs, batch, changes);
 }
 
@@ -367,7 +383,12 @@ fn tick_construction(
             if let Some(data) = world.construction_anchors.get(&anchor) {
                 batch.build_finished(&data.plan.name);
             }
+            // A Great Work's stage ends through the same call, but it is not a Plan build.
+            let plan_build = !crate::works::build::is_work_anchor(world, anchor);
             if let Some(done) = crate::plan::complete_build(world, anchor) {
+                if plan_build {
+                    batch.note(MachineFact::PlanBuilt);
+                }
                 // A Plan that skipped a claim cell hands its item back as a
                 // ground stack, on every path (the same world the build ran in).
                 crate::plan::spill_leftovers(ecs, anchor, done.leftovers);
@@ -440,3 +461,7 @@ fn construction_loaded(world: &World, data: &crate::plan::ConstructionAnchorData
 #[cfg(test)]
 #[path = "sim_machine_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sim_machine_trial_tests.rs"]
+mod trial_tests;

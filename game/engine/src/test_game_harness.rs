@@ -336,6 +336,9 @@ mod tests {
     #[path = "trials_content_new.rs"]
     mod trials_content_new;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "trials_machines.rs"]
+    mod trials_machines;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "torch_diag.rs"]
     mod torch_diag;
     #[cfg(not(target_arch = "wasm32"))]
