@@ -560,6 +560,16 @@ fn blocks_part(out: &str) {
         assert!(f.try_insert(ItemStack::new_block(id, 1)));
         hg.state.world.insert_item_frame(at, f);
     }
+    // The Works machines beside an oak log, a row further back, to be told apart
+    // from six blocks away.
+    for (id, dx) in [(block::OAK_LOG, 8), (block::SAWMILL, 9), (block::STONE_MILL, 10), (block::BLOOMERY, 11)] {
+        put(&mut hg, &mut changes, (x0 + dx, y, z0 + 7), id, 0);
+    }
+    // The still turbine in each of the four facings.
+    use crate::meta::Facing;
+    for (i, f) in [Facing::North, Facing::East, Facing::South, Facing::West].into_iter().enumerate() {
+        put(&mut hg, &mut changes, (x0 + 14 + 3 * i as i32, y, z0 + 8), block::WINDMILL, crate::meta::with_facing(0, f));
+    }
     relight(&mut hg, &changes, (x0 - 2, FLOOR_Y, z0 - 3), (x0 + 28, FLOOR_Y + 8, z0 + 12));
     // Dropped: the turbine still and turning, lying on the floor.
     for (i, id) in [block::WINDMILL, block::WINDMILL_TURNING].into_iter().enumerate() {
@@ -590,9 +600,49 @@ fn blocks_part(out: &str) {
     for (name, eye, tgt) in shots {
         block_png(&mut hg, &format!("{d}/{name}.png"), eye, tgt);
     }
+    // The turbine from every side, close: its rotor faces south (meta 0).
+    let hub = Vec3::new(0.0, 0.3, 0.0);
+    let around: Vec<(&str, Vec3, Vec3)> = vec![
+        ("wind-turbine-front", c(0.5, 3.2) + hub, c(0.5, 0.0) + hub),
+        ("wind-turbine-back", c(0.5, -3.2) + hub, c(0.5, 0.0) + hub),
+        ("wind-turbine-45", c(2.8, 2.3) + hub, c(0.5, 0.0) + hub),
+        ("wind-turbine-side", c(3.4, 0.0) + hub, c(0.5, 0.0) + hub),
+        ("wind-turbine-below", c(1.6, 1.6) - Vec3::new(0.0, 0.45, 0.0), c(0.5, 0.0) + Vec3::new(0.0, 0.9, 0.0)),
+        ("wind-turbine-far", c(0.5, 9.0) + Vec3::new(0.0, 1.0, 0.0), c(0.5, 0.0) + hub),
+        ("wind-turbine-facings", c(18.5, 3.5) + Vec3::new(0.0, 3.2, 0.0), c(18.5, 8.0) + hub),
+        ("works-beside-oak-log-6-blocks", c(9.5, 1.0) + Vec3::new(0.0, 0.6, 0.0), c(9.5, 7.0)),
+        ("works-close", c(9.5, 4.8) + Vec3::new(0.0, 0.5, 0.0), c(9.5, 7.0)),
+        ("wind-turbine-in-frame-close", c(18.5, 2.4) + up, c(18.5, 1.0) + up),
+    ];
+    for (name, eye, tgt) in around {
+        block_png(&mut hg, &format!("{d}/{name}.png"), eye, tgt);
+    }
     // The turning turbine a few ticks on: a second phase of the rotor.
     hg.ticks(9);
     block_png(&mut hg, &format!("{d}/wind-turbine-turning-a-later.png"), c(4.5 + 2.3, -2.2), c(4.5, 0.0));
+    // The turning rotor at successive frames, front, back and at 45 degrees.
+    for k in 0..4 {
+        hg.ticks(1 + 2 * k);
+        let tag = format!("f{k}");
+        block_png(&mut hg, &format!("{d}/wind-turbine-turning-front-{tag}.png"), c(4.5, 3.2) + hub, c(4.5, 0.0) + hub);
+        block_png(&mut hg, &format!("{d}/wind-turbine-turning-back-{tag}.png"), c(4.5, -3.2) + hub, c(4.5, 0.0) + hub);
+        block_png(&mut hg, &format!("{d}/wind-turbine-turning-45-{tag}.png"), c(6.8, 2.3) + hub, c(4.5, 0.0) + hub);
+    }
+    // In the hand: the still turbine held, first person.
+    {
+        let p = &mut hg.state.players[0];
+        p.inventory.set_slot(0, Some(ItemStack::new_block(block::WINDMILL, 1)));
+        p.hotbar_slot = 0;
+        p.camera.mode = crate::camera::CameraMode::FirstPerson;
+    }
+    let (yaw, pitch) = aim3(c(2.0, 4.0) + up, c(2.0, 0.0));
+    pose_eye(&mut hg, (c(2.0, 4.0) + up).to_array(), yaw, pitch);
+    hg.frames(6);
+    let held = format!("{d}/wind-turbine-held.png");
+    for _ in 0..2 {
+        hg.state.renderer.render_view_to_png(&held, 0, |_, _| {});
+    }
+    eprintln!("LOOKSHOT {held}");
     set_time(&mut hg, 12000);
 }
 
