@@ -1639,6 +1639,7 @@ pub fn trial_recipe_hints(token: &str) -> &'static [&'static str] {
         "craft" => &["crafting_table", "wooden_pickaxe", "wooden_sword"],
         "smelt" => &["iron_pickaxe"],
         "copper-rush" => &["cable"],
+        "bookbinder" => &["book", "book_and_quill"],
         _ => &[],
     }
 }
