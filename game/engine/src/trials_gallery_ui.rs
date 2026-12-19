@@ -914,6 +914,8 @@ pub fn again_label(title: &str) -> String {
 
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+pub(crate) mod shots;
 
 #[cfg(test)]
 mod tests {

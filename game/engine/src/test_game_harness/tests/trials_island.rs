@@ -9,7 +9,7 @@ use crate::trials_island_build as build;
 use crate::trials_island_layout::{ring, GROUND_Y};
 
 /// Queue a lobby Play of `def` and pump frames until its world is in play.
-fn play_from_lobby(hg: &mut HeadlessGame, def: crate::scenario::ScenarioDef) {
+pub(super) fn play_from_lobby(hg: &mut HeadlessGame, def: crate::scenario::ScenarioDef) {
     hg.state.pending_menu_action =
         Some((crate::menu::MenuAction::PlayScenario { def: Box::new(def) }, web_time::Instant::now()));
     pump_until_playing(hg);
@@ -27,7 +27,7 @@ fn pump_until_playing(hg: &mut HeadlessGame) {
 }
 
 /// Pump until the island visit has built every column and placed the player.
-fn settle_island(hg: &mut HeadlessGame) {
+pub(super) fn settle_island(hg: &mut HeadlessGame) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     loop {
         hg.frames(5);
