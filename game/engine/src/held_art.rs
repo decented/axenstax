@@ -31,9 +31,12 @@ pub(crate) const SHIELD_PLANK: u32 = FLAG | (BLOCK_START + crate::block::TEX_OAK
 fn artwork() -> &'static RgbaImage {
     static IMAGE: OnceLock<RgbaImage> = OnceLock::new();
     IMAGE.get_or_init(|| {
-        image::load_from_memory(include_bytes!("../assets/icons/held-32.webp"))
+        let mut page = image::load_from_memory(include_bytes!("../assets/icons/held-32.webp"))
             .expect("embedded handheld art")
-            .into_rgba8()
+            .into_rgba8();
+        // Icons redrawn since the last full bake (`generate.py --patch`).
+        crate::inventory_art::patch_held(&mut page, COLUMNS);
+        page
     })
 }
 

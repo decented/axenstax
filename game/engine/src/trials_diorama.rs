@@ -44,6 +44,9 @@ pub enum Shape {
     Flat,
     /// A liquid: a cube drawn bright, with no side shading, a little see-through.
     Fluid,
+    /// The Wind Turbine: a slim mast (`top`, the steel) with its cut-out rotor
+    /// (`side`) facing the viewer at the hub, as it stands in the world.
+    Turbine,
 }
 
 /// A diorama block resolved to what the painter needs.
@@ -81,6 +84,10 @@ pub const SPRITE_W: f32 = 1.0;
 pub const SPRITE_H: f32 = 1.1;
 /// How far a flat tile sits above its cell floor.
 pub const FLAT_LIFT: f32 = 0.04;
+/// The Wind Turbine's hub height in its cell (`turbine_shape::HUB_Y`).
+pub const TURBINE_HUB: f32 = 0.72;
+/// The Wind Turbine rotor's side on screen (unit scale).
+pub const TURBINE_ROTOR: f32 = 1.2;
 
 /// A block's screen bounds `[min_x, min_y, max_x, max_y]` (unit scale).
 pub fn cube_bounds(c: &Cube) -> [f32; 4] {
@@ -101,6 +108,11 @@ pub fn cube_bounds(c: &Cube) -> [f32; 4] {
         Shape::Sprite => {
             let [bx, by] = project(x + 0.5, y, z + 0.5);
             [bx - SPRITE_W / 2.0, by - SPRITE_H, bx + SPRITE_W / 2.0, by]
+        }
+        Shape::Turbine => {
+            let [bx, by] = project(x + 0.5, y, z + 0.5);
+            let h = TURBINE_ROTOR / 2.0;
+            [bx - h, by - TURBINE_HUB * CUBE_H - h, bx + h, by]
         }
     }
 }

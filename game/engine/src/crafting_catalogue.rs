@@ -1097,10 +1097,11 @@ fn push_more_literal_cards(out: &mut Vec<RecipeCard>) {
     out.push(card("Water Wheel", ItemStack::new_block(block::WATER_WHEEL, 1),
         vec![blk(block::OAK_PLANKS, 8), mat(M::CopperIngot, 1)],
         ring(m_at(M::CopperIngot), p), RecipeCategory::Stations));
-    // Wind, Copper & Electricity wave §2.2 — Windmill: canvas sails on a
-    // plank-and-copper hub over a stick-and-iron trestle. The Water Wheel's dry
-    // twin — it turns on the wind, so it wants open sky and high ground.
-    out.push(card("Windmill", ItemStack::new_block(block::WINDMILL, 1),
+    // Wind, Copper & Electricity wave §2.2 — the Wind Turbine (the Windmill until
+    // 2026-12): canvas blades on a plank-and-copper hub over a stick-and-iron mast.
+    // The Water Wheel's dry twin — it turns on the wind, so it wants open sky and
+    // high ground.
+    out.push(card("Wind Turbine", ItemStack::new_block(block::WINDMILL, 1),
         vec![mat(M::Canvas, 3), blk(block::OAK_PLANKS, 2), mat(M::CopperIngot, 1),
              mat(M::Stick, 2), mat(M::IronIngot, 1)],
         grid(&[
@@ -1710,11 +1711,19 @@ pub fn cards_in(category: RecipeCategory) -> impl Iterator<Item = &'static Recip
 pub(crate) fn matches_search(label: &str, item: &Item, query: &str) -> bool {
     query.is_empty()
         || label.to_lowercase().contains(query)
+        || OLD_NAMES.iter().any(|&(id, old)| matches!(item, Item::Block(b) if *b == id) && old.contains(query))
         || (query == "wood"
             && (crate::crafting::species_dependent_output(item)
                 || matches!(item, Item::Block(block::OAK_SIGN))
                 || crate::crafting::is_logish_slot(CraftSlot::from_item(item))))
 }
+
+/// Names a block went by before, still found by search: a player who learnt the
+/// old word (or reads an old guide) types it and finds the block it became.
+const OLD_NAMES: &[(crate::block::BlockId, &str)] = &[
+    // The Wind Turbine was the Windmill until 2026-12.
+    (block::WINDMILL, "windmill"),
+];
 
 /// Case-insensitive recipe search by name or output material.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -1974,6 +1983,18 @@ mod tests {
             let name = format!("{} Pickaxe", tier);
             assert!(all_cards().iter().any(|c| c.name == name), "missing {name}");
         }
+    }
+
+    #[test]
+    fn search_finds_the_wind_turbine_by_its_old_name_too() {
+        for q in ["wind turbine", "Turbine", "windmill", "WINDMILL"] {
+            let hits = search(q);
+            assert!(
+                hits.iter().any(|c| c.name == "Wind Turbine" && c.output.item == Item::Block(block::WINDMILL)),
+                "{q:?} must find the Wind Turbine"
+            );
+        }
+        assert!(!search("windmill").iter().any(|c| c.name == "Water Wheel"));
     }
 
     #[test]

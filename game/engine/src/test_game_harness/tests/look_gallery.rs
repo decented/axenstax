@@ -199,6 +199,60 @@ pub(super) fn crops(hg: &mut HeadlessGame, dir: &str, at: Vec3) {
     std::fs::write(format!("{dir}/crops-index.txt"), index).unwrap();
 }
 
+/// The Wind Turbine (blocks 318 and 319) where a player puts one: on cobblestone
+/// towers of one to three, one still and two turning, all facing the camera (the
+/// way a player looking south placed them), beside a Water Wheel and a Hand Crank
+/// for scale, and a pair to one side, one facing the camera and one turned a
+/// quarter. Shots: `turbine-close.png` from four blocks off at the top
+/// turbine's height; `turbine-play.png` standing on the floor ten blocks off;
+/// `turbine-sky.png` from below against the sky; `turbine-facing.png` the pair;
+/// `water-wheel.png` the wheels close up.
+pub(super) fn turbines(hg: &mut HeadlessGame, dir: &str, at: Vec3) {
+    use crate::meta::{with_facing, Facing};
+    let (x0, z0) = (at.x as i32 + 96, at.z as i32);
+    visit(hg, Vec3::new(x0 as f32 + 4.0, 0.0, z0 as f32 + 4.0));
+    let mut changes = Vec::new();
+    floor(hg, x0 - 12, z0 - 14, 24, 22, &mut changes);
+    for x in x0 - 12..x0 + 12 {
+        for z in z0 - 14..z0 + 8 {
+            put(hg, &mut changes, (x, FLOOR_Y, z), block::GRASS, 0);
+        }
+    }
+    let toward = with_facing(0, Facing::South);
+    // Screen left to right (+x is screen left): a still turbine on three of
+    // cobble, a turning one on two, a turning one on the grass, a turning and a
+    // still wheel, a crank; then the pair, one turned a quarter (its rotor faces
+    // screen left).
+    let shown: [(i32, i32, BlockId, u8); 8] = [
+        (x0 + 8, 3, block::WINDMILL, toward),
+        (x0 + 5, 2, block::WINDMILL_TURNING, toward),
+        (x0 + 2, 0, block::WINDMILL_TURNING, toward),
+        (x0, 0, block::WATER_WHEEL_TURNING, toward),
+        (x0 - 1, 0, block::WATER_WHEEL, toward),
+        (x0 - 3, 0, block::HAND_CRANK, toward),
+        (x0 - 7, 1, block::WINDMILL_TURNING, toward),
+        (x0 - 9, 1, block::WINDMILL_TURNING, with_facing(0, Facing::West)),
+    ];
+    for (x, tower, id, m) in shown {
+        for y in 0..tower {
+            put(hg, &mut changes, (x, FLOOR_Y + 1 + y, z0), block::COBBLESTONE, 0);
+        }
+        put(hg, &mut changes, (x, FLOOR_Y + 1 + tower, z0), id, m);
+    }
+    relight(hg, &changes, (x0 - 12, FLOOR_Y, z0 - 14), (x0 + 12, FLOOR_Y + 8, z0 + 8));
+    let top = Vec3::new(x0 as f32 + 6.5, FLOOR_Y as f32 + 4.0, z0 as f32 + 0.5);
+    shoot_at(hg, &format!("{dir}/turbine-close.png"), top + Vec3::new(0.0, 0.6, -4.0), top);
+    let mid = Vec3::new(x0 as f32 + 3.5, FLOOR_Y as f32 + 2.5, z0 as f32 + 0.5);
+    let eye = Vec3::new(mid.x, FLOOR_Y as f32 + 1.0 + 1.62, z0 as f32 - 9.5);
+    shoot_at(hg, &format!("{dir}/turbine-play.png"), eye, mid);
+    let hub = Vec3::new(x0 as f32 + 5.5, FLOOR_Y as f32 + 3.7, z0 as f32 + 0.5);
+    shoot_at(hg, &format!("{dir}/turbine-sky.png"), Vec3::new(hub.x - 0.8, FLOOR_Y as f32 + 1.6, z0 as f32 - 1.6), hub);
+    let pair = Vec3::new(x0 as f32 - 7.5, FLOOR_Y as f32 + 2.4, z0 as f32 + 0.5);
+    shoot_at(hg, &format!("{dir}/turbine-facing.png"), pair + Vec3::new(-0.6, 0.9, -4.2), pair);
+    let wheels = Vec3::new(x0 as f32, FLOOR_Y as f32 + 1.5, z0 as f32 + 0.5);
+    shoot_at(hg, &format!("{dir}/water-wheel.png"), wheels + Vec3::new(0.0, 0.6, -2.6), wheels);
+}
+
 /// Each mob, still and facing +x, in stepped rows of eight seen from the side.
 pub(super) fn mobs(hg: &mut HeadlessGame, dir: &str, at: Vec3) {
     use crate::mob::MobType;

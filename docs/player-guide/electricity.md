@@ -36,14 +36,14 @@ Get any of these with `/give <name>` in chat, or craft them (open the
 | **Steam Generator** | Burns **fuel** (right-click it with coal/logs in hand) to send power continuously while lit. | 8 Iron ringing 1 Copper |
 | **Battery** | Stores power: charges from an adjacent powered cable, then keeps the circuit on for a few seconds after the source stops. | Copper / Coal / Copper stacked |
 | **Water Wheel** | Turns whenever **moving** water touches it — next to it, or running underneath — and sends power for as long as the water keeps running. No fuel, no winding. **A pond won't do it:** still water just sits there. Dig a channel from a higher pool so the water has somewhere to run *to*, and put the wheel beside the flow. | 8 Planks ringing 1 Copper Ingot |
-| **Windmill** | Turns in the **wind** — needs **open sky** above it (a roof, leaves or even glass blocks it) and clear air on at least two sides. A sea-level mill is intermittent — it comes and goes with the breeze. Build it **high** (a hilltop, a tower) and it runs far more reliably; up near the world's ceiling it barely stops. Storms blow harder than a clear day. No fuel, no winding. | Canvas / Plank / Stick ringing Copper + Iron |
+| **Wind Turbine** | Turns in the **wind** — needs **open sky** above it (a roof, leaves or even glass blocks it) and clear air on at least two sides. A sea-level turbine is intermittent — it comes and goes with the breeze. Build it **high** (a hilltop, a tower) and it runs far more reliably; up near the world's ceiling it barely stops. Storms blow harder than a clear day. No fuel, no winding. Its blades face you when you place it, and spin while it makes power. (It was called the Windmill before; `/give windmill` still works.) | Canvas / Plank / Stick ringing Copper + Iron |
 
 ### Wind
 
-Look at a Windmill (or check the **F3** debug overlay) and you'll see a wind
+Look at a Wind Turbine (or check the **F3** debug overlay) and you'll see a wind
 word: **calm**, **light**, **fresh**, **strong** or **gale**, plus a compass
 direction. The wind is real weather — it picks up in rain, more in a storm —
-and it gets stronger the higher up you build. A Windmill needs at least a
+and it gets stronger the higher up you build. A Wind Turbine needs at least a
 **fresh** breeze to start turning, and only stops once it drops back to
 **light**, so it doesn't flicker on and off in a lull.
 

@@ -38,6 +38,47 @@ pub(crate) fn tile(key: u32) -> Option<u32> {
 
 pub(crate) const SURFACE_START: u32 = index::KEYS.len() as u32;
 
+/// Icons redrawn since the last full bake (`generate.py --patch`) live in small
+/// lossless sheets, one cell per [`index::PATCH_KEYS`] entry in order, laid over
+/// their cells as a page loads. A page is one lossy image, so re-encoding it to
+/// change one icon would move every other icon on it a little; a patch leaves
+/// the pages, and so every other icon, exactly as they were.
+fn decode_patch(bytes: &'static [u8]) -> Option<image::RgbaImage> {
+    (!bytes.is_empty()).then(|| image::load_from_memory(bytes).expect("embedded icon patch").into_rgba8())
+}
+
+/// Lay the patched cells that fall on `page` over it: `page` holds tiles
+/// `first..first + count` in `across` columns of `size`-texel cells, and
+/// `sheet` the patch cells in the same columns.
+fn lay_patch(page: &mut image::RgbaImage, sheet: &image::RgbaImage, size: u32, across: u32, first: u32, count: u32) {
+    for (j, key) in index::PATCH_KEYS.iter().enumerate() {
+        let Some(i) = tile(*key).filter(|i| (first..first.saturating_add(count)).contains(i)) else { continue };
+        let j = j as u32;
+        let from = image::imageops::crop_imm(sheet, j % across * size, j / across * size, size, size).to_image();
+        let at = i - first;
+        image::imageops::replace(page, &from, i64::from(at % across * size), i64::from(at / across * size));
+    }
+}
+
+/// Inventory page `n`, decoded, with its patched cells laid over it.
+fn page_pixels(n: usize) -> image::RgbaImage {
+    static PATCH: std::sync::OnceLock<Option<image::RgbaImage>> = std::sync::OnceLock::new();
+    let mut pixels = image::load_from_memory(index::PAGES[n]).expect("embedded inventory page").into_rgba8();
+    if let Some(sheet) = PATCH.get_or_init(|| decode_patch(index::PATCH_PAGE)) {
+        let per_page = index::ACROSS * index::ACROSS;
+        lay_patch(&mut pixels, sheet, index::CELL, index::ACROSS, n as u32 * per_page, per_page);
+    }
+    pixels
+}
+
+/// The held-item page (`held_art`, 32-texel cells in `columns` columns, one per
+/// key in order), with its patched cells laid over it.
+pub(crate) fn patch_held(page: &mut image::RgbaImage, columns: u32) {
+    if let Some(sheet) = decode_patch(index::HELD_PATCH_PAGE) {
+        lay_patch(page, &sheet, 32, columns, 0, u32::MAX);
+    }
+}
+
 struct Page {
     texture: TextureId,
     size: egui::Vec2,
@@ -82,12 +123,9 @@ pub(crate) fn upload(
     if ctx.data(|d| d.get_temp::<Pages>(id()).is_some()) {
         return;
     }
-    let pages = index::PAGES
-        .iter()
-        .map(|bytes| {
-            let mut pixels = image::load_from_memory(bytes)
-                .expect("embedded inventory page")
-                .into_rgba8();
+    let pages = (0..index::PAGES.len())
+        .map(|n| {
+            let mut pixels = page_pixels(n);
             let size = egui::vec2(pixels.width() as f32, pixels.height() as f32);
             // egui blends gamma-encoded premultiplied colours. Filter those colours at every level.
             for p in pixels.pixels_mut() {
@@ -216,5 +254,45 @@ mod tests {
             assert!(tile(key).is_some(), "missing {key:x}");
         }
         assert!(index::KEYS.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    /// A patch changes its own icons' cells and nothing else: every other cell of
+    /// every page is exactly the page as encoded, and both patch sheets hold a
+    /// cell for every patched key.
+    #[test]
+    fn a_patch_changes_only_its_own_icons() {
+        assert!(index::PATCH_KEYS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(index::PATCH_KEYS.iter().all(|k| tile(*k).is_some()), "a patched key is an icon");
+        let per_page = index::ACROSS * index::ACROSS;
+        let cells = |n: u32, across: u32, size: u32| (n.div_ceil(across) * size, across.min(n.max(1)) * size);
+        if let Some(sheet) = decode_patch(index::PATCH_PAGE) {
+            let (h, _) = cells(index::PATCH_KEYS.len() as u32, index::ACROSS, index::CELL);
+            assert!(sheet.width() == index::ACROSS * index::CELL && sheet.height() >= h);
+        }
+        if let Some(sheet) = decode_patch(index::HELD_PATCH_PAGE) {
+            let (h, _) = cells(index::PATCH_KEYS.len() as u32, 32, 32);
+            assert!(sheet.width() == 32 * 32 && sheet.height() >= h);
+        }
+        let patched: Vec<u32> = index::PATCH_KEYS.iter().filter_map(|k| tile(*k)).collect();
+        for n in 0..index::PAGES.len() {
+            let base = image::load_from_memory(index::PAGES[n]).unwrap().into_rgba8();
+            let laid = page_pixels(n);
+            assert_eq!(base.dimensions(), laid.dimensions());
+            for (x, y, p) in laid.enumerate_pixels() {
+                let i = n as u32 * per_page + y / index::CELL * index::ACROSS + x / index::CELL;
+                if !patched.contains(&i) {
+                    assert_eq!(p, base.get_pixel(x, y), "page {n} texel ({x}, {y}) moved");
+                }
+            }
+        }
+        for key in index::PATCH_KEYS {
+            let i = tile(*key).unwrap();
+            let n = (i / per_page) as usize;
+            let (cx, cy) = (i % index::ACROSS * index::CELL, (i % per_page) / index::ACROSS * index::CELL);
+            let base = image::load_from_memory(index::PAGES[n]).unwrap().into_rgba8();
+            let laid = page_pixels(n);
+            let differs = (0..index::CELL).any(|y| (0..index::CELL).any(|x| laid.get_pixel(cx + x, cy + y) != base.get_pixel(cx + x, cy + y)));
+            assert!(differs, "patch {key:#x} shows its new picture");
+        }
     }
 }

@@ -37,7 +37,7 @@ fn every_registered_block_and_material_resolves_by_its_display_name() {
 const SHADOWED: &[(&str, &str)] = &[
     // `campfire` is the unlit one.
     ("Campfire", "campfire_lit"),
-    // `mill` is the windmill.
+    // `mill` is the Wind Turbine (once the Windmill).
     ("Mill", "grain_mill"),
     // `iron_chest` and its kin are the chestplates.
     ("Iron Chest", "iron_chest_block"),

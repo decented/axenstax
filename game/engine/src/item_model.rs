@@ -195,6 +195,11 @@ pub fn block_look(id: BlockId, registry: &BlockRegistry) -> ItemLook {
     if !registry.is_known(id) || FULL_TILE_BLOCKS.contains(&id) {
         return cube;
     }
+    // The Wind Turbine's side layer is its cut-out rotor: as an item it is that
+    // sprite (in the hand, its inventory picture, mast and all: `held_art`).
+    if crate::block_shape::shape_of(id) == crate::block_shape::BlockShape::Turbine {
+        return ItemLook::Sprite { layer: def.tex_side };
+    }
     match crate::mesh::render_class(id, registry) {
         RenderClass::Cross | RenderClass::Flat | RenderClass::Torch => ItemLook::Sprite { layer: def.tex_top },
         RenderClass::None | RenderClass::Cube | RenderClass::Shaped | RenderClass::Smoke => cube,
@@ -892,14 +897,17 @@ mod tests {
             let sprite = matches!(look, ItemLook::Sprite { .. });
             // The lantern is its own model as an item, whatever the mesher's class says.
             let full_tile = FULL_TILE_BLOCKS.contains(&id) || look == ItemLook::Lantern;
+            // The Wind Turbine is shaped in the world, its rotor sprite as an item.
+            let turbine = crate::block_shape::shape_of(id) == crate::block_shape::BlockShape::Turbine;
             assert_eq!(
                 sprite,
-                meshed_as_sprite(id, &reg) && !full_tile,
+                (meshed_as_sprite(id, &reg) && !full_tile) || turbine,
                 "block {id} ({}) is {class:?}, item {look:?}",
                 reg.get(id).name
             );
             if let ItemLook::Sprite { layer } = look {
-                assert_eq!(layer, reg.tex_top(id), "a sprite shows the inventory icon");
+                let icon = if turbine { reg.tex_side(id) } else { reg.tex_top(id) };
+                assert_eq!(layer, icon, "a sprite shows the inventory icon");
                 sprites.push(id);
             }
         }

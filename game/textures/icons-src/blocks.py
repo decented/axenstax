@@ -569,13 +569,22 @@ def special(n):
         if n.startswith("water"):
             body = motif("wheel", "#a68358")
         else:
-            body = beam(-20, -16, 0, 40, 32, 63, WOOD)
-            for k in range(4):
+            # The Wind Turbine (once the Windmill): a slim pale mast on a footing,
+            # a nacelle and three long thin blades with red tips.
+            pale = "#eef0e8"
+            body = beam(-16, -12, 0, 32, 24, 8, STEEL)
+            body += path("M44.8 84L48 30L52 30L55.2 84Z", coat)
+            body += box(42, 22, 17, 10, mix(STEEL, pale, 0.5), 3)
+            for k in range(3):
                 body += group(
-                    path("M47 46L45 9L54 7L61 33L54 46Z", coat),
-                    f"rotate({k * 90 + (20 if turn else 0)} 50 48)",
+                    path("M47.8 25Q47.2 12 49.8 1.2Q55 11 52.4 25Z", pale)
+                    + path("M48.4 9.5Q48.8 4.5 49.8 1.2Q53 5.4 53.6 9.5Z", "#d0532c", "#6e2a18", 1.0),
+                    f"rotate({k * 120 + (40 if turn else 0)} 50 27.5)",
                 )
-            body += oval(50, 48, 7, 7, BRASS)
+            body += oval(50, 27.5, 4.8, 4.8, pale)
+            if turn:
+                body += line("M73 4Q83 12 85 25M14 52Q8 44 8 33", "#7fc4e6", 3)
+            return svg(body, mix(STEEL, pale, 0.55))
         if turn:
             body += line("M11 35Q12 24 21 18M79 73L87 61", BRASS, 3)
         return svg(body, "#d6c6a4")

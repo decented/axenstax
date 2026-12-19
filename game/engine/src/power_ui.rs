@@ -116,16 +116,16 @@ fn power_hover_for(
             }
         }
         PowerDeviceKind::Windmill => {
-            // "blocked" comes first: a walled-in mill is the one failure a
+            // "blocked" comes first: a walled-in turbine is the one failure a
             // builder can actually fix, and telling them the wind is fresh
             // while they stand in a cellar is no help at all.
             if !windmill.exposed {
-                "Windmill — blocked (needs open sky)".to_string()
+                "Wind Turbine — blocked (needs open sky)".to_string()
             } else {
                 let word = crate::wind::word(windmill.speed);
                 let state =
                     if block == crate::block::WINDMILL_TURNING { "turning" } else { "still" };
-                format!("Windmill — {state} (wind: {word})")
+                format!("Wind Turbine — {state} (wind: {word})")
             }
         }
         PowerDeviceKind::Lever => {
@@ -417,11 +417,11 @@ mod tests {
 
         assert_eq!(
             power_hover_text(&d, crate::block::WINDMILL_TURNING, false, open(0.45)),
-            "Windmill — turning (wind: fresh)"
+            "Wind Turbine — turning (wind: fresh)"
         );
         assert_eq!(
             power_hover_text(&d, crate::block::WINDMILL, false, open(0.25)),
-            "Windmill — still (wind: light)"
+            "Wind Turbine — still (wind: light)"
         );
         assert_eq!(
             power_hover_text(
@@ -430,7 +430,7 @@ mod tests {
                 false,
                 WindmillView { speed: 0.90, exposed: false },
             ),
-            "Windmill — blocked (needs open sky)",
+            "Wind Turbine — blocked (needs open sky)",
             "no sky beats any amount of wind"
         );
     }
@@ -446,7 +446,7 @@ mod tests {
         let d = dev(PowerDeviceKind::Windmill);
         assert_eq!(
             power_hover_text(&d, crate::block::WINDMILL, false, WindmillView::default()),
-            "Windmill — still (wind: calm)",
+            "Wind Turbine — still (wind: calm)",
             "the default must never read as 'blocked (needs open sky)'"
         );
     }

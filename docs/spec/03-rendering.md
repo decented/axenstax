@@ -664,13 +664,58 @@ the face every 17 simulation ticks. Eight strokes take 6.8 s at 20 Hz,
 matching the average pace of the audio loop. Starting audio later need
 not align its first tap with a particular frame. The hub and rim stay fixed.
 
-The renderer precomputes 17 positions and keeps the stock still face
-(18 KiB altogether). A step changes one layer and its mip chain once,
-shared across all views, including more distant turning blocks. A paused
-clock holds the picture. Leaving range, stopping the last nearby wheel
-or selecting Reduce motion restores the still cue. The idle block (506)
-never changes. A different turning face, an animated replacement, a larger
-atlas tile or all 32 pack animation slots in use leaves the pack in control.
+Two stock faces turn. The classic look's procedural face redraws its eight
+paddles round the axle (17 positions, one a tick). The built-in look's face
+(`look/blocks/water_wheel_turning.png`) is a different picture, so before
+2026-12 it was taken for a pack's own face and never turned: the default look
+had still paddles. Now `renderer::wheel` recognises it too and draws its wheel
+in that tile's own four colours at each angle (a rim, four spokes with bright
+paddle ends, a square hub), under the tile's water and inside its housing,
+which stay put; four spokes repeat every quarter turn, so 34 positions, one a
+tick, keep the same pace. Both sets are precomputed with the still face. A
+step changes one layer and its mip chain once, shared across all views,
+including more distant turning blocks. A paused clock holds the picture.
+Leaving range, stopping the last nearby wheel or selecting Reduce motion
+restores the still cue. The idle block (506) never changes. Any other turning
+face, an animated replacement, a larger atlas tile or all 32 pack animation
+slots in use leaves the pack in control.
+
+**Working wind turbines (2026-12).** The Wind Turbine (the Windmill before
+2026-12; blocks 318 and 319) is a shaped block (`BlockShape::Turbine`,
+`turbine_shape`), not a cube: a slim pale mast on a small foot up the middle of
+the cell, an iron nacelle near the top with a white nose, and a rotor of three
+long thin white blades with red tips in a vertical plane just in front of it.
+The body is five cuboids meshed by the shaped path into the opaque terrain, each
+showing a plain window of the iron block's tile (pale steel mast, mid steel
+nacelle, dark foot, white nose). The rotor is the block's side layer (509 still,
+510 turning), a cut-out picture (`turbine_art`: blades and hub on a clear
+background) on two back-to-back quads in the chunk's cutout bucket, so the real
+sky shows between the blades, depth tests like any cut-out, and from behind a
+player sees the rotor's mirror image. The picture's 16 texels span 1.25 blocks,
+so the blade tips reach just past the cell's sides and top. The rotor looks back
+at the player who placed it: the meta keeps the power device's facing (the way
+the player looked, `placement_meta::device_facing`), carried by the 318/319
+swap and by Plans; a turbine with no side facing faces south. It still collides,
+stands, stacks and is clicked as a whole cell, and `transparent` (like every
+shaped solid) so light passes the mast; the wind and power rules are unchanged.
+Cost: five cuboids and eight rotor vertices a turbine, no new layer. As an item
+it is its rotor sprite (dropped, framed) and its inventory picture in the hand;
+a Trials card draws a mast with the rotor (`trials_diorama::Shape::Turbine`).
+
+The procedural tiles and the built-in look's `blocks/windmill*.png` are the
+same pictures (a test holds the PNGs to the painter). The hub is pixel (7, 7),
+half a texel off the tile's middle (the quads allow for it), so every blade
+has a one-pixel spine at any angle. While anyone plays and Reduce motion is
+off, the turning layer (510) cycles 12 frames across a third of a turn, one
+every 2 simulation ticks (a whole turn in 3.6 s), written by
+`renderer::turbine` with its mip chain: at most ten 16×16 writes a second,
+shared by every turning turbine in every view, so the cost does not grow with
+the number of turbines or change with the graphics preset. A paused clock
+holds the frame; Reduce motion or leaving play restores the resting face
+(blades a twelfth of a turn on, each tip trailing a pale wake). The idle block
+(509) never changes. A different turning face, an animation on layer 510, a
+larger atlas tile or all 32 pack animation slots in use leaves the pack in
+control.
 
 ### 3.5 Mip-Mapping Strategy
 
@@ -1595,6 +1640,7 @@ The catalogue contains 384 blocks, 169 materials, 34 tool combinations, 21 armou
 1. Register the gameplay item and expose it to the inventory explorer. For a block or material add its stable numeric key and source name to `game/textures/icons-src/catalogue.txt`. Tools and armour use their type, slot and material discriminants. The Plan exposure comes from the instance.
 2. Add an original SVG drawing recipe in `blocks.py`, `goods.py` or `motifs.py`, or a Blender model in `study/render_models.py`. The committed transparent model masters in `masters/` are the raster inputs. To refresh them, run Blender in background mode with `--python game/textures/icons-src/study/render_models.py -- <output-directory>` and copy the changed PNGs into `masters/`.
 3. From the repository root run `python3 game/textures/icons-src/generate.py` with Pillow and CairoSVG installed. Commit the sources and the generated files in `game/engine/assets/icons/` together. The script packs 88-pixel drawings into 96-pixel cells with transparent gutters, writes the sorted key index and exports the separate 32-texel hand artwork.
+   **Redrawing an icon: patch, don't rebake.** A page is one lossy WebP (quality 76), and the encoder makes whole-image choices (its segment map and token statistics), so re-encoding a page to change one icon moves every other icon on it: up to 37/255 on a texel when the Wind Turbine was redrawn (2026-12). Encoding with fewer whole-image choices did not cure it (one segment and method 2 still moved the neighbouring cells, and cost 30% more bytes), and lossless pages are three times the size, on a web bundle already over its target. So `generate.py --patch 318 319` (keys in decimal or `0x` hex) re-renders only those icons, plus any already patched, into two small lossless sheets, `inventory-patch.webp` and `held-32-patch.webp`, listed in `index.rs` as `PATCH_KEYS`, and leaves every page byte for byte as it was (the script checks the hashes). `inventory_art` and `held_art` lay the patch cells over their pages' cells as they load; `a_patch_changes_only_its_own_icons` holds every other texel of every page to the page as encoded. A full bake (`generate.py` or `--full`) is for new or removed keys: it re-encodes every page, folds the patches in, deletes the sheets, and prints each page's icons that moved more than 8/255.
 4. Run the regression gate. `every_inventory_entry_and_hud_state_has_art` compares the registered explorer entries with the key index and checks every Plan and HUD state. The real GPU review fixture is `inventory_art_review_shots` and writes PNGs into `HUD_ART_SHOTS`.
 
 The WebP pages are embedded in the executable. `inventory_art` premultiplies each page, uploads four mip levels and registers a linear minification, magnification and mip sampler with egui. `item_icon::paint_item_icon` draws the matching UV rectangle. Unknown keys and contexts without uploaded pages use the legacy painter. The chest and pack use the crafting slot painter, including the count and durability overlays. The world texture array retains its own sampler and layer budget.

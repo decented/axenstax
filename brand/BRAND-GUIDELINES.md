@@ -201,7 +201,7 @@ Good visual cues:
 - simple switches
 - wood/stone structures with functional engineering added to them
 - mine rails and powered carts
-- windmills and water wheels integrated into settlements
+- wind turbines and water wheels integrated into settlements
 
 Avoid:
 - brass goggles and steampunk costumes

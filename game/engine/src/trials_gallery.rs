@@ -136,6 +136,8 @@ fn shape_of(id: crate::block::BlockId) -> Shape {
     let reg = registry();
     if id == block::WATER || id == block::LAVA {
         Shape::Fluid
+    } else if crate::block_shape::shape_of(id) == crate::block_shape::BlockShape::Turbine {
+        Shape::Turbine
     } else if FLAT_BLOCKS.iter().any(|n| block_name_matches(id, n)) {
         Shape::Flat
     } else if !reg.is_solid(id) {
@@ -725,6 +727,8 @@ mod tests {
         assert_eq!(shape("lava"), Shape::Fluid);
         assert_eq!(shape("track"), Shape::Flat);
         assert_eq!(shape("wheat_mature"), Shape::Sprite);
+        assert_eq!(shape("wind_turbine"), Shape::Turbine);
+        assert_eq!(shape("windmill"), Shape::Turbine);
     }
 
     #[test]

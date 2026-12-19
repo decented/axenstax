@@ -196,7 +196,7 @@ Native household controls use signed records for approvals, limits and specific 
 - World generation with biomes, caves, ravines, mineshafts, villages, brigand hideouts and coal, iron, diamond, copper, magnesium and nitre ores (no tin, gold or amethyst source yet, so Bronze is unreachable in survival).
 - New worlds use terrain generator v4, frozen at revision 3. It keeps the continents, mountains and rivers of v3, adds dry caves and tree groves, and protects the sea floor during carving. Existing worlds keep their recorded generator, including in unexplored land.
 - Farming, fishing, composting, weather, water-driven and wind-driven machines.
-- Electricity: wires, switches, batteries, lamps, windmill, water wheel.
+- Electricity: wires, switches, batteries, lamps, wind turbine, water wheel.
 - Proof of Play: a real HMAC-SHA256 hash decides where Satori veins are. It runs only when a Diamond or better pickaxe breaks natural deepslate deep underground, and plain mining runs no hash. It is educational, and nothing in the game converts to sats.
 - The Living World: bloom shows how alive each place is, as colour, sound and animals, never as a number (Tier 1, v0.2.30). The Feast, Commons ground, the Grey Quarry trial and a grown-up Tally panel (F3, off until you enable it in Settings) came with it. Tier 2 (v0.2.31) added who-built-it block credit (kept in the world's save, left out of exports), Commons protection in Survival, Worn Paths, the Commons Shelf, the Site Board, blight for huge one-crop fields, Plan credit counts and Plot succession.
 - Trials: timed races and explorer challenges, with an authoring guide and a lint that fails loudly on mistakes.

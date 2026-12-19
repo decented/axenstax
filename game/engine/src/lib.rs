@@ -109,6 +109,8 @@ mod renderer;
 mod resource_pack;
 mod texture_anim;
 mod texture_gen;
+mod turbine_art;
+mod turbine_shape;
 mod texture_packs_web;
 mod texture_registry;
 mod look_art;

@@ -630,7 +630,7 @@ fn game_harness_look_shots() {
     let wanted = |v: &View| named(v.name);
     let views_a = ["start", "river", "forest"];
     let views_b = ["cave", "village", "station", "station-platform", "track-yard", "track-yard-close"];
-    let galleries = ["gallery", "crops", "mobs", "items"];
+    let galleries = ["gallery", "crops", "mobs", "items", "turbine"];
     let shoot_all = |hg: &mut HeadlessGame, views: &[View]| {
         for preset in presets() {
             use_preset(hg, preset);
@@ -676,6 +676,9 @@ fn game_harness_look_shots() {
                 }
                 if named("items") {
                     super::look_gallery::item_sheet(&dir);
+                }
+                if named("turbine") {
+                    super::look_gallery::turbines(&mut hg, &dir, spawn);
                 }
             }
         }

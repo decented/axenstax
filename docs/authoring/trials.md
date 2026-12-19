@@ -165,7 +165,7 @@ returns a parse error. Fields with a default are optional.
   // re-applied every tick from the RUNNING scenario, so `/scenario <token>` in
   // your own world pins the weather too — and it lands before the tick samples
   // the wind, which is what lets Power Plant ("generator") guarantee a turning
-  // windmill.
+  // wind turbine.
   // An unrecognised value is IGNORED at runtime (forward-compatible defs) and
   // fails `trials_lint`'s `every_bundled_weather_lock_is_a_value_the_engine_honours`
   // at test time. A Workshop world still never has weather, lock or no lock.
@@ -385,7 +385,7 @@ specific one" — see §6 for what that implies for your arena.
 | `UseBucket` | A bucket is filled OR emptied (BOTH ends fire — a "fill then empty" objective needs 2 counted). | Unfiltered. |
 | `ShearOrMilk` | A sheep is sheared OR a cow is milked (both fire the same event). | Unfiltered — species not distinguished. |
 | `BreedAnimals { offspring }` | Two adults pair and produce a baby. | `Some(kind)` = only when the baby is that species (e.g. `Mule` — the one cross-species hybrid, Horse×Donkey); `None` = any offspring. This is the ONE mob event with a real filter. |
-| `SourceTurned { kind }` | A self-driving power source goes idle→**turning**: a Water Wheel catching a current, a Windmill catching the wind. Fires ONCE per transition (never while it keeps turning, never when it stops). Distinct from `PowerDevice`, which is the far end of the circuit. | `kind` is a required `TurningSource` filter — `"WaterWheel"` or `"Windmill"`, no "any" option (the two are different lessons). |
+| `SourceTurned { kind }` | A self-driving power source goes idle→**turning**: a Water Wheel catching a current, a Wind Turbine catching the wind. Fires ONCE per transition (never while it keeps turning, never when it stops). Distinct from `PowerDevice`, which is the far end of the circuit. | `kind` is a required `TurningSource` filter — `"WaterWheel"` or `"Windmill"` (the Wind Turbine keeps its old JSON name), no "any" option (the two are different lessons). |
 | `CompleteBuildGuide` | A laid build-along guide finishes — every cell of the plan verifies `Correct`. | Unfiltered (no per-plan filter). |
 | `SaveSkin` | A painted avatar skin is pinned in the Workshop: saved to the wardrobe **and** worn. | Unfiltered. |
 | `SpawnRig` | A rig authored in Rig Studio is spawned into the world. | Unfiltered. |
@@ -398,7 +398,7 @@ specific one" — see §6 for what that implies for your arena.
 "event": { "SourceTurned": { "kind": "Windmill" } }
 ```
 
-**Arena-shaped gotcha for the two turning sources:** a windmill needs
+**Arena-shaped gotcha for the two turning sources:** a wind turbine needs
 `weather_lock: "storm"` (or real altitude) if the trial is to be reliably
 completable: a clear day at sea level is intermittent by design (see Power
 Plant, `explorer-generator.json`).

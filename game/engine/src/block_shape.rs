@@ -121,6 +121,11 @@ pub enum BlockShape {
     /// a two-cell bed's head or foot; a single (part-less, legacy) bed keeps its
     /// full cube (`bed::part`). Meta: Spec 02 §1.3, two-cell blocks.
     Bed,
+    /// The Wind Turbine (both twins): a slim mast, nacelle and nose
+    /// (`turbine_shape::body`), plus a cut-out rotor the mesher adds facing back
+    /// along `meta.facing` (the power device's facing). Collides and is clicked
+    /// as a whole cell, as it always was.
+    Turbine,
 }
 
 /// The height of a bed half (Minecraft's 9/16).
@@ -179,6 +184,7 @@ pub fn shape_of(id: BlockId) -> BlockShape {
         block::OAK_SIGN => BlockShape::Sign,
         block::ITEM_FRAME => BlockShape::ItemFrame,
         block::BED => BlockShape::Bed,
+        block::WINDMILL | block::WINDMILL_TURNING => BlockShape::Turbine,
         // Building variants (320..): one shape per (material, shape) pair, from
         // the `building_variants` table. O(1); the six pre-table variants keep
         // their arms above.
@@ -646,6 +652,8 @@ pub fn collision_aabbs(shape: BlockShape, m: u8) -> Vec<Aabb> {
         // Signs + item frames are pass-through; you read/look, not bump.
         BlockShape::Sign | BlockShape::ItemFrame => Vec::new(),
         BlockShape::Bed => vec![bed_box(m)],
+        // Stands, stacks and blocks wind as the cube it always was.
+        BlockShape::Turbine => vec![Aabb::FULL],
     }
 }
 
@@ -683,6 +691,7 @@ pub fn render_cuboids(shape: BlockShape, m: u8) -> Vec<Aabb> {
         BlockShape::Sign => sign_boxes(meta::facing(m)).to_vec(),
         BlockShape::ItemFrame => vec![item_frame_plate(meta::facing(m))],
         BlockShape::Bed => vec![bed_box(m)],
+        BlockShape::Turbine => crate::turbine_shape::body(meta::facing(m)),
     }
 }
 

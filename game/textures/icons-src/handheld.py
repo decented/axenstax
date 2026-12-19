@@ -42,8 +42,13 @@ def surface(kind, c):
     return im
 
 
-def bake(images, keys, dest):
-    cols = 32
+COLUMNS = 32
+TILE = 32
+
+
+def render(images, keys):
+    """The held page, unencoded: one 32-texel cell per key, then the surfaces."""
+    cols = COLUMNS
     total = len(keys) + len(SURFACES)
     page = Image.new("RGBA", (cols * 32, ((total + cols - 1) // cols) * 32))
     for i, k in enumerate(keys):
@@ -59,4 +64,8 @@ def bake(images, keys, dest):
         page.paste(icon, (i % cols * 32, i // cols * 32 - lift), mask)
     for i, (name, c) in enumerate(SURFACES, len(keys)):
         page.paste(surface(name, c), (i % cols * 32, i // cols * 32))
-    page.save(dest / "held-32.webp", quality=72, method=6, exact=True)
+    return page
+
+
+def bake(images, keys, dest):
+    render(images, keys).save(dest / "held-32.webp", quality=72, method=6, exact=True)
