@@ -1664,6 +1664,11 @@ pub(crate) struct GameState {
     /// this holds the gamepad index. None = Player 1 is on keyboard+mouse.
     /// Set when the user presses Play: mouse click = None, gamepad A = Some(idx).
     pub(crate) p1_gamepad: Option<usize>,
+    /// Player 1's input and the local seats a trial left with when it hopped
+    /// to relaunch itself: read by the lobby frame that fires the launch, then
+    /// (more than one seat) by the new world's first play tick
+    /// (`local_join::RelaunchSeats`).
+    pub(crate) relaunch_seats: Option<crate::local_join::RelaunchSeats>,
     /// Toast notification message + expiry time.
     pub(crate) toast: Option<(String, Instant)>,
     /// Tier 3 S8b P2 — the gas band player 0's blimp showed last frame (`None` off a blimp), so the
@@ -2722,6 +2727,7 @@ impl GameState {
             players: vec![player0],
             screens,
             p1_gamepad: None,
+            relaunch_seats: None,
             toast: None,
             blimp_band_seen: None,
             hints_shown: std::collections::HashSet::new(),

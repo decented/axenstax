@@ -113,6 +113,35 @@ fn game_harness_try_again_gives_a_fresh_arena() {
     );
 }
 
+/// Review 2026-12-19 #9: a couch on Raiders at the Gate, Player 1 on a
+/// controller, then "Try again": the lobby frame that fires the relaunch had
+/// no press to read, so Player 1 fell back to the keyboard and the second seat
+/// was gone. Now both carry over, and both seats get the kit.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_try_again_keeps_the_couch_and_player_ones_controller() {
+    let mut hg = boot_in_lobby("harness-loop-couch");
+    let def = named_builtin_def("kill").unwrap();
+    play_from_lobby(&mut hg, def.clone());
+    hg.ticks(2);
+    hg.state.p1_gamepad = Some(0);
+    let spawn = crate::local_join::seat_spawn(hg.state.players[0].player.pos, 1);
+    hg.state.seat_local_player(spawn);
+    assert_eq!(hg.state.players.len(), 2);
+    finish(&mut hg, ChallengeEvent::KillMob, 3);
+
+    hg.state.scenario_try_again();
+    pump_until_playing(&mut hg);
+    hg.ticks(2);
+    assert!(!hg.state.scenario.as_ref().unwrap().is_ended(), "a new run");
+    assert_eq!(hg.state.p1_gamepad, Some(0), "Player 1 keeps the controller");
+    assert_eq!(hg.state.players.len(), 2, "the second seat is sat again");
+    assert_eq!(hg.state.screens.len(), 2, "split-screen again");
+    assert!(hg.state.relaunch_seats.is_none(), "used once");
+    let seat2: Vec<_> = (0..36).filter_map(|i| hg.state.players[1].inventory.slot(i).cloned()).collect();
+    assert_eq!(seat2, kit(&def), "the second seat has the kit too");
+}
+
 /// P0-1 (finding A): the pause menu's "Try Again" in the Grey Quarry used to
 /// restart in place and lose the arena's tempo, so the quarry could never
 /// come back. It now relaunches a fresh arena like the end card's.

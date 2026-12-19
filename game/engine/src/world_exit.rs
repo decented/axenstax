@@ -883,6 +883,7 @@ impl crate::GameState {
         // unrelated lobby visit (callers that hop re-queue AFTER this).
         self.pending_menu_action = None;
         self.pending_scenario_launch = None;
+        self.relaunch_seats = None;
         // The island visit ends with its world; a trial's way back to the
         // island ends with any leave but the island's own hop (which sets it
         // again after this) and "Back to Trials" (which reads it before).
@@ -1108,7 +1109,9 @@ impl crate::GameState {
     /// gallery's Play had been clicked. A save that failed keeps the player
     /// here, told why: no hop, and `false`.
     fn hop_to_arena(&mut self, def: ScenarioDef, island_return: Option<crate::trials_island_flow::IslandReturn>) -> bool {
+        let seats = crate::local_join::RelaunchSeats { p1_gamepad: self.p1_gamepad, seats: self.players.len() };
         self.leave_then(SaveChoice::Save, ExitTo::Lobby, move |game| {
+            game.relaunch_seats = Some(seats);
             game.pending_menu_action = Some((
                 crate::menu::MenuAction::PlayScenario { def: Box::new(def) },
                 web_time::Instant::now(),

@@ -7665,6 +7665,10 @@ impl super::GameState {
                 {
                     player.face_workshop_mannequin();
                 }
+                // A relaunch sits its couch again before the kit goes round.
+                if let Some(carried) = self.relaunch_seats.take() {
+                    self.reseat_relaunch(carried);
+                }
                 // "Play again": every launch path (gallery, island, J board, Next,
                 // Try again, Home) lands here once it has really started.
                 self.note_trial_started(&launch.def);
@@ -11567,6 +11571,8 @@ impl super::GameState {
             let lobby_listed = menu_state.local_loaded;
             #[cfg(not(target_arch = "wasm32"))]
             let lobby_listed = true;
+            // Who sat where when a trial left to relaunch itself (see `RelaunchSeats`).
+            let mut carried_seats = None;
             if let Some((_, queued_at)) = &self.pending_menu_action {
                 use crate::world_exit::QueuedLaunch;
                 match crate::world_exit::queued_launch_step(
@@ -11577,11 +11583,13 @@ impl super::GameState {
                     QueuedLaunch::Fire => {
                         if let Some((queued, _)) = self.pending_menu_action.take() {
                             action = queued;
+                            carried_seats = self.relaunch_seats.take();
                         }
                     }
                     QueuedLaunch::Wait => {}
                     QueuedLaunch::Supersede => {
                         self.pending_menu_action = None;
+                        self.relaunch_seats = None;
                         #[cfg(not(target_arch = "wasm32"))]
                         {
                             self.way_home_load = None;
@@ -11589,6 +11597,7 @@ impl super::GameState {
                     }
                     QueuedLaunch::TimedOut => {
                         self.pending_menu_action = None;
+                        self.relaunch_seats = None;
                         #[cfg(not(target_arch = "wasm32"))]
                         {
                             self.way_home_load = None;
@@ -12604,8 +12613,15 @@ impl super::GameState {
 
                 // Rule 1: whoever pressed Play is Player 1.
                 // If gamepad A was pressed this frame, that controller is P1.
-                // Otherwise keyboard+mouse is P1.
-                if gamepad_activated {
+                // Otherwise keyboard+mouse is P1. A trial relaunching itself
+                // had no press: Player 1 keeps the input it left with, and the
+                // couch is sat again on the first play tick.
+                self.relaunch_seats = carried_seats.filter(|c| c.seats > 1);
+                if let Some(carried) = carried_seats {
+                    self.p1_gamepad = carried.p1_gamepad;
+                    log::info!("Player 1: kept across the trial's relaunch ({:?})", carried.p1_gamepad);
+                    self.capture_cursor();
+                } else if gamepad_activated {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         self.gamepad.assign_pressed_pad(0, &[]);
@@ -13347,32 +13363,7 @@ impl super::GameState {
             if let Some(decision) = decision {
                 // Joining the couch must not also jump or arm Creative flight.
                 self.gamepad.consume_menu_actions(decision.gp_idx);
-                // Placeholder aspect; the screen-recompute loop below sets
-                // the real aspect off the new layout.
-                let mut new_slot = crate::player_slot::PlayerSlot::new(
-                    decision.new_player_index,
-                    decision.spawn,
-                    1.0,
-                );
-                new_slot.player.flying = self.play_mode.flies();
-                self.players.push(new_slot);
-
-                let gpu = self.renderer.create_player_resources();
-                self.renderer.player_gpu.push(gpu);
-
-                self.screens = crate::screen::compute_screen_layout(
-                    self.players.len(),
-                    self.renderer.width,
-                    self.renderer.height,
-                );
-                for screen in &self.screens {
-                    let pidx = match &screen.content {
-                        crate::screen::ScreenContent::LocalPlayer(sidx) => *sidx,
-                    };
-                    if let Some(p) = self.players.get_mut(pidx) {
-                        p.camera.aspect = screen.viewport.aspect();
-                    }
-                }
+                self.seat_local_player(decision.spawn);
 
                 self.toast = Some((
                     format!("Player {} joined!", decision.new_player_index + 1),
