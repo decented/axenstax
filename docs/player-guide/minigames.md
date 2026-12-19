@@ -71,6 +71,12 @@ again** starts the same Trial from the beginning in a fresh place, with the
 raiders, animals and kit all back. **Back to Trials** takes you back to the
 pictures, or to your doorway on the island.
 
+Every Trial starts in a fresh world of its own. In a shared world (one you
+host for friends, or one you joined) the card has no **Next**, and **Try
+again** and the **J** list say to leave the shared world first and start the
+Trial from Trials. On the sofa, **Try again** and **Next** keep everyone in
+their seats.
+
 Most Trials let you take your time. Try farming, taming a wolf, wiring a
 lamp or bringing a stripped place back to life in **[The Grey Quarry](grey-quarry.md)**.
 Three small Trials need no gear and no fuss: **The Long Table** (lay a

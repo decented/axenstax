@@ -7665,6 +7665,13 @@ impl super::GameState {
                 {
                     player.face_workshop_mannequin();
                 }
+                // A relaunch sits its couch again before the kit goes round.
+                if let Some(carried) = self.relaunch_seats.take() {
+                    self.reseat_relaunch(carried);
+                }
+                // "Play again": every launch path (gallery, island, J board, Next,
+                // Try again, Home) lands here once it has really started.
+                self.note_trial_started(&launch.def);
                 self.start_scenario(launch.def);
                 // The scenario now runs in a fresh trial arena: it may set the
                 // bloom tempo (`place_trial::effective_bloom_time_scale`).
@@ -8769,8 +8776,12 @@ impl super::GameState {
             }
         }
 
-        for _ in 0..hooks_taken {
-            self.fire_challenge(crate::scenario::ChallengeEvent::GrappleHook);
+        // A joined client's rope is its own prediction, never the server's
+        // acceptance: it observes nothing for a trial (review 2026-12-19, #6).
+        if !self.joined() {
+            for _ in 0..hooks_taken {
+                self.fire_challenge(crate::scenario::ChallengeEvent::GrappleHook);
+            }
         }
 
         // ── Phase 7 viewmodel swing: arm + decay the LOCAL swing window ───────
@@ -9177,7 +9188,10 @@ impl super::GameState {
         // Trials: a seat that has just come to be over an open `StandOn` leaf's
         // block (`ChallengeEvent::StandOn`, `scenario::stand_on`), judged here,
         // after the mounts moved and before a parked cart lets its rider off.
-        self.observe_stand_on();
+        // Never on a joined client: its body is a prediction of the server's.
+        if !self.joined() {
+            self.observe_stand_on();
+        }
 
         // Ride-along — pin every rider to its seat now that entity physics
         // and `tick_carts` have moved the mounts (zero lag), and end the rides
@@ -11557,6 +11571,8 @@ impl super::GameState {
             let lobby_listed = menu_state.local_loaded;
             #[cfg(not(target_arch = "wasm32"))]
             let lobby_listed = true;
+            // Who sat where when a trial left to relaunch itself (see `RelaunchSeats`).
+            let mut carried_seats = None;
             if let Some((_, queued_at)) = &self.pending_menu_action {
                 use crate::world_exit::QueuedLaunch;
                 match crate::world_exit::queued_launch_step(
@@ -11567,11 +11583,13 @@ impl super::GameState {
                     QueuedLaunch::Fire => {
                         if let Some((queued, _)) = self.pending_menu_action.take() {
                             action = queued;
+                            carried_seats = self.relaunch_seats.take();
                         }
                     }
                     QueuedLaunch::Wait => {}
                     QueuedLaunch::Supersede => {
                         self.pending_menu_action = None;
+                        self.relaunch_seats = None;
                         #[cfg(not(target_arch = "wasm32"))]
                         {
                             self.way_home_load = None;
@@ -11579,6 +11597,7 @@ impl super::GameState {
                     }
                     QueuedLaunch::TimedOut => {
                         self.pending_menu_action = None;
+                        self.relaunch_seats = None;
                         #[cfg(not(target_arch = "wasm32"))]
                         {
                             self.way_home_load = None;
@@ -12053,16 +12072,14 @@ impl super::GameState {
                     // Refused: no wipe, no fresh meta, no armed launch, not entered
                     // — the player stays in the lobby with the notice.
                     let refused = refusal.is_some();
+                    // A fresh world that could not be made ready: nothing armed,
+                    // not entered, and the lobby says so.
+                    let mut setup_failed: Option<String> = None;
                     if is_fresh && !refused {
                         // Fresh world seeded by arena_seed. For Reuse over a stale
                         // world, wipe first on native. The browser checks the
                         // previous arena without deleting it. Arm the runner to
                         // install on the first play tick.
-                        #[cfg(not(target_arch = "wasm32"))]
-                        if wipe
-                            && let Err(e) = crate::save::delete_world(&folder) {
-                                log::warn!("experience-world wipe failed for '{folder}': {e}");
-                            }
                         let mut meta = crate::save::WorldMeta::new(&dname);
                         // A fixed arena seed (the races, Scavenger, Dig Dash,
                         // Satori Rush, a dressed arena) is a seed on the current
@@ -12102,15 +12119,28 @@ impl super::GameState {
                         }
                         // A Place trial's world is made with the pace its tuning names (no turn otherwise).
                         crate::place_trial::turn::set_trial_world_pace(&mut meta, &launch.def);
-                        if let Err(e) = crate::save::save_world_meta(&folder, &meta) {
-                            log::error!("experience world meta save failed: {e}");
+                        // The browser keeps the previous arena and replaces it on load.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let (wipe_now, delete) = (wipe, || crate::save::delete_world(&folder));
+                        #[cfg(target_arch = "wasm32")]
+                        let (wipe_now, delete) = (false, || Ok(()));
+                        match crate::world_exit::prepare_fresh_arena(wipe_now, delete, || {
+                            crate::save::save_world_meta(&folder, &meta)
+                        }) {
+                            Ok(()) => self.pending_scenario_launch = Some(launch),
+                            Err(e) => {
+                                log::error!("experience world '{folder}' not launched: {e}");
+                                self.pending_scenario_launch = None;
+                                setup_failed = Some(crate::world_exit::ARENA_SETUP_FAILED.to_string());
+                            }
                         }
-                        self.pending_scenario_launch = Some(launch);
                     }
                     // Resume: create + arm nothing — entering the existing world
                     // resumes its persisted run via restore_world_stats_and_scenario.
                     #[cfg(target_arch = "wasm32")]
-                    {
+                    if let Some(why) = setup_failed {
+                        menu_state.notice = Some(why);
+                    } else {
                         let pubkey = crate::save::wasm_storage_key();
                         let slot: crate::wasm_save::LocalLoad =
                             std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -12132,7 +12162,7 @@ impl super::GameState {
                         menu_state.loading_world_name = Some(folder.clone());
                     }
                     #[cfg(not(target_arch = "wasm32"))]
-                    match refusal {
+                    match refusal.or(setup_failed) {
                         Some(why) => menu_state.notice = Some(why),
                         None => load_world = Some(folder),
                     }
@@ -12583,8 +12613,15 @@ impl super::GameState {
 
                 // Rule 1: whoever pressed Play is Player 1.
                 // If gamepad A was pressed this frame, that controller is P1.
-                // Otherwise keyboard+mouse is P1.
-                if gamepad_activated {
+                // Otherwise keyboard+mouse is P1. A trial relaunching itself
+                // had no press: Player 1 keeps the input it left with, and the
+                // couch is sat again on the first play tick.
+                self.relaunch_seats = carried_seats.filter(|c| c.seats > 1);
+                if let Some(carried) = carried_seats {
+                    self.p1_gamepad = carried.p1_gamepad;
+                    log::info!("Player 1: kept across the trial's relaunch ({:?})", carried.p1_gamepad);
+                    self.capture_cursor();
+                } else if gamepad_activated {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         self.gamepad.assign_pressed_pad(0, &[]);
@@ -13326,32 +13363,7 @@ impl super::GameState {
             if let Some(decision) = decision {
                 // Joining the couch must not also jump or arm Creative flight.
                 self.gamepad.consume_menu_actions(decision.gp_idx);
-                // Placeholder aspect; the screen-recompute loop below sets
-                // the real aspect off the new layout.
-                let mut new_slot = crate::player_slot::PlayerSlot::new(
-                    decision.new_player_index,
-                    decision.spawn,
-                    1.0,
-                );
-                new_slot.player.flying = self.play_mode.flies();
-                self.players.push(new_slot);
-
-                let gpu = self.renderer.create_player_resources();
-                self.renderer.player_gpu.push(gpu);
-
-                self.screens = crate::screen::compute_screen_layout(
-                    self.players.len(),
-                    self.renderer.width,
-                    self.renderer.height,
-                );
-                for screen in &self.screens {
-                    let pidx = match &screen.content {
-                        crate::screen::ScreenContent::LocalPlayer(sidx) => *sidx,
-                    };
-                    if let Some(p) = self.players.get_mut(pidx) {
-                        p.camera.aspect = screen.viewport.aspect();
-                    }
-                }
+                self.seat_local_player(decision.spawn);
 
                 self.toast = Some((
                     format!("Player {} joined!", decision.new_player_index + 1),
@@ -19660,7 +19672,7 @@ impl super::GameState {
                                         let key = crate::places::standing::standing_key(crate::places::standing::Body::Seat(pidx as u8));
                                         crate::places_edit::apply(&mut self.world, edit, (place_x, place_y, place_z), key.as_ref(), self.is_creative);
                                         // First Hearth: a founding that now stands is a trial event.
-                                        if crate::place_trial::turn::founded(edit, &self.world.places, (place_x, place_y, place_z)) {
+                                        if !self.joined() && crate::place_trial::turn::founded(edit, &self.world.places, (place_x, place_y, place_z)) {
                                             self.fire_challenge(crate::scenario::ChallengeEvent::FoundPlace);
                                         }
                                     }
@@ -21350,10 +21362,12 @@ impl super::GameState {
                 }
                 let slot = if pidx == 0 { self.postcard.slot() } else { crate::postcard_flow::PostcardSlot::None };
                 // Next and what this run unlocked, worked out once, after the
-                // run was marked done above.
+                // run was marked done above. No Next in a networked session.
+                let networked = self.networked();
                 let settled = challenge_name.as_deref().map(|name| {
                     let token = crate::postcard::token_for_challenge(name);
-                    self.trial_end.settle(token, &self.trial_bests, crate::trials_loop::show_every_trial()).clone()
+                    let settled = self.trial_end.settle(token, &self.trial_bests, crate::trials_loop::show_every_trial()).clone();
+                    crate::trials_loop::offered(settled, networked)
                 });
                 let act = crate::hud_ui::draw_scenario_end_screen(
                     &self.renderer.egui.ctx,
@@ -24862,11 +24876,7 @@ impl super::GameState {
                 // A Challenge that clears or fills the inventory goes to its
                 // own arena (the Trials menu path), never the current world.
                 let stays = match crate::scenario::named_builtin_def(&name) {
-                    Some(def) => {
-                        // "Play again" remembers the J board's launches too.
-                        crate::graphics_settings::set_last_trial(&name);
-                        self.launch_scenario_from_world(def)
-                    }
+                    Some(def) => self.launch_scenario_from_world(def),
                     None => true,
                 };
                 if stays {
@@ -24937,7 +24947,9 @@ impl super::GameState {
                     format!("Your rig is playing {} in front of you.", clip.name()),
                     Instant::now() + Duration::from_secs(3),
                 ));
-                self.fire_challenge(crate::scenario::ChallengeEvent::SpawnRig);
+                if !self.joined() {
+                    self.fire_challenge(crate::scenario::ChallengeEvent::SpawnRig);
+                }
             }
             if result.spawn || result.close_requested {
                 self.toggle_rig_studio(false);

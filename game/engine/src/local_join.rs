@@ -23,6 +23,24 @@ pub struct JoinDecision {
     pub spawn: Vec3,
 }
 
+/// Who sat at this computer when a trial left its world to relaunch itself
+/// (Try again, Next, a J board or `/scenario` hop). The lobby frame that fires
+/// the queued launch has no fresh press to read, so it takes Player 1's input
+/// from here, and the new arena seats the couch again (review 2026-12-19, #9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelaunchSeats {
+    /// Player 1's controller (`GameState::p1_gamepad`) when the trial left.
+    pub p1_gamepad: Option<usize>,
+    /// How many local seats were sat (1 to 4).
+    pub seats: usize,
+}
+
+/// Where the `index`th seat sits beside Player 1: fanned along +X, as a couch
+/// join places it.
+pub fn seat_spawn(p0_pos: Vec3, index: usize) -> Vec3 {
+    Vec3::new(p0_pos.x + 3.0 * (index as f32), p0_pos.y, p0_pos.z)
+}
+
 /// The controller index a given player slot is bound to under the shared
 /// routing formula.
 ///
@@ -91,11 +109,7 @@ pub fn try_join_next_player(
     if !connected || !a_pressed {
         return None;
     }
-    let spawn = Vec3::new(
-        p0_pos.x + 3.0 * (new_player_index as f32),
-        p0_pos.y,
-        p0_pos.z,
-    );
+    let spawn = seat_spawn(p0_pos, new_player_index);
     Some(JoinDecision { new_player_index, gp_idx, spawn })
 }
 
@@ -144,6 +158,37 @@ pub fn route_intents(
         intents.push(intent);
     }
     intents
+}
+
+impl crate::GameState {
+    /// Sit one more local seat at `spawn`: its slot, its GPU resources and the
+    /// split-screen layout. The couch join and a relaunched trial's seats.
+    pub(crate) fn seat_local_player(&mut self, spawn: Vec3) {
+        // Placeholder aspect; the layout below sets the real one.
+        let mut slot = crate::player_slot::PlayerSlot::new(self.players.len(), spawn, 1.0);
+        slot.player.flying = self.play_mode.flies();
+        self.players.push(slot);
+        let gpu = self.renderer.create_player_resources();
+        self.renderer.player_gpu.push(gpu);
+        self.screens = crate::screen::compute_screen_layout(self.players.len(), self.renderer.width, self.renderer.height);
+        for screen in &self.screens {
+            let crate::screen::ScreenContent::LocalPlayer(pidx) = screen.content;
+            if let Some(p) = self.players.get_mut(pidx) {
+                p.camera.aspect = screen.viewport.aspect();
+            }
+        }
+    }
+
+    /// A relaunched trial's first play tick, before its kit is handed out: sit
+    /// the couch again, as it sat when the trial left (never online: a trial
+    /// does not relaunch there).
+    pub(crate) fn reseat_relaunch(&mut self, carried: RelaunchSeats) {
+        let want = carried.seats.min(4);
+        while self.players.len() < want && crate::world_exit::split_screen_seat_allowed(self.networked()) {
+            let spawn = seat_spawn(self.players[0].player.pos, self.players.len());
+            self.seat_local_player(spawn);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -31,10 +31,26 @@ fn play(tag: &str, token: &str) -> (HeadlessGame, [i32; 3]) {
         assert!(std::time::Instant::now() < deadline, "{token}: never reached Playing");
     }
     hg.frames(3);
-    assert!(hg.state.world.has_flat_floor(), "{token} is on a flat world");
     let s = hg.state.arena_spawn.unwrap().floor().as_ivec3();
+    assert_trial_world(&hg, token, [s.x, s.y, s.z]);
     hg.state.input.cursor_captured = true;
     (hg, [s.x, s.y, s.z])
+}
+
+/// The launched world is the one the trial's definition asks for: flat only
+/// when its `world_type` says so, and on a natural world its pad's floor under
+/// the spawn (review 2026-12-19, #20: the arenas moved to normal worlds).
+pub(super) fn assert_trial_world(hg: &HeadlessGame, token: &str, spawn: [i32; 3]) {
+    let def = hg.state.scenario.as_ref().expect("a trial runs").def().clone();
+    let flat = def.world_type.as_deref() == Some("flat");
+    assert_eq!(hg.state.world.has_flat_floor(), flat, "{token}: world type {:?}", def.world_type);
+    if let Some(pad) = def.arena.as_ref().and_then(|a| a.pad.as_ref()) {
+        let floor = crate::commands::builtins::give::resolve_item(&pad.floor, 1)
+            .ok()
+            .and_then(|s| s.item.as_block())
+            .expect("the pad's floor is a block");
+        assert_eq!(hg.state.world.get_block(spawn[0], spawn[1] - 1, spawn[2]), floor, "{token}: the pad's floor under the spawn");
+    }
 }
 
 fn ended(hg: &HeadlessGame) -> bool {
@@ -237,4 +253,34 @@ fn game_harness_up_and_away_flies_the_full_blimp_onto_the_pad() {
     let at = mob_pos(&hg, blimp);
     assert!(at.y < top + 2.5, "it came down to the pad: {at}");
     assert!(hg.state.ecs.get::<&crate::blimp::BlimpData>(blimp).unwrap().gas < crate::blimp::GAS_FULL, "the ride burned gas");
+}
+
+/// Review 2026-12-19 #6: a joined client's body is its prediction of the
+/// server's, so arriving on a trial's spot there tells the trial nothing. The
+/// spot exists only in the client's copy here, as a prediction that the server
+/// never agrees with would.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_joined_client_observes_no_spot_for_a_trial() {
+    isolate_saves();
+    let (mut hg, mut server, _slot) =
+        joined_window_client_mode("ev-joined-spot", crate::action_identity::InventoryMode::Mirror);
+    let feet = clear_pad(&mut hg, Some(&mut server));
+    let mut def = named_builtin_def("ride").unwrap();
+    def.arena = None;
+    def.objective = crate::scenario::Objective::Action {
+        event: ChallengeEvent::StandOn { block: Some(AMETHYST_BLOCK) },
+        count: 1,
+    };
+    hg.state.scenario = Some(crate::scenario::ScenarioState::new(def));
+    for _ in 0..4 {
+        harness_step(&mut server, &mut hg);
+    }
+    assert!(!ended(&hg));
+    hg.state.world.set_block(feet[0], feet[1] - 1, feet[2], AMETHYST_BLOCK);
+    for _ in 0..6 {
+        harness_step(&mut server, &mut hg);
+    }
+    assert!(hg.state.joined(), "still joined");
+    assert!(!ended(&hg), "a joined client's arrival is not the trial's");
 }

@@ -270,8 +270,6 @@ impl crate::GameState {
             p.camera.yaw = yaw;
         }
         let def = open.card.def.clone();
-        // "Play again" remembers the doorway's launches too.
-        crate::graphics_settings::set_last_trial(token);
         let ret = IslandReturn { token: token.to_string(), trial_folder: trial_folder(&def) };
         self.leave_then(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby, move |game| {
             log::info!("Trials island: '{token}' launched from its doorway");

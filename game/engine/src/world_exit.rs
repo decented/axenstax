@@ -322,6 +322,28 @@ pub(crate) fn queued_launch_step(
 pub(crate) const QUEUED_LAUNCH_TIMED_OUT: &str =
     "That Trial couldn't open — pick it again from Trials.";
 
+/// Shown in the lobby when a Trial's fresh world could not be made ready (the
+/// old arena would not go, or the new one's settings would not save).
+pub(crate) const ARENA_SETUP_FAILED: &str =
+    "That Trial couldn't be set up. Try it again from Trials.";
+
+/// Make a Trial's fresh world ready on disk: remove the old arena first when
+/// `wipe` asks, then write the new world's settings. Either failing stops the
+/// launch (review 2026-12-19, #8): an old arena left in place would bring its
+/// inventory, mobs and ground into the new run, and missing settings lose the
+/// trial's world shape and pace. The error is for the log; the player is told
+/// [`ARENA_SETUP_FAILED`].
+pub(crate) fn prepare_fresh_arena(
+    wipe: bool,
+    delete: impl FnOnce() -> Result<(), String>,
+    write_meta: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if wipe {
+        delete().map_err(|e| format!("the old arena would not go: {e}"))?;
+    }
+    write_meta().map_err(|e| format!("the new arena's settings would not save: {e}"))
+}
+
 /// Does [`GameState::leave_world`] write the world? Only when the player chose
 /// Save, a world is live, and it is ours to write — a joined session is
 /// discarded on leave, whatever was chosen (`joined_now` covers a session
@@ -349,17 +371,56 @@ pub(crate) enum LaunchMode {
     Refused,
 }
 
-/// A scenario that clears or fills the inventory never runs in the player's
-/// current world: that is how the J board's "Scavenger" wiped real gear and
-/// how a kit Challenge became an infinite item tap (audit 2026-09-27, P3/P7).
-/// Those go to their arena. One that leaves the bag alone may still overlay.
+/// Must `def` start in a fresh world of its own, never on the player's current
+/// one? Two reasons, both read off the definition:
+/// - it has an `arena`: the blocks, fills, pad and mobs its objective is played
+///   on (`trials_lint` checks that an objective's targets are among them) are
+///   laid only on a fresh launch, so in place Saddle Up has no horse and no
+///   purple patch, and Up and Away no blimp (review 2026-12-19, #1);
+/// - it clears or fills the inventory: that is how the J board's "Scavenger"
+///   wiped real gear and how a kit Challenge became an infinite item tap
+///   (audit 2026-09-27, P3/P7).
+pub(crate) fn needs_fresh_world(def: &ScenarioDef) -> bool {
+    def.arena.is_some() || crate::scenario::provision_touches_inventory(def)
+}
+
+/// Where a scenario picked from inside a world runs. One that needs a fresh
+/// world ([`needs_fresh_world`]) is refused in a multiplayer session (an arena
+/// hop would drop the player or their guests, and a joined client builds no
+/// arena), and otherwise goes to its arena. Only a scenario that needs nothing
+/// of its own may overlay the current world.
 pub(crate) fn challenge_launch_mode(def: &ScenarioDef, networked: bool) -> LaunchMode {
-    if !crate::scenario::provision_touches_inventory(def) {
+    if !needs_fresh_world(def) {
         LaunchMode::InWorld
     } else if networked {
         LaunchMode::Refused
     } else {
         LaunchMode::Arena
+    }
+}
+
+/// What a Challenge's "Try again" does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RetryMode {
+    /// Leave (saving) for a fresh run in a fresh arena, as the gallery's Play.
+    FreshArena,
+    /// Restart the steps where the player stands: an overlay that needs nothing
+    /// of its own.
+    InPlace,
+    /// Refused in plain words: the run needs a fresh world and the session is
+    /// networked (no hop without dropping people, and no full reset in place).
+    Refused,
+}
+
+/// "Try again" for `def`, running in its fresh arena (`fresh_arena`) or as an
+/// overlay, in a networked session or not (review 2026-12-19, #3).
+pub(crate) fn retry_mode(def: &ScenarioDef, fresh_arena: bool, networked: bool) -> RetryMode {
+    if !fresh_arena && !needs_fresh_world(def) {
+        RetryMode::InPlace
+    } else if networked {
+        RetryMode::Refused
+    } else {
+        RetryMode::FreshArena
     }
 }
 
@@ -822,6 +883,7 @@ impl crate::GameState {
         // unrelated lobby visit (callers that hop re-queue AFTER this).
         self.pending_menu_action = None;
         self.pending_scenario_launch = None;
+        self.relaunch_seats = None;
         // The island visit ends with its world; a trial's way back to the
         // island ends with any leave but the island's own hop (which sets it
         // again after this) and "Back to Trials" (which reads it before).
@@ -1047,7 +1109,9 @@ impl crate::GameState {
     /// gallery's Play had been clicked. A save that failed keeps the player
     /// here, told why: no hop, and `false`.
     fn hop_to_arena(&mut self, def: ScenarioDef, island_return: Option<crate::trials_island_flow::IslandReturn>) -> bool {
+        let seats = crate::local_join::RelaunchSeats { p1_gamepad: self.p1_gamepad, seats: self.players.len() };
         self.leave_then(SaveChoice::Save, ExitTo::Lobby, move |game| {
+            game.relaunch_seats = Some(seats);
             game.pending_menu_action = Some((
                 crate::menu::MenuAction::PlayScenario { def: Box::new(def) },
                 web_time::Instant::now(),
@@ -1283,6 +1347,7 @@ mod tests {
         let mut def = named_builtin_def("scavenger").unwrap();
         def.objective = crate::scenario::Objective::FreeRoam;
         def.kind = ScenarioKind::Challenge;
+        def.arena = None;
         def.kit = vec![KitItem { name: "stone".to_string(), count: 64 }];
         assert_eq!(challenge_launch_mode(&def, false), LaunchMode::Arena);
         // No kit, no clear → may overlay the current world.
@@ -1297,18 +1362,73 @@ mod tests {
     }
 
     #[test]
-    fn every_bundled_kit_challenge_routes_to_an_arena() {
+    fn every_bundled_challenge_routes_to_an_arena() {
         for (name, _) in crate::scenario::challenge_listing() {
             let def = named_builtin_def(name).unwrap();
-            let touches = !def.kit.is_empty()
+            let needs = def.arena.is_some()
+                || !def.kit.is_empty()
                 || crate::scenario::provision_clears_inventory(&def);
             let mode = challenge_launch_mode(&def, false);
-            assert_eq!(
-                mode == LaunchMode::Arena,
-                touches,
-                "{name}: launch mode {mode:?} disagrees with its inventory use"
-            );
+            assert_eq!(mode == LaunchMode::Arena, needs, "{name}: launch mode {mode:?} disagrees with its definition");
+            assert!(needs, "{name}: every bundled trial plays on something of its own");
         }
+    }
+
+    /// Review 2026-12-19 #1: the kit-free trials that ride, fly or craft on
+    /// their arena used to start in place from the J board and `/scenario`,
+    /// with no horse, no blimp and no crafting table, and on a joined client.
+    #[test]
+    fn a_kit_free_trial_with_an_arena_never_starts_in_place() {
+        for token in ["ride", "up-and-away", "craft"] {
+            let def = named_builtin_def(token).unwrap();
+            assert!(def.kit.is_empty() && !crate::scenario::provision_touches_inventory(&def), "{token} has no kit");
+            assert!(def.arena.is_some(), "{token} has an arena");
+            assert_eq!(challenge_launch_mode(&def, false), LaunchMode::Arena, "{token} goes to its arena");
+            assert_eq!(challenge_launch_mode(&def, true), LaunchMode::Refused, "{token} is refused online and when joined");
+        }
+        // A kit-free def with no arena still overlays, online or not.
+        let mut bare = named_builtin_def("ride").unwrap();
+        bare.arena = None;
+        assert_eq!(challenge_launch_mode(&bare, false), LaunchMode::InWorld);
+        assert_eq!(challenge_launch_mode(&bare, true), LaunchMode::InWorld);
+    }
+
+    /// Review 2026-12-19 #3: Raiders at the Gate, won in an arena opened to
+    /// the network, then "Try again": it used to restart in place with the
+    /// kit handed out again and the raiders still dead. Now it is refused, and
+    /// only a bare overlay restarts in place.
+    #[test]
+    fn a_networked_arena_retry_is_refused_not_restarted_in_place() {
+        let kill = named_builtin_def("kill").unwrap();
+        assert_eq!(retry_mode(&kill, true, true), RetryMode::Refused);
+        assert_eq!(retry_mode(&kill, true, false), RetryMode::FreshArena);
+        // An arena trial that somehow runs as an overlay still never restarts in place.
+        assert_eq!(retry_mode(&kill, false, true), RetryMode::Refused);
+        assert_eq!(retry_mode(&kill, false, false), RetryMode::FreshArena);
+        let hearth = named_builtin_def("first-hearth").unwrap();
+        assert_eq!(retry_mode(&hearth, true, true), RetryMode::Refused);
+        // A bare overlay (no arena, no kit, no clear) restarts in place, online or not.
+        let mut bare = named_builtin_def("ride").unwrap();
+        bare.arena = None;
+        assert_eq!(retry_mode(&bare, false, true), RetryMode::InPlace);
+        assert_eq!(retry_mode(&bare, false, false), RetryMode::InPlace);
+    }
+
+    /// Review 2026-12-19 #8: a wipe that fails stops the launch before the new
+    /// settings are written, and a settings write that fails stops it too.
+    #[test]
+    fn a_failed_wipe_or_meta_write_stops_the_launch() {
+        let mut wrote = false;
+        let r = prepare_fresh_arena(true, || Err("busy".to_string()), || {
+            wrote = true;
+            Ok(())
+        });
+        assert!(r.is_err_and(|e| e.contains("busy")));
+        assert!(!wrote, "nothing written over an old arena that would not go");
+        assert!(prepare_fresh_arena(false, || panic!("no wipe asked"), || Err("full".to_string())).is_err());
+        assert!(prepare_fresh_arena(true, || Ok(()), || Err("full".to_string())).is_err());
+        assert!(prepare_fresh_arena(true, || Ok(()), || Ok(())).is_ok());
+        assert!(prepare_fresh_arena(false, || panic!("no wipe asked"), || Ok(())).is_ok());
     }
 
     #[test]

@@ -82,22 +82,6 @@ fn put_cell(
     }
 }
 
-/// Lay only `arena`'s box fills round `origin` (the terrain: terraces, soil
-/// rows), not its single blocks or mobs. Returns one cell per chunk touched.
-/// This is what a Place trial's "Try again" re-lays (`place_trial::rewind_arena`):
-/// the blocks hold chests and a spring, the mobs would duplicate the animals.
-pub(crate) fn build_fills(
-    world: &mut World,
-    water: &mut WaterSystem,
-    lava: &mut crate::lava::LavaSystem,
-    origin: (i32, i32, i32),
-    arena: &ArenaSetup,
-) -> Vec<(i32, i32, i32)> {
-    let mut touched = std::collections::HashMap::new();
-    lay_fills(world, water, lava, origin, arena, &mut touched, &mut Vec::new());
-    touched.into_values().collect()
-}
-
 type Touched = std::collections::HashMap<(i32, i32, i32), (i32, i32, i32)>;
 
 fn lay_fills(

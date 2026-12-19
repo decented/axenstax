@@ -75,6 +75,26 @@ pub fn settle(token: Option<&str>, shown_before: &[&str], bests: &TrialBests, sh
     Settled { next, new_trials: fresh.iter().filter_map(|t| title_for(t)).collect() }
 }
 
+/// What the end card offers in this session: in a networked one (hosting for
+/// others, or joined) there is no Next, as there is no arena hop there without
+/// dropping people (review 2026-12-19, #2).
+pub fn offered(mut settled: Settled, networked: bool) -> Settled {
+    if networked {
+        settled.next = None;
+    }
+    settled
+}
+
+/// The token "Play again" remembers for a launched `def`: a bundled race's id,
+/// or a bundled challenge's token from its display name. `None` for anything
+/// else (Satori Rush, Dig Dash, the island, an outside def).
+pub fn play_again_token(def: &ScenarioDef) -> Option<&'static str> {
+    match &def.trial_race {
+        Some(id) => crate::postcard::token_for_race(id),
+        None => crate::postcard::token_for_challenge(&def.display_name),
+    }
+}
+
 /// The end card's state for one run, held on `GameState` (reset whenever a
 /// scenario starts or the world changes).
 #[derive(Clone, Debug, Default)]
@@ -118,6 +138,17 @@ impl crate::GameState {
         !self.trial_end.closed && self.scenario.as_ref().is_some_and(|s| s.shows_blocking_end_card())
     }
 
+    /// "Play again" remembers a trial once it has started in its own world:
+    /// called from the one install of a launched trial, so a refused or failed
+    /// launch remembers nothing, and Next and Try again count as well as the
+    /// gallery, the island and the J board. An overlay run is never remembered.
+    pub(crate) fn note_trial_started(&mut self, def: &ScenarioDef) {
+        let Some(token) = play_again_token(def) else { return };
+        crate::graphics_settings::set_last_trial(token);
+        #[cfg(test)]
+        self.trials_started.push(token);
+    }
+
     /// The end card's "Keep playing": close the card and leave the finished
     /// run in place. The scenario stays ended, so nothing fires again; the
     /// badge reads "Done", and the pause menu's Leave is the way out.
@@ -132,6 +163,14 @@ impl crate::GameState {
     /// exactly as the gallery's Play would.
     pub(crate) fn play_next_trial(&mut self, token: &'static str) {
         if self.handover_blocks_world_action() {
+            return;
+        }
+        // The card offers no Next online (`offered`); this holds whatever asks.
+        if self.networked() {
+            self.toast = Some((
+                crate::world_exit::ARENA_ONLINE_REFUSAL.to_string(),
+                web_time::Instant::now() + std::time::Duration::from_secs(5),
+            ));
             return;
         }
         let Some(def) = def_for(token) else { return };
@@ -197,6 +236,32 @@ mod tests {
         // Worked out once: later changes do not move the card.
         bests.mark_challenge_done(&crate::scenario::named_builtin_def("fish").unwrap().display_name);
         assert_eq!(card.settle(Some("onboarding"), &bests, false), &settled);
+    }
+
+    /// Review 2026-12-19 #2: a networked end card offers no Next.
+    #[test]
+    fn a_networked_end_card_offers_no_next() {
+        let bests = TrialBests::default();
+        let mut card = EndCard::begin(&bests, false);
+        let settled = card.settle(Some("mine"), &bests, false).clone();
+        assert!(settled.next.is_some());
+        assert_eq!(offered(settled.clone(), false), settled);
+        let online = offered(settled.clone(), true);
+        assert!(online.next.is_none(), "no Next while networked");
+        assert_eq!(online.new_trials, settled.new_trials, "the unlock line stays");
+    }
+
+    /// Review 2026-12-19 #17: "Play again" remembers the token of what was
+    /// launched, a race or a challenge, through every path.
+    #[test]
+    fn play_again_names_the_launched_trial() {
+        for (_, r) in TRIAL_ORDER {
+            let t = ref_token(r);
+            assert_eq!(play_again_token(&def_for(t).unwrap()), Some(t), "{t}");
+        }
+        for other in ["satori-rush", "dig-dash", "trials-island"] {
+            assert_eq!(play_again_token(&crate::scenario::named_builtin_def(other).unwrap()), None, "{other}");
+        }
     }
 
     #[test]

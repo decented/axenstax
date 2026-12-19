@@ -25,6 +25,14 @@ fn play_from_lobby(hg: &mut HeadlessGame, token: &str) {
     hg.frames(5);
 }
 
+use super::trials_events::assert_trial_world;
+
+/// The cell the arena was laid round.
+fn spawn_cell(hg: &HeadlessGame) -> [i32; 3] {
+    let s = hg.state.arena_spawn.expect("the arena was laid").floor().as_ivec3();
+    [s.x, s.y, s.z]
+}
+
 fn select_item(hg: &mut HeadlessGame, want: impl Fn(&crate::item::ItemStack) -> bool) {
     let slot = (0..9)
         .find(|i| hg.state.players[0].inventory.hotbar_slot(*i).is_some_and(&want))
@@ -39,7 +47,7 @@ fn game_harness_the_long_table_feasts_the_arena_villagers_and_ends() {
     let mut hg = HeadlessGame::boot_into_world("harness-long-table-home");
     assert!(hg.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
     play_from_lobby(&mut hg, "long-table");
-    assert!(hg.state.world.has_flat_floor(), "the trial is on a flat world");
+    assert_trial_world(&hg, "long-table", spawn_cell(&hg));
     assert!(!hg.state.scenario.as_ref().unwrap().is_ended());
     let p = hg.state.players[0].player.pos;
     let table = [p.x.floor() as i32 + 2, p.y.floor() as i32, p.z.floor() as i32];
@@ -63,7 +71,7 @@ fn game_harness_common_ground_and_the_bookbinder_launch_and_end() {
     for token in ["common-ground", "bookbinder"] {
         assert!(hg.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
         play_from_lobby(&mut hg, token);
-        assert!(hg.state.world.has_flat_floor(), "{token} is on a flat world");
+        assert_trial_world(&hg, token, spawn_cell(&hg));
         let def = hg.state.scenario.as_ref().unwrap().def().clone();
         // The kit is on the hotbar.
         for k in &def.kit {

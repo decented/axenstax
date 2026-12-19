@@ -107,8 +107,10 @@ impl crate::GameState {
 
     /// Per tick, while a scenario runs in a world with a pace: fire
     /// `PlaceCamp` once, the first Places tick a Place here is a Camp.
+    /// Never on a joined client: the host's Places it hears of are not this
+    /// client's run (review 2026-12-19, #6).
     pub(crate) fn tick_place_turn_events(&mut self) {
-        if self.world.pace == 0 || !crate::places_phase::is_step_tick(self.tick_counter) {
+        if self.joined() || self.world.pace == 0 || !crate::places_phase::is_step_tick(self.tick_counter) {
             return;
         }
         let Some(scn) = self.scenario.as_ref() else { return };
