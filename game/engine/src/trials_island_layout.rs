@@ -32,7 +32,9 @@
 //! The island grows with the trials (`trials_island_shape`): every district
 //! takes as many rows as the fullest needs, so a new trial always has a plot.
 //! Every trial has a FIXED plot, whatever is unlocked, so a doorway never
-//! moves; a plot is a doorway (open), a roped-off plot with a hint sign (one of
+//! moves when another trial unlocks (the Bloom isle, as a whole, moves out
+//! with the shore when the compass rows grow; a doorway's return spot is read
+//! afresh on every visit, `trials_island_flow`); a plot is a doorway (open), a roped-off plot with a hint sign (one of
 //! the next unlocks) or plain grass (hidden: nothing says how many there are).
 //! The layout covers the whole built area, air included, so writing it again
 //! changes nothing, and a plot that has since unlocked is rebuilt as a doorway.

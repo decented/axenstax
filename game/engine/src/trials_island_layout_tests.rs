@@ -403,6 +403,26 @@ fn the_island_stands_on_the_sea_floor() {
     }
 }
 
+/// A rock or outcrop stands on natural ground, never on a scene's pond, a
+/// channel's water or tilled soil (review 2, N11).
+#[test]
+fn no_stone_sits_on_water_or_tilled_soil() {
+    for (name, island) in islands() {
+        let b = island.shape.bounds();
+        for x in b.min_x..=b.max_x {
+            for z in b.min_z..=b.max_z {
+                for y in GROUND_Y..=MAX_Y {
+                    if island.block_at(x, y, z) != block::STONE {
+                        continue;
+                    }
+                    let under = island.block_at(x, y - 1, z);
+                    assert!(under != block::WATER && under != block::TILLED_SOIL, "{name}: a stone at {x},{y},{z} on {under}");
+                }
+            }
+        }
+    }
+}
+
 /// Shapes from the smallest island to one many rows past today's.
 fn shapes() -> Vec<Shape> {
     (3..=7).flat_map(|rows| (0..=3).map(move |bloom_rows| Shape { rows, bloom_rows })).collect()

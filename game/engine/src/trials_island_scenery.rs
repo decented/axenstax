@@ -135,7 +135,10 @@ fn scene_cell(scene: &Scene, cx: i32, cz: i32, turn: u8, u: i32, v: i32) -> (i32
 }
 
 fn try_scene(g: &mut Grid, shape: &Shape, mask: &Mask, scene: &Scene, cx: i32, cz: i32, turn: u8) -> bool {
-    // Every cell (and one round, for crowns) is open lawn.
+    // Every cell (and one round, for crowns) is open lawn, all at one height: a
+    // scene drawn over a knoll's slope would break its crown or wall into steps.
+    let (x0, z0) = scene_cell(scene, cx, cz, turn, 0, 0);
+    let level = rise(shape, x0, z0);
     for v in -1..=scene.d {
         for u in -1..=scene.w {
             let (x, z) = scene_cell(scene, cx, cz, turn, u, v);
@@ -143,7 +146,7 @@ fn try_scene(g: &mut Grid, shape: &Shape, mask: &Mask, scene: &Scene, cx: i32, c
                 return false;
             }
             let y = GROUND_Y + rise(shape, x, z);
-            if scene.flat && y != GROUND_Y {
+            if (scene.flat && y != GROUND_Y) || y != GROUND_Y + level {
                 return false;
             }
             if g.get(x, y, z) != block::GRASS || (1..=7).any(|h| g.get(x, y + h, z) != block::AIR) {
@@ -153,7 +156,7 @@ fn try_scene(g: &mut Grid, shape: &Shape, mask: &Mask, scene: &Scene, cx: i32, c
     }
     (scene.draw)(&mut |u, v, h, b| {
         let (x, z) = scene_cell(scene, cx, cz, turn, u, v);
-        g.set(x, GROUND_Y + rise(shape, x, z) + h, z, b);
+        g.set(x, GROUND_Y + level + h, z, b);
     });
     true
 }
@@ -223,8 +226,9 @@ fn stones(g: &mut Grid, shape: &Shape) {
             if !shore || n < 0.8 {
                 continue;
             }
+            // On natural ground only, never a scene's pond, channel or tilled soil.
             let y = GROUND_Y + rise(shape, x, z);
-            if g.get(x, y + 1, z) != block::AIR {
+            if g.get(x, y + 1, z) != block::AIR || ![block::GRASS, block::SAND, block::GRAVEL].contains(&g.get(x, y, z)) {
                 continue;
             }
             g.set(x, y + 1, z, block::STONE);
