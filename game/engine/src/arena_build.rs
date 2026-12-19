@@ -200,7 +200,9 @@ pub(crate) fn build_arena(
     for &(cell, _, _) in &changes {
         touched.entry(World::block_to_chunk(cell.0, cell.1, cell.2)).or_insert(cell);
     }
-    if arena.pad.is_some() {
+    if !changes.is_empty() {
+        // Every arena is relit, flat or padded: a lantern laid on a flat
+        // night lab must glow, and a cut hill's floor must not stay dark.
         // Relighting spreads past the written sections, and a cut at a
         // section's edge bares a face its neighbour draws: re-mesh every
         // loaded section next to a written one as well.
