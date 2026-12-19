@@ -36,32 +36,24 @@
   "mobs_enabled": false,
   "arena": {
     "pad": { "from": [-2, -2], "to": [6, 2], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
-    "look": [3, 1, 0],
     "blocks": [
-      {
-        "at": [
-          3,
-          -1,
-          0
-        ],
-        "block": "oak_planks"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          0
-        ],
-        "block": "oak_planks"
-      },
-      {
-        "at": [
-          3,
-          0,
-          0
-        ],
-        "block": "vendor_block"
-      }
-    ]
+      { "at": [4, -1, 0], "block": "oak_planks" },
+      { "at": [5, -1, 0], "block": "oak_planks" },
+      { "at": [6, -1, 0], "block": "oak_planks" },
+      { "at": [5, 0, 0], "block": "vendor_block" },
+      { "at": [6, 0, -1], "block": "oak_fence_post" },
+      { "at": [6, 1, -1], "block": "oak_fence_post" },
+      { "at": [6, 0, 1], "block": "oak_fence_post" },
+      { "at": [6, 1, 1], "block": "oak_fence_post" },
+      { "at": [5, 2, -1], "block": "wallpaper_orange" },
+      { "at": [5, 2, 0], "block": "wallpaper_white" },
+      { "at": [5, 2, 1], "block": "wallpaper_orange" },
+      { "at": [6, 2, -1], "block": "wallpaper_orange" },
+      { "at": [6, 2, 0], "block": "wallpaper_white" },
+      { "at": [6, 2, 1], "block": "wallpaper_orange" },
+      { "at": [5, 0, 1], "block": "oak_planks" },
+      { "at": [5, 0, -1], "block": "hay_bale" }
+    ],
+    "look": [5, 1, 0]
   }
 }

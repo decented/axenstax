@@ -199,14 +199,14 @@ mod tests {
 
     #[test]
     fn the_first_dig_faces_the_authored_block_only_when_requested() {
-        for (token, name, dx) in [("mine", "stone", 3), ("onboarding", "grass", 2)] {
+        for (token, name, at) in [("mine", "stone", [3, 1, 0]), ("onboarding", "grass", [3, 0, -1])] {
             let mut def = scenario::named_builtin_def(token).unwrap();
             let spawn = glam::vec3(-3.5, 75.0, 8.5);
             let mut seat = crate::player_slot::PlayerSlot::new(0, spawn, 4.0 / 3.0);
             let arena = def.arena.as_mut().unwrap();
             face_touch_focus(arena, &mut seat);
             let cell = arena.blocks.iter()
-                .find(|b| b.at == [dx, 1, 0] && b.block == name).unwrap();
+                .find(|b| b.at == at && b.block == name).unwrap();
             let target = spawn.floor() + glam::IVec3::from_array(cell.at).as_vec3() + glam::Vec3::splat(0.5);
             let aim = (target - seat.player.eye_pos()).normalize();
             assert!(seat.camera.forward().dot(aim) > 0.999);

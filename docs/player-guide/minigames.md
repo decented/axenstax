@@ -61,9 +61,10 @@ You can also choose **Walk the island** and step into a doorway to read its
 card. Choose **Play** to start or step back out to keep exploring. Each
 shelf has its own part of the island: Make to the north, Tend to the east,
 Tech to the south and Brave to the west, each with a path from the middle
-to the shore. Races are on the running track round the middle. The Bloom
-Trials are on a little island of their own, across a bridge at the end of
-the Make path. You can see it from where you arrive.
+to the beach and doorways built in its own way. Races are on the running
+track round the middle. The Bloom Trials are on a little island of their
+own, round a garden, across a bridge at the end of the Make path. You can
+see it from where you arrive.
 
 When you finish a Trial, its card gives you a choice. **Next** starts the
 next Trial you have not done yet, and the card tells you if you have just
@@ -79,6 +80,11 @@ again** and the **J** list say to leave the shared world first and start the
 Trial from Trials. On the sofa, **Try again** and **Next** keep everyone in
 their seats.
 
+While you play, the box at the top tells you the Trial and the step to do
+now, and Satoshi's note sits just under it until you start. When you finish,
+the game takes a photograph of what you did, such as the finish line or the
+place you brought back. You can see all of them in the **Album**.
+
 Most Trials let you take your time. Try farming, taming a wolf, wiring a
 lamp or bringing a stripped place back to life in **[The Grey Quarry](grey-quarry.md)**.
 Three small Trials need no gear and no fuss: **The Long Table** (lay a
@@ -88,7 +94,9 @@ Ground** (set a Commons Stone and build on it).
 Outdoor Trials start in real countryside, with trees, water and hills round
 a level patch of ground. Each one uses the same map every time, so the ground
 is the same on every try. Trials about machines and building start on a flat
-world.
+world. Every Trial opens looking at its first job, with the land round it in
+view, and the animals in a Trial turn to face you as it starts. The
+night-time workshops are lit with lanterns, so you can see what to do.
 Some Trials end when you reach the **purple block**: bridge the lava to it in
 **The Floor Is Lava**, ride out to it in **Saddle Up**, or lay a railway that
 ends on it in **Rail Rider**. In the riding Trials you have to arrive riding:

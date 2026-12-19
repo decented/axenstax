@@ -77,104 +77,20 @@
   "time_lock": "day",
   "mobs_enabled": false,
   "arena": {
+    "fills": [
+      { "from": [2, -1, -3], "to": [7, -1, 3], "block": "sandstone" }
+    ],
     "blocks": [
-      {
-        "at": [
-          2,
-          -1,
-          -2
-        ],
-        "block": "sandstone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          -2
-        ],
-        "block": "sandstone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          -2
-        ],
-        "block": "sandstone"
-      },
-      {
-        "at": [
-          5,
-          -1,
-          -2
-        ],
-        "block": "sandstone"
-      },
-      {
-        "at": [
-          2,
-          -1,
-          0
-        ],
-        "block": "sandstone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          0
-        ],
-        "block": "sandstone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          0
-        ],
-        "block": "sandstone"
-      },
-      {
-        "at": [
-          5,
-          -1,
-          0
-        ],
-        "block": "sandstone"
-      },
-      {
-        "at": [
-          2,
-          -1,
-          2
-        ],
-        "block": "sandstone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          2
-        ],
-        "block": "sandstone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          2
-        ],
-        "block": "sandstone"
-      },
-      {
-        "at": [
-          5,
-          -1,
-          2
-        ],
-        "block": "sandstone"
-      }
-    ]
+      { "at": [2, -1, -3], "block": "oak_planks" },
+      { "at": [7, -1, -3], "block": "oak_planks" },
+      { "at": [2, -1, 3], "block": "oak_planks" },
+      { "at": [7, -1, 3], "block": "oak_planks" },
+      { "at": [1, 0, -4], "block": "oak_fence_post" },
+      { "at": [8, 0, -4], "block": "oak_fence_post" },
+      { "at": [1, 0, 4], "block": "oak_fence_post" },
+      { "at": [8, 0, 4], "block": "oak_fence_post" }
+    ],
+    "look": [5, 0, 0]
   },
   "world_type": "flat"
 }

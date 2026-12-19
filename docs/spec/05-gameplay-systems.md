@@ -3739,7 +3739,8 @@ restoration).
 - **Unlock** `{ on: [PlaceWentGrey], after: ["generator"] }`: `on` and `after`
   were already either-or (`trials_unlock::rule_met` is `after || on`), so no
   any-of form was needed. A pin test records it.
-- **End card**: a flower of the two working petals (life and people; ideas and
+- **End card**: a flower of the two working petals (life and people, drawn as notched
+  petals on a curved stem with two leaves, each labelled under it; ideas and
   time are not built and not drawn, Trials session decision D3) sized by each
   term's share of the recovery (a Shapley split of the rise in target, so the
   shares add to one), one sentence ("mostly
@@ -3839,12 +3840,19 @@ through the real game: `test_game_harness/tests/place_trials.rs`.
   below filled down to solid ground (at most 24), and open air above for `clear` cells (and
   higher where the ground stood higher, so nothing hangs over it). A ring `blend` cells wide is
   graded 1:1 to the land round it; a ring column with water on top is left as a shore. Tufts
-  and flowers stay where the ground was already level, except where a mob stands. With a pad,
-  every arena write is relit (`lighting::relight_stamped`). Caps: 4,096 columns, clear 2..48,
-  blend 0..12.
+  and flowers stay where the ground was already level, except where a mob stands or the arena
+  rewrote the cell under them with anything but grass (no tuft through a pond, a tilled row or
+  a stone floor). Every arena write is relit (`lighting::relight_stamped`), flat or padded, so a
+  lantern in a flat night lab glows. Caps: 4,096 columns, clear 2..48, blend 0..12.
 - **The start view** (`ArenaSetup::look`): every seat faces that offset on the fresh launch;
   on touch an authored `touch_focus` still wins. A race faces down its course, towards the
-  finish.
+  finish. Every bundled arena has a `look` aimed at its first activity, flat trials included
+  (art pass M1, 2026-12-19); `every_trial_opens_facing_its_arena` checks that at least half the
+  arena's blocks and creatures are in the opening view, that nothing the arena laid stands in
+  the player's face along the look, and that a night-locked trial's lanterns are in view.
+- **Opening pose.** Each arena creature is turned to face the spawn when it is laid; a
+  non-hostile one holds that pose for `arena_build::OPENING_POSE_TICKS` (6 s) before its usual
+  idle and wander, a hostile one keeps its usual short idle.
 - **A pinned seed is a current-generator seed.** The fresh-launch path no longer stamps the
   legacy generator on a seeded arena (Scavenger, Dig Dash, Satori Rush and the races moved; a
   Satori Rush world saved before keeps its own generator when resumed). Scavenger and Satori
@@ -3878,7 +3886,8 @@ through the real game: `test_game_harness/tests/place_trials.rs`.
   `ArenaPad::within_limits`), and every chunk column it would write must already be generated;
   otherwise it is not laid at all. The lint refuses a pad over its reach.
 - **Proof:** `test_integration::dressed_arenas` builds every dressed arena on its pinned seed
-  with no GPU (pad level and open to the sky, every arena block has a floor, every mob stands in
+  with no GPU (pad level and open to the sky, every arena block has a floor or rests on a block
+  beside it, as a lintel on its posts, every mob stands in
   air on solid ground, scenery in the start view) and checks the race courses and the seeded
   runs' spawns; `game_harness_trial_start_views` shoots each start view through the real launch
   and checks it built where the proof did. `arena_seed_scan` (ignored) is the seed search.
@@ -3905,30 +3914,71 @@ doorways, launch and return), `trials_island_ui.rs` (the card).
   scenario runs there (the def is only the world's shape).
 - **Layout** (square distance `max(|x|, |z|)` from spawn at the origin, floor
   y 79; shape in `trials_island_shape.rs`, ground in `trials_island_ground.rs`):
-  plaza 0..=4 (marble, a signpost per district and one for the track,
-  lanterns), inner lawn 5..=8, running track 9..=11, four district wedges
+  plaza 0..=4 (marble, four lanterns, and a flush 5 x 5 compass let into
+  it: a marble heart where a visit starts, an arm in each district's colour
+  pointing down its avenue, Bloom's pink running on north to the isle, cream
+  and copper between, the clock corner's red at its corners), inner lawn 5..=8, running track 9..=11, four district wedges
   (Make north, Tend east, Tech south, Brave west). Each district's avenue
-  (5 wide) runs from the plaza through its rows to the shore, with a lamp each
-  side at the sand; plot rows start at 15 and step 8, plots either side of the
+  (5 wide) runs from the plaza through its rows to the beach, with a lamp each
+  side at the sand; its signpost stands beside it, 6 out and 3 off its line
+  (the Bloom signpost beside the Make avenue just past the track, with a
+  poppy; the track's at its inner edge beside the Make avenue), so the first
+  view from spawn runs clear down the avenue and over the bridge to the isle's
+  tree (`the_landing_looks_clear_down_the_avenue`); plot rows start at 15 and step 8, plots either side of the
   avenue, nearest first (per row 2, 4, 6, then 6 or more). **The island grows
   with the trials** (2026-12-19): every compass district takes as many rows as
   the fullest one needs (never fewer than 3; Make's 14 need 4), so a new trial
   always has a plot and an added row moves no plot (the Bloom isle moves out
-  with the shore as a whole); land ends 2 behind the last row, then sand 2,
-  water 4. The clock corner holds four doorways, one per side of the track; a
+  with the shore as a whole). **The coast** (2026-12-19,
+  `trials_island_coast.rs`): every plot the island has room for, its walkway,
+  the avenues and the track sit in a protected core that is always land
+  (square distance up to 2 behind the last row, less its four empty corners).
+  Past it the coast is a rectangle 8 further out with its corners rounded over
+  18, pushed out into headlands (up to 8) and drawn back into bays (up to 5,
+  leaving 3 of lawn) by seeded value noise, the beach 2 to 5 wide with
+  shingle stretches, low stone outcrops at the water's edge, low grass knolls
+  (1 to 2 high, never in the core or within 2 of the water) on the shore
+  lawn, and three rocks out at sea. Across an avenue's end the coast holds the
+  value on the avenue's line, so each avenue runs on to a straight beach
+  (`Shape::axis_end`); facing the isle the coast stays within 2 behind its
+  line and the beach stays 2, and at the bridge it holds its line, so the channel is 5 at the
+  bridge and the bridge's length is fixed. The isle's south shore draws back
+  in coves away from the bridge. The water is written down to the bottom row (y 77), which
+  washes away an older island's earth. `the_coast_never_reaches_a_plot_or_its_walkway`
+  and `the_coast_is_shaped_not_square` hold it for 3 to 7 rows. The clock corner holds four doorways, one per side of the track; a
   fifth clock trial fails `every_trial_has_a_doorway_when_all_are_open`. **The Bloom shelf has its own isle** north
   of the Make avenue, over a 5-wide channel: a plank bridge (built, with the
-  Bloom signpost on the plaza, once a Bloom trial shows), a path to a tree at
-  the isle's heart, in sight from spawn straight up the avenue, and rows of
-  pink plots either side of the path (3 a side per row, rows added as the
-  shelf grows; thick wild flowers). The land is two blocks of earth over the
+  Bloom signpost, once a Bloom trial shows; stone footings at the water's
+  edges, grass, flowers and stones on both banks), a path to a garden at the
+  isle's heart (a tree in sight from spawn straight up the avenue, a willow
+  over a little pond, drifts of flowers; the nearest plots stand 7 from the
+  path to make room for it), and rows of pink plots either side of the path
+  (3 a side per row, rows added as the shelf grows). The isle's outline is
+  rounded over 12 and lobed out by up to 6 on its east, west and north sides. The land is two blocks of earth over the
   sea floor. A district plot is 8 by 6: a flush coloured plinth (the engine
-  has no step-up, so a raised one would need a jump), a 5-wide, 6-tall marble
-  arch with a 3-wide, 4-tall opening and a shelf-coloured top with a lantern,
-  the card diorama (`card_art` data, or `RACE_ART` for races) built beside it
-  at full scale with its bottom layer set into the floor, and an oak sign
-  with the gallery title. The four clock-corner doorways straddle the track,
-  one per side, their dioramas on the inner lawn.
+  has no step-up, so a raised one would need a jump), an arch with a 3-wide,
+  4-tall opening and a lantern on top, built in its district's own manner
+  (`trials_island_arch.rs`): Make oak columns with copper capitals and a cream
+  lintel; Tend pale birch with leaves on its corners; Tech deep slate piers
+  banded in copper; Brave dark cobble with buttresses, violet banners and a
+  studded, crenellated top; Bloom pale pink stone with trailing leaves. The
+  card diorama (`card_art` data, or `RACE_ART` for races) is built beside it
+  at full scale with its bottom layer set into the floor, turned so its busier
+  end (more, and taller, non-ground blocks in its first two cells) faces the
+  walkway; then an oak sign with the gallery title and the shelf's banner on a
+  post beside it. The four clock-corner doorways straddle the track, one per
+  side, under a red and cream chequered beam with a red and a white flag,
+  their dioramas on the inner lawn. **Scenery** (`trials_island_scenery.rs`):
+  scenes about 7 x 5 on a jittered grid 10 apart over the open lawn, each in
+  its district's manner (Make apple trees, log stacks and a timber shelter;
+  Tend fenced crop beds, hay and a trough, birches; Tech a stone workshop, a
+  copper-lined channel, a little wired machine; Brave broken battlements, a
+  training yard, a ruined tower corner; Bloom flower drifts, a willow, a
+  pond), and at the track's outer corners a flag, a stone bench and course
+  markers. Scenery keeps off every plot the island has room for (open, hinted,
+  hidden or unused), its walkway and two round it, the avenues, the plaza and
+  the track, so it blocks no way and tells nothing of trials to come
+  (`scenery_dresses_the_lawn_the_same_whatever_is_unlocked`).
 - **Fixed plots.** Every trial has a fixed plot (its index within its
   district in `TRIAL_ORDER`), whatever is unlocked, so a doorway never moves.
   Open trials (the gallery's cards) get a doorway; `next_hints` trials get a
@@ -3959,7 +4009,8 @@ doorways, launch and return), `trials_island_ui.rs` (the card).
   look, select a slot or use an item, even if another finger walks out.
   A modal or world handover takes priority over the card.
 - **Launch and return.** Play stands the player on the doorway's return spot
-  (just in front of the arch, facing it), leaves the island with a save, and
+  (on the walkway, three in front of the arch, facing it, so the arch, its
+  diorama and sign are in view; for the clock corner four along the track), leaves the island with a save, and
   queues the trial's `PlayScenario` (not `launch_scenario_from_world`, which
   would overlay a kit-less trial in the island itself), then sets
   `GameState.island_return` (the token and the trial's folder). A trial's end
@@ -4035,6 +4086,36 @@ below the edge of a phone once a postcard or the recovery flower appeared.
 - **Short names in the HUD.** The top-centre badge, the start toast ("🎯 Trial: <title> —
   press H for Steps"), the Steps title and the end card use `trial_title`. The badge is
   centred on its measured width (egui pivot) and wraps inside the seat's view.
+- **The top of the view** (`hud_ui/trial_top.rs`, 2026-12-19). One reading order: the
+  minimap (top right), then the trial line (top centre: the badge, or a race's clock; on
+  touch, the line above the controls), then Satoshi's briefing under it. Every piece of
+  that strip notes its rect for the pass, and what comes later is placed below what is
+  already there: the briefing (`hud_ui/brief.rs`) takes the free spot that ends highest in the
+  centre column or the column left of the minimap, never past the middle of the view
+  (the crosshair) and never over the minimap or a touch control; with no free spot it is
+  not drawn (the Steps carry the same words). The nostrich and blimp meters sit under
+  the noted strip. A keyboard briefing that the player closed with the Steps stays
+  closed. The badge (`hud_ui/trial_badge.rs`) reads title and progress ("2 / 4",
+  "Score 12", "5 mined") on one row and the step to do now under it; a timed trial's
+  clock is the number. A race clock reads name, time, then a progress bar with
+  "d / t blocks" and the best. All of them use one panel: deep fill, a shelf-coloured
+  stripe on the left (the trial's shelf colour; races copper), a 1-point border.
+  Satoshi's face is the 16-pixel `entity/satoshi/head_front` tile scaled by a whole
+  number in a copper frame (`hud_ui/satoshi_face.rs`). The Steps panel draws its text as
+  rows (`hud_ui/steps/doc.rs`): a gold diamond for the step to do now, a green tick for
+  a done one, a dot for later, headings in copper, a wrapped line hanging under its own
+  text, Satoshi's tip with his face. `hud_ui::trial_top::tests` checks that nothing
+  overlaps at 1280 x 800, 834 x 1112, 390 x 844 and 844 x 390 for keyboard and touch.
+- **Postcards are framed** (`renderer/postcard_capture.rs`, `postcard::aim`). The capture
+  is always drawn 16:9 with a lens about 15% wider than the player's (so a portrait phone
+  gets a landscape photograph, not a sliver of its view), and a race's finish beacon or a
+  Place trial's first area is the subject: the camera stands a little back and above
+  the player and looks at it (from behind the player when the player stands on it). A
+  subject further than 48 blocks keeps the player's own view. The burst goes up over the
+  subject. Postcards taken before stay as they are.
+- The card is sized to what it holds (measured in a sizing pass), not to the screen, and
+  centred in the safe view; a race card shows the time large, a "New best" or "First time"
+  flag, the best and the rival line under it, with the trial's shelf emblem by its name.
 - Hold the same 16:9 picture area while the postcard develops and when the picture arrives.
   A capture failure leaves the result usable without a picture. Short wide screens put the
   picture beside the result. Portrait screens put it above. On a seat with less than 144

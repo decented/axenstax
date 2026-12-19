@@ -32,99 +32,25 @@
   "mobs_enabled": false,
   "arena": {
     "pad": { "from": [-2, -4], "to": [9, 4], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
-    "look": [3, 1, 0],
     "blocks": [
-      {
-        "at": [
-          2,
-          -1,
-          -2
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          2,
-          -1,
-          -1
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          2,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          2,
-          -1,
-          1
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          2,
-          -1,
-          2
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          2,
-          0,
-          -2
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          2,
-          0,
-          2
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          2,
-          1,
-          -2
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          2,
-          1,
-          2
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          2,
-          0,
-          0
-        ],
-        "block": "gate"
-      }
+      { "at": [2, -1, -2], "block": "cobblestone" },
+      { "at": [2, -1, -1], "block": "cobblestone" },
+      { "at": [2, -1, 0], "block": "cobblestone" },
+      { "at": [2, -1, 1], "block": "cobblestone" },
+      { "at": [2, -1, 2], "block": "cobblestone" },
+      { "at": [2, 0, -2], "block": "cobblestone" },
+      { "at": [2, 0, 2], "block": "cobblestone" },
+      { "at": [2, 1, -2], "block": "cobblestone" },
+      { "at": [2, 1, 2], "block": "cobblestone" },
+      { "at": [2, 2, -2], "block": "cobblestone" },
+      { "at": [2, 2, -1], "block": "cobblestone" },
+      { "at": [2, 2, 0], "block": "cobblestone" },
+      { "at": [2, 2, 1], "block": "cobblestone" },
+      { "at": [2, 2, 2], "block": "cobblestone" }
     ],
     "mobs": [
-      {
-        "at": [
-          5,
-          0,
-          0
-        ],
-        "mob": "brigand",
-        "count": 3
-      }
-    ]
+      { "at": [6, 0, 0], "mob": "brigand", "count": 3 }
+    ],
+    "look": [3, 1, 0]
   }
 }

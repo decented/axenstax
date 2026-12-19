@@ -38,10 +38,10 @@ fn game_harness_campfire_meal_completes_first_light_only_on_collection() {
     game.state.players[0].player.pos = spawn;
     game.state.apply_arena_setup(&arena);
     game.state.players[0].player.pos = near;
-    let pos = (x, y - 1, z - 2);
-    // This fire is set into the floor. A ray towards its lower half
-    // strikes the stone just in front of it. Aim at its exposed top.
-    let target = glam::vec3(x as f32 + 0.5, y as f32, z as f32 - 1.5);
+    // The fire stands on a hearth stone at arena cell [6, 0, 2], next to the
+    // player. Aim at its low body.
+    let pos = (x, y, z - 1);
+    let target = glam::vec3(x as f32 + 0.5, y as f32 + 0.25, z as f32 - 0.5);
     assert_eq!(
         game.state.world.get_block(pos.0, pos.1, pos.2),
         block::CAMPFIRE_UNLIT

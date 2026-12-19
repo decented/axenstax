@@ -45,7 +45,8 @@
       { "from": [8, 0, -8], "to": [18, 0, -8], "block": "oak_fence_post" },
       { "from": [8, 0, 2], "to": [18, 0, 2], "block": "oak_fence_post" },
       { "from": [8, 0, -7], "to": [8, 0, 1], "block": "oak_fence_post" },
-      { "from": [18, 0, -7], "to": [18, 0, 1], "block": "oak_fence_post" }
+      { "from": [18, 0, -7], "to": [18, 0, 1], "block": "oak_fence_post" },
+      { "from": [1, -1, -4], "to": [7, -1, -2], "block": "dirt" }
     ],
     "blocks": [
       { "at": [8, 0, -3], "block": "oak_fence_gate" },
@@ -58,6 +59,7 @@
       { "at": [14, 0, -2], "mob": "sheep", "count": 2 },
       { "at": [15, 0, -5], "mob": "pig", "count": 2 },
       { "at": [-5, 0, 3], "mob": "villager", "count": 4 }
-    ]
+    ],
+    "look": [9, 1, -3]
   }
 }

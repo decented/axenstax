@@ -72,40 +72,29 @@
   "mobs_enabled": false,
   "arena": {
     "pad": { "from": [-2, -2], "to": [6, 3], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
-    "look": [4, 1, 0],
     "blocks": [
-      {
-        "at": [
-          3,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          1
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          1
-        ],
-        "block": "cobblestone"
-      }
-    ]
+      { "at": [3, -1, 0], "block": "cobblestone" },
+      { "at": [4, -1, 0], "block": "cobblestone" },
+      { "at": [3, -1, 1], "block": "cobblestone" },
+      { "at": [4, -1, 1], "block": "cobblestone" },
+      { "at": [2, -1, -1], "block": "slate" },
+      { "at": [2, -1, 2], "block": "slate" },
+      { "at": [3, -1, -1], "block": "slate" },
+      { "at": [3, -1, 2], "block": "slate" },
+      { "at": [4, -1, -1], "block": "slate" },
+      { "at": [4, -1, 2], "block": "slate" },
+      { "at": [5, -1, -1], "block": "slate" },
+      { "at": [5, -1, 2], "block": "slate" },
+      { "at": [2, -1, 0], "block": "slate" },
+      { "at": [5, -1, 0], "block": "slate" },
+      { "at": [2, -1, 1], "block": "slate" },
+      { "at": [5, -1, 1], "block": "slate" },
+      { "at": [6, 0, -1], "block": "oak_log" },
+      { "at": [6, 1, -1], "block": "oak_log" },
+      { "at": [6, 0, 2], "block": "oak_log" },
+      { "at": [6, 1, 2], "block": "oak_log" },
+      { "at": [6, 0, 0], "block": "coal_ore" }
+    ],
+    "look": [4, 0, 0]
   }
 }
