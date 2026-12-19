@@ -13,7 +13,7 @@ fn only_player_one_is_offered_the_map_the_challenges_satoshi_and_the_commands() 
     assert_eq!(labels(PadMenu::Main, Offered::default()), ["Every item", "Swap hands", "Close"]);
     assert_eq!(
         labels(PadMenu::Main, FIRST),
-        ["Map", "Every item", "Swap hands", "Challenges", "Call Satoshi, or send him home", "Commands", "Close"]
+        ["Map", "Every item", "Swap hands", "Trials", "Call Satoshi, or send him home", "Commands", "Close"]
     );
     // A world with commands off, or someone else's world, offers none.
     assert!(!labels(PadMenu::Main, Offered { commands: false, ..FIRST }).contains(&"Commands"));

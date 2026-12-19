@@ -63,7 +63,7 @@ fn game_harness_a_controller_opens_the_map_the_challenges_and_a_command() {
     tap(&mut hg, 0, Button::East);
     assert!(!hg.state.map_screen.open && !hg.state.players[0].crafting_ui.open);
 
-    choose(&mut hg, 0, "Challenges");
+    choose(&mut hg, 0, "Trials");
     assert!(hg.state.challenge_board_open);
     shown(&mut hg);
     tap(&mut hg, 0, Button::DPadDown);

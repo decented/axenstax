@@ -1,6 +1,6 @@
 //! The controller's menu in play: View (Share or Create on PlayStation, minus on Switch) opens it, and it leads to
 //! what a keyboard has a key for and a controller has no button left for. Every seat has its own. The Map, the
-//! Challenges, Satoshi and the commands are player one's, as their keys are.
+//! Trials, Satoshi and the commands are player one's, as their keys are.
 //!
 //! It is drawn with [`crate::window_pad`], so the D-pad frames a row, A chooses it and B goes back. A controller has
 //! no keyboard, so a command is a whole line chosen from a short list, and it runs as the typed line would.
@@ -32,7 +32,7 @@ pub(crate) enum PadChoice {
 /// What this seat may be offered.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Offered {
-    /// Player one: the Map, the Challenges, Satoshi and the commands.
+    /// Player one: the Map, the Trials, Satoshi and the commands.
     pub first_seat: bool,
     pub map: bool,
     pub commands: bool,
@@ -62,7 +62,7 @@ pub(crate) fn rows(page: PadMenu, offered: Offered) -> Vec<(&'static str, PadCho
             rows.push(("Every item", PadChoice::Items));
             rows.push(("Swap hands", PadChoice::SwapHands));
             if offered.first_seat {
-                rows.push(("Challenges", PadChoice::Challenges));
+                rows.push(("Trials", PadChoice::Challenges));
                 rows.push(("Call Satoshi, or send him home", PadChoice::Satoshi));
                 if offered.commands {
                     rows.push(("Commands", PadChoice::Commands));
