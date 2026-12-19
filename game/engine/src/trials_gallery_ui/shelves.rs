@@ -6,6 +6,10 @@
 
 use super::*;
 
+/// How far past a card's own rect its paint can reach (the focus lift and
+/// ring): a card this close to the view is still painted.
+const PAINT_MARGIN: f32 = 24.0;
+
 /// One card's size on the shelves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CardSize {
@@ -174,9 +178,14 @@ pub(crate) fn draw_shelves(
                             ui.scroll_to_rect(want, None);
                             page_target = Some(want);
                         }
-                        paint_card(ui.painter(), rect, card, lift, icons, art.get(card.token).copied(), size);
-                        if still && is_focus {
-                            steady_focus(ui.painter(), rect, 12);
+                        // Only a card on screen is painted (its lift and focus ring
+                        // reach a little past it): the shelves hold every trial,
+                        // and an off-screen card's figures cost every frame.
+                        if ui.is_rect_visible(rect.expand(PAINT_MARGIN)) {
+                            paint_card(ui.painter(), rect, card, lift, icons, art.get(card.token).copied(), size);
+                            if still && is_focus {
+                                steady_focus(ui.painter(), rect, 12);
+                            }
                         }
                         resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                     }
@@ -184,7 +193,9 @@ pub(crate) fn draw_shelves(
                     for hint in &row.hints {
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(size.w, size.h), egui::Sense::hover());
                         let resp = ui.interact(rect, egui::Id::new(("trial_hint", hint.token)), egui::Sense::hover());
-                        paint_hint_card(ui.painter(), rect, hint, row.kind, resp.hovered(), icons, size);
+                        if ui.is_rect_visible(rect.expand(PAINT_MARGIN)) {
+                            paint_hint_card(ui.painter(), rect, hint, row.kind, resp.hovered(), icons, size);
+                        }
                     }
                     if !row.cards.is_empty() || !row.hints.is_empty() {
                         // Back from the last gap to the same narrow end as the start.

@@ -582,6 +582,36 @@ fn a_route_list_reads_ways_to_finish() {
     assert!(visible(&rig.out, "Pick a way:").is_none());
 }
 
+/// Only the cards on screen are painted: with every trial on the shelves, no
+/// card's title is drawn far outside the view it is clipped to (review 2, N10).
+#[test]
+fn only_the_cards_on_screen_are_painted() {
+    for screen in [desktop(1280.0, 800.0), PHONE] {
+        let mut rig = every(screen, screen.scale == 3.0);
+        rig.settle();
+        let titles: Vec<String> =
+            rig.gallery.built.as_ref().unwrap().iter().flat_map(|r| &r.cards).map(|c| c.title.clone()).collect();
+        fn walk(shape: &Shape, clip: Rect, titles: &[String], painted: &mut Vec<(Rect, Rect)>) {
+            match shape {
+                Shape::Text(t) if titles.iter().any(|x| *x == t.galley.text()) => {
+                    painted.push((t.galley.rect.translate(t.pos.to_vec2()), clip));
+                }
+                Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, clip, titles, painted)),
+                _ => {}
+            }
+        }
+        let mut painted = Vec::new();
+        for s in &rig.out.shapes {
+            walk(&s.shape, s.clip_rect, &titles, &mut painted);
+        }
+        assert!(!painted.is_empty(), "the cards in view are painted");
+        assert!(painted.len() < titles.len(), "{} of {} cards painted", painted.len(), titles.len());
+        for (rect, clip) in painted {
+            assert!(clip.expand(400.0).intersects(rect), "a card painted far off screen at {rect:?}, view {clip:?}");
+        }
+    }
+}
+
 /// Every whole, unclipped copy of `text`, top first.
 fn all_visible(out: &egui::FullOutput, text: &str) -> Vec<Rect> {
     fn walk(shape: &Shape, clip: Rect, text: &str, found: &mut Vec<Rect>) {
