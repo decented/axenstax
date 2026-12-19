@@ -41,6 +41,31 @@ pub fn seat_spawn(p0_pos: Vec3, index: usize) -> Vec3 {
     Vec3::new(p0_pos.x + 3.0 * (index as f32), p0_pos.y, p0_pos.z)
 }
 
+/// Where the `index`th seat of a relaunched couch stands once the trial's arena
+/// is laid (review 2, N7): beside Player 1 as a couch join places it when that
+/// cell `stands`, else the same distance behind, else the nearest cell round
+/// Player 1 that stands, never on a cell another seat in `taken` holds. An
+/// arena laid round Player 1 (Floor Is Lava's lava starts two cells along +X)
+/// can leave the couch's usual cells over a hazard. Falls back to
+/// [`seat_spawn`] when nothing near stands.
+pub fn seat_spawn_clear(p0_pos: Vec3, index: usize, taken: &[Vec3], stands: impl Fn(Vec3) -> bool) -> Vec3 {
+    let free = |p: Vec3| taken.iter().all(|t| (t.x - p.x).abs() >= 1.0 || (t.z - p.z).abs() >= 1.0);
+    let at = |dx: i32, dz: i32| Vec3::new(p0_pos.x + dx as f32, p0_pos.y, p0_pos.z + dz as f32);
+    let step = 3 * index as i32;
+    let ring = (1..=SEAT_SEARCH).flat_map(move |r| {
+        (-r..=r).flat_map(move |dx| (-r..=r).filter(move |dz| dx.abs().max(dz.abs()) == r).map(move |dz| (dx, dz)))
+    });
+    [(step, 0), (-step, 0)]
+        .into_iter()
+        .chain(ring)
+        .map(|(dx, dz)| at(dx, dz))
+        .find(|&p| free(p) && stands(p))
+        .unwrap_or_else(|| seat_spawn(p0_pos, index))
+}
+
+/// How far round Player 1 [`seat_spawn_clear`] looks, in cells.
+const SEAT_SEARCH: i32 = 12;
+
 /// The controller index a given player slot is bound to under the shared
 /// routing formula.
 ///
@@ -189,11 +214,54 @@ impl crate::GameState {
             self.seat_local_player(spawn);
         }
     }
+
+    /// After a relaunched trial's arena is laid round Player 1: stand every
+    /// re-seated player where the arena left ground, not over its lava or in its
+    /// walls ([`seat_spawn_clear`]).
+    pub(crate) fn settle_reseated_couch(&mut self) {
+        let Some(p0) = self.players.first().map(|p| p.player.pos) else { return };
+        let mut taken = vec![p0];
+        for i in 1..self.players.len() {
+            let at = seat_spawn_clear(p0, i, &taken, |p| crate::spawn_safety::can_stand_exactly(&self.world, &self.registry, p));
+            taken.push(at);
+            let seat = &mut self.players[i].player;
+            seat.pos = at;
+            seat.velocity = Vec3::ZERO;
+            seat.reset_fall();
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A relaunched couch on Floor Is Lava: the arena's lava starts two cells
+    /// along +X from Player 1, where the couch used to sit. Every seat stands
+    /// on ground the arena left, apart from the others (review 2, N7).
+    #[test]
+    fn a_reseated_couch_never_stands_over_the_arenas_lava() {
+        let def = crate::scenario::named_builtin_def("lava-floor").expect("Floor Is Lava");
+        let arena = def.arena.expect("its arena");
+        let p0 = Vec3::new(0.5, 80.0, 0.5);
+        let lava = |p: Vec3| {
+            let (x, z) = (p.x.floor() as i32, p.z.floor() as i32);
+            arena.fills.iter().filter(|f| f.block == "lava").any(|f| {
+                (f.from[0].min(f.to[0])..=f.from[0].max(f.to[0])).contains(&x)
+                    && (f.from[2].min(f.to[2])..=f.from[2].max(f.to[2])).contains(&z)
+            })
+        };
+        assert!((1..4).any(|i| lava(seat_spawn(p0, i))), "the couch's usual cells are over the lava");
+        let mut taken = vec![p0];
+        for i in 1..4 {
+            let at = seat_spawn_clear(p0, i, &taken, |p| !lava(p));
+            assert!(!lava(at), "seat {i} stands over the lava at {at:?}");
+            assert!(taken.iter().all(|t| t.distance(at) >= 1.0), "seat {i} stands on another seat");
+            taken.push(at);
+        }
+        // Where the usual cells stand, the couch sits as a join places it.
+        assert_eq!(seat_spawn_clear(p0, 2, &[p0], |_| true), seat_spawn(p0, 2));
+    }
 
     fn press(connected: bool, a: bool) -> impl Fn(usize) -> Option<(bool, bool)> {
         move |_idx| Some((connected, a))

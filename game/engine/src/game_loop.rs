@@ -7704,9 +7704,13 @@ impl super::GameState {
                     player.face_workshop_mannequin();
                 }
                 // A relaunch sits its couch again before the kit goes round.
-                if let Some(carried) = self.relaunch_seats.take() {
-                    self.reseat_relaunch(carried);
-                }
+                let reseated = match self.relaunch_seats.take() {
+                    Some(carried) => {
+                        self.reseat_relaunch(carried);
+                        true
+                    }
+                    None => false,
+                };
                 // "Play again": every launch path (gallery, island, J board, Next,
                 // Try again, Home) lands here once it has really started.
                 self.note_trial_started(&launch.def);
@@ -7716,6 +7720,10 @@ impl super::GameState {
                 self.scenario_fresh_arena = true;
                 if let Some(a) = &arena {
                     self.apply_arena_setup(a);
+                    // The arena is laid round Player 1: stand the couch on its ground.
+                    if reseated {
+                        self.settle_reseated_couch();
+                    }
                     for seat in &mut self.players {
                         crate::arena_build::face_look(a, seat);
                     }

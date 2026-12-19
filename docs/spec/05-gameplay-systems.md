@@ -4106,6 +4106,9 @@ below the edge of a phone once a postcard or the recovery flower appeared.
     controller and the local seat count (`local_join::RelaunchSeats`, set by `hop_to_arena`,
     read by the lobby frame that fires the launch instead of a fresh press, then by the new
     world's first play tick, which sits the couch again before the kit goes round; review #9).
+    Once the arena is laid round Player 1, each re-seated player stands on the nearest cell
+    that holds them (`local_join::seat_spawn_clear`: beside Player 1 as a couch join places
+    it, else behind, else round them), never over the arena's lava (review 2, N7).
   - **The launch** (`MenuAction::PlayScenario`): a fresh arena's old folder is deleted and its
     meta written through `world_exit::prepare_fresh_arena`; if either fails nothing is armed,
     `pending_scenario_launch` is cleared and the lobby shows `ARENA_SETUP_FAILED` (review #8).
