@@ -141,7 +141,7 @@ fn standing(painter: &Painter, f: &Fit, pos: [i32; 3], w: f32, h: f32, tex: Text
 /// Paint one block (or one extra) in place. Every texture it needs is in
 /// `icons` (checked by the caller).
 fn paint_cube(painter: &Painter, f: &Fit, c: &Cube, icons: &[TextureId]) {
-    let Some(tex) = (|layer: u32| icons.get(layer as usize).copied())(c.side) else { return };
+    let Some(tex) = icons.get(c.side as usize).copied() else { return };
     let top_tex = icons.get(c.top as usize).copied().unwrap_or(tex);
     match c.shape {
         CubeShape::Cube | CubeShape::Fluid => {

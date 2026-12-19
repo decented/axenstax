@@ -32,7 +32,8 @@ pub const MAX_EXTRAS: usize = 10;
 #[serde(deny_unknown_fields)]
 pub struct SceneDef {
     /// What the picture is of: a mob, item or block name in this scene. The
-    /// card's test holds it to a size a child can read.
+    /// card's test holds it to a size a child can read (only the tests read it).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub subject: String,
     /// The scene's blocks (island-sized). `None`: the trial's own `card_art`.
     #[serde(default)]
@@ -427,6 +428,7 @@ pub fn cubes_for(token: &str, card_art: Option<&super::CardArtDef>) -> Option<Ve
 }
 
 /// Whether `c` is what `name` names (a mob, an item or a block of the scene).
+#[cfg(test)]
 pub fn names(c: &Cube, name: &str) -> bool {
     match c.shape {
         Shape::Figure(f) => match f.kind {
