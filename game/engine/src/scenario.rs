@@ -175,10 +175,6 @@ pub enum ChallengeEvent {
     TameMob,
     /// A Vendor purchase settled.
     VendorSale,
-    /// A Workshop reskin/reshape was published. Nothing fires it any more (the
-    /// public publish path was removed, Spec "Between Worlds" §1 item 3); the
-    /// variant stays so an old scenario file still parses.
-    WorkshopPublish,
     /// A Plot was claimed/anchored.
     ClaimPlot,
     /// A material entered the inventory — generalises `FirstSatori` to any id.
@@ -324,7 +320,6 @@ enum ChallengeEventWire {
     CookAtCampfire,
     TameMob,
     VendorSale,
-    WorkshopPublish,
     ClaimPlot,
     GainMaterial { material: MaterialId },
     KillMob,
@@ -394,7 +389,6 @@ impl ChallengeEvent {
             (CookAtCampfire, CookAtCampfire)
             | (TameMob, TameMob)
             | (VendorSale, VendorSale)
-            | (WorkshopPublish, WorkshopPublish)
             | (ClaimPlot, ClaimPlot)
             | (KillMob, KillMob)
             | (EatFood, EatFood)
@@ -1350,7 +1344,6 @@ pub fn event_task_label(event: &ChallengeEvent, count: u32) -> String {
         }
         ChallengeEvent::TameMob => "Tame an animal".to_string(),
         ChallengeEvent::VendorSale => "Trade something with the vendor".to_string(),
-        ChallengeEvent::WorkshopPublish => "Publish your Workshop design".to_string(),
         ChallengeEvent::ClaimPlot => "Claim a plot of land".to_string(),
         ChallengeEvent::GainMaterial { .. } => "Collect the special item".to_string(),
         ChallengeEvent::KillMob => {
@@ -3188,7 +3181,7 @@ mod tests {
             },
             Objective::Checklist {
                 items: vec![
-                    Objective::Action { event: ChallengeEvent::WorkshopPublish, count: 1 },
+                    Objective::Action { event: ChallengeEvent::TameMob, count: 1 },
                     Objective::Action { event: ChallengeEvent::VendorSale, count: 1 },
                 ],
             },

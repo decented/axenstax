@@ -85,7 +85,6 @@ fn event_variant_name(e: &ChallengeEvent) -> &'static str {
         ChallengeEvent::CookAtCampfire => "CookAtCampfire",
         ChallengeEvent::TameMob => "TameMob",
         ChallengeEvent::VendorSale => "VendorSale",
-        ChallengeEvent::WorkshopPublish => "WorkshopPublish",
         ChallengeEvent::ClaimPlot => "ClaimPlot",
         ChallengeEvent::GainMaterial { .. } => "GainMaterial",
         ChallengeEvent::KillMob => "KillMob",

@@ -162,7 +162,6 @@ mod scenario;
 mod showcase;
 mod showcase_ui;
 mod open_stash;
-mod gamestr;
 mod craft_ui;
 // C3a-1 — the inventory window's click rules, one pure model.
 mod window;

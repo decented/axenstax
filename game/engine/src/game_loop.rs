@@ -13477,11 +13477,8 @@ impl super::GameState {
                 }
                 let was_ended = scenario.is_ended();
                 scenario.tick();
-                // Leaderboard hook: on the not-ended -> ended edge, offer to
-                // publish the score to the gamestr board (opt-in, WASM-only;
-                // native is a no-op). Fires exactly once per scenario.
-                if crate::gamestr::should_offer_on_tick(was_ended, scenario.is_ended()) {
-                    crate::gamestr::offer_score(scenario.def(), scenario.score());
+                // On the not-ended -> ended edge, a blocking end card frees the cursor.
+                if !was_ended && scenario.is_ended() {
                     end_card_just_appeared = scenario.shows_blocking_end_card();
                 }
             }
