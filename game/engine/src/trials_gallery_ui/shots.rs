@@ -34,23 +34,33 @@ pub(crate) fn paint_card_art_alone(ctx: &egui::Context, card: &Card, icons: &[eg
             [12.0, 12.0, 0.0, 0.0],
             &card.art,
             rgb(card.row.color_rgb()),
-            card.row.glyph(),
+            card.row,
             icons,
             None,
         );
     });
 }
 
-/// One shelf's header, as the shelves draw it, with its glyph large beside it.
+/// One shelf's header, as the shelves draw it, with its emblem at 48, 32 and 24 points beside it.
 pub(crate) fn paint_shelf_header(ctx: &egui::Context, kind: crate::trials_gallery::RowKind) {
     egui::CentralPanel::default().frame(egui::Frame::new().fill(brand::DEEP_FRONTIER).inner_margin(12.0)).show(ctx, |ui| {
         let colour = rgb(kind.color_rgb());
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(kind.glyph()).size(56.0).color(colour));
+            for side in [48.0, 32.0, 24.0] {
+                emblem::show(ui, kind, side);
+                ui.add_space(6.0);
+            }
             ui.add_space(14.0);
-            ui.label(
-                egui::RichText::new(format!("{}  {}", kind.glyph(), kind.title())).size(20.0).strong().color(colour),
-            );
+            emblem::show(ui, kind, 24.0);
+            ui.label(egui::RichText::new(kind.title()).size(20.0).strong().color(colour));
         });
     });
+}
+
+/// The J board as it opens over a game, drawn on the page colour.
+#[allow(deprecated)]
+pub(crate) fn paint_board(ctx: &egui::Context, rows: &[crate::challenge_board_ui::ChallengeRow], active: Option<(&str, (u32, u32), u32)>) {
+    let keys = crate::keybindings::Bindings::default();
+    egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::from_rgb(92, 128, 84))).show(ctx, |_| {});
+    let _ = crate::challenge_board_ui::show_challenge_board(ctx, rows, active, &keys);
 }

@@ -226,7 +226,7 @@ fn shelf_tap_opens_only_the_card_and_the_brief_scrolls_without_moving_play() {
     rig.show("cook-three");
     let play = rig.rect("Play").center();
     let help = rig.rect("How it works").center();
-    rig.rect("Pick a way:");
+    rig.rect(hero::WAYS_HEADING);
     let start = pos2(rig.ctx.content_rect().center().x, play.y - 60.0);
     for _ in 0..4 {
         if visible(&rig.out, "Satoshi").is_some() {
@@ -411,7 +411,8 @@ fn desktop_keeps_full_art_and_enter_opens_before_it_plays() {
     rig.press(Key::ArrowRight);
     rig.press(Key::Enter);
     assert!(rig.actions.is_empty());
-    assert!(rig.rect("Quarry Run").top() > ui_safe_area::rect(&rig.ctx).top() + 320.0);
+    // The full picture keeps its own column; the words sit beside it.
+    assert!(rig.rect("Quarry Run").left() > ui_safe_area::rect(&rig.ctx).center().x - 20.0);
     rig.press(Key::Enter);
     rig.assert_played("mine");
 }
@@ -484,4 +485,235 @@ fn island_doorway_has_only_play_without_stealing_focus() {
         assert_eq!(starts, 1);
         assert!(frame(vec![key(Key::Enter, true)]).0);
     }
+}
+
+// ---------------------------------------------------------------------------
+// The art pass (review §3 M9, §7 S3 and S8, §8 S9)
+// ---------------------------------------------------------------------------
+
+fn desktop(w: f32, h: f32) -> Screen {
+    Screen { pixels: vec2(w, h), scale: 1.0, insets: [0.0; 4] }
+}
+
+/// A rig whose shelves hold every trial (as with "Show every trial" on).
+fn every(screen: Screen, touch: bool) -> Rig {
+    let mut rig = Rig::new(screen, touch);
+    rig.gallery.built = Some(crate::trials_gallery::build_rows_with(&fixture_bests("started"), true));
+    rig
+}
+
+fn card_of<'a>(rig: &'a Rig, token: &str) -> &'a Card {
+    rig.gallery.built.as_ref().unwrap().iter().flat_map(|r| &r.cards).find(|c| c.token == token).unwrap()
+}
+
+#[test]
+fn a_desktop_card_shows_picture_title_premise_and_play_without_scrolling() {
+    for screen in [desktop(1280.0, 800.0), desktop(1024.0, 768.0), desktop(1920.0, 1080.0), desktop(860.0, 700.0)] {
+        for token in ["generator", "onboarding", "cook-three", "craft", "wind-turbine"] {
+            let mut rig = every(screen, false);
+            rig.show(token);
+            let title = card_of(&rig, token).title.clone();
+            let premise = card_of(&rig, token).premise.clone();
+            let play = rig.rect("Play");
+            let help = rig.rect("How it works");
+            rig.rect(&title);
+            if screen.pixels.x > 900.0 {
+                rig.rect(&premise);
+            }
+            assert!((play.center().y - help.center().y).abs() < 2.0, "Play and How it works share the footer");
+            let id = rig.ctx.memory(|m| m.focused()).expect("Play has keyboard focus");
+            let button = rig.ctx.read_response(id).unwrap().interact_rect;
+            assert!(button.contains(play.center()) && (button.height() - 52.0).abs() < 0.5, "{button:?}");
+            assert!(ui_safe_area::rect(&rig.ctx).bottom() - button.bottom() <= 30.0, "Play sits at the foot");
+            // Scrolling the words leaves Play where it is.
+            let over = pos2(ui_safe_area::rect(&rig.ctx).center().x, play.top() - 120.0);
+            rig.frame(vec![Event::PointerMoved(over), Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -400.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: Default::default(),
+            }]);
+            rig.settle();
+            assert!(play.center().distance(rig.rect("Play").center()) < 1.0, "Play stays put");
+            assert!(rig.actions.is_empty(), "{token} at {:?}", screen.pixels);
+        }
+    }
+}
+
+#[test]
+fn the_wide_desktop_card_is_two_columns_no_wider_than_920() {
+    let mut rig = every(desktop(1920.0, 1080.0), false);
+    rig.show("generator");
+    let title = rig.rect("Power Plant");
+    let safe = ui_safe_area::rect(&rig.ctx);
+    // 920 points, centred: a 420-point picture, a 40-point gap, then the words.
+    assert!((title.left() - safe.center().x).abs() < 6.0, "{title:?} in {safe:?}");
+    assert!(title.top() < safe.top() + 120.0, "the title is at the top of its column");
+    let id = rig.ctx.memory(|m| m.focused()).expect("Play has keyboard focus");
+    let play = rig.ctx.read_response(id).unwrap().interact_rect;
+    assert!((play.left() - (safe.center().x - 460.0)).abs() < 6.0, "Play lines up with the picture: {play:?}");
+}
+
+#[test]
+fn a_route_list_reads_ways_to_finish() {
+    let mut rig = every(desktop(1280.0, 800.0), false);
+    rig.show("generator");
+    rig.rect(hero::WAYS_HEADING);
+    assert!(visible(&rig.out, "Pick a way:").is_none());
+}
+
+/// Every whole, unclipped copy of `text`, top first.
+fn all_visible(out: &egui::FullOutput, text: &str) -> Vec<Rect> {
+    fn walk(shape: &Shape, clip: Rect, text: &str, found: &mut Vec<Rect>) {
+        match shape {
+            Shape::Text(t) if t.galley.text() == text => {
+                let rect = t.galley.rect.translate(t.pos.to_vec2());
+                if clip.expand(1.0).contains_rect(rect) {
+                    found.push(rect);
+                }
+            }
+            Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, clip, text, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for s in &out.shapes {
+        walk(&s.shape, s.clip_rect, text, &mut found);
+    }
+    found.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    found
+}
+
+/// Tap the first shelf's chevron.
+fn tap_top(rig: &mut Rig, text: &str) {
+    let at = all_visible(&rig.out, text).first().copied().unwrap_or_else(|| panic!("no {text:?}")).center();
+    rig.finger(touch_events::tap(at));
+}
+
+fn row_titles(rig: &Rig, row: usize) -> Vec<String> {
+    rig.gallery.built.as_ref().unwrap()[row].cards.iter().map(|c| c.title.clone()).collect()
+}
+
+#[test]
+fn a_phone_shelf_shows_two_whole_cards_and_its_chevrons_page_along() {
+    let mut rig = every(PORTRAIT, true);
+    rig.settle();
+    rig.settle();
+    let titles = row_titles(&rig, 0);
+    assert!(titles.len() > 4);
+    let a = rig.rect(&titles[0]);
+    let b = rig.rect(&titles[1]);
+    assert!(visible(&rig.out, &titles[2]).is_none(), "the third card waits off the edge, not half shown");
+    let size = shelves::CardSize::for_width(ui_safe_area::rect(&rig.ctx).width() - 16.0);
+    assert!(size.w >= 120.0 && size.art_h >= 64.0, "{size:?}");
+    assert!(b.left() > a.right());
+    // The chevron pages on by two cards: the next two are whole, the first two gone.
+    tap_top(&mut rig, "\u{203A}");
+    rig.settle();
+    rig.rect(&titles[2]);
+    rig.rect(&titles[3]);
+    assert!(visible(&rig.out, &titles[0]).is_none() && visible(&rig.out, &titles[1]).is_none());
+    assert_eq!(rig.gallery.focus, (0, 2));
+    tap_top(&mut rig, "\u{2039}");
+    rig.settle();
+    rig.rect(&titles[0]);
+    rig.rect(&titles[1]);
+    assert!(rig.actions.is_empty() && rig.gallery.hero.is_none());
+}
+
+#[test]
+fn every_card_comes_fully_into_view_on_a_phone_and_a_tablet() {
+    for screen in [PORTRAIT, PHONE, TABLET] {
+        let mut rig = Rig::new(screen, true);
+        rig.settle();
+        let rows: Vec<Vec<String>> =
+            (0..rig.gallery.row_lens().len()).map(|r| row_titles(&rig, r)).collect();
+        for (r, titles) in rows.iter().enumerate() {
+            if titles.is_empty() {
+                continue;
+            }
+            for (c, title) in titles.iter().enumerate() {
+                rig.gallery.focus_card(r, c);
+                for _ in 0..40 {
+                    rig.frame(vec![]);
+                }
+                assert!(visible(&rig.out, title).is_some(), "{title:?} (row {r}, card {c}) at {:?}", screen.pixels);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_home_tile_has_six_equal_bands_and_crisp_emblems() {
+    for (size, min_strip, min_emblem) in [(vec2(358.0, 180.0), 56.0, 24.0), (vec2(492.0, 300.0), 120.0, 32.0)] {
+        let rect = Rect::from_min_size(Pos2::ZERO, size);
+        let bands = tile::band_rects(rect, 1.0);
+        assert_eq!(bands.len(), 6);
+        let inner = rect.shrink(12.0);
+        assert!((bands[5].right() - inner.right()).abs() < 0.01, "the last band ends at the inset");
+        for pair in bands.windows(2) {
+            assert!((pair[0].width() - pair[1].width()).abs() < 0.01);
+            assert!((pair[1].left() - pair[0].right() - 6.0).abs() < 0.01);
+        }
+        assert!(bands[0].height() >= min_strip, "{size:?}: {}", bands[0].height());
+        let side = tile::band_emblem_side(bands[0]);
+        assert!(side >= min_emblem && side <= bands[0].width(), "{size:?}: {side}");
+        assert!(side % 8.0 == 0.0, "{side} keeps whole pixels");
+    }
+}
+
+#[test]
+fn the_j_board_is_a_centred_panel_with_big_start_buttons() {
+    let bests = crate::trials_gallery::fixture_bests("several");
+    let rows: Vec<crate::challenge_board_ui::ChallengeRow> = crate::trials_gallery::board_rows(&bests, true)
+        .into_iter()
+        .map(|(name, display, _)| crate::challenge_board_ui::ChallengeRow { name, display })
+        .collect();
+    let keys = crate::keybindings::Bindings::default();
+    for screen in [desktop(1280.0, 800.0), desktop(390.0, 844.0), PHONE] {
+        let ctx = egui::Context::default();
+        crate::egui_integration::configure_style_for(&ctx, false);
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            ctx.begin_pass(screen.input(vec![]));
+            let _ = crate::challenge_board_ui::show_challenge_board(&ctx, &rows, None, &keys);
+            out = ctx.end_pass();
+        }
+        let safe = ui_safe_area::rect(&ctx);
+        let board = ctx.memory(|m| m.area_rect(egui::Id::new("challenge_board"))).expect("the board");
+        assert!(board.width() <= 520.0 + 1.0, "{board:?}");
+        assert!(safe.shrink(15.0).contains_rect(board), "{board:?} in {safe:?}");
+        assert!((board.center().x - safe.center().x).abs() < 2.0, "centred");
+        let first = visible(&out, &rows[0].display).expect("the first row's title");
+        assert!(board.contains_rect(first));
+        let start = visible(&out, "Start").expect("a Start button");
+        assert!(board.contains_rect(start));
+        let mut starts = 0;
+        // Every drawn Start control is at least 76 x 40.
+        fn forest(shape: &Shape, found: &mut Vec<Rect>) {
+            match shape {
+                Shape::Rect(r) if r.fill == brand::FOREST => found.push(r.rect),
+                Shape::Vec(v) => v.iter().for_each(|s| forest(s, found)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for shape in &out.shapes {
+            forest(&shape.shape, &mut found);
+        }
+        for r in found.into_iter().filter(|r| board.contains_rect(*r)) {
+            assert!(r.width() >= 76.0 - 0.5 && r.height() >= 40.0 - 0.5, "{r:?}");
+            starts += 1;
+        }
+        assert!(starts > 2, "Start buttons drawn: {starts}");
+    }
+}
+
+#[test]
+fn a_finished_card_keeps_its_cover_with_a_small_postcard_inset() {
+    let art = Rect::from_min_size(pos2(10.0, 10.0), vec2(CARD_W, ART_H));
+    let inset = postcard_inset_rect(art);
+    assert_eq!(inset.size(), vec2(54.0, 32.0));
+    assert!(art.shrink(4.0).contains_rect(inset));
+    assert!(inset.center().x < art.center().x && inset.center().y > art.center().y, "bottom left, clear of the done mark");
 }

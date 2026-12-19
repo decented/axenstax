@@ -60,7 +60,11 @@ fn new_renderer(w: u32, h: u32) -> Renderer {
     let textures = crate::texture_gen::generate_textures();
     let mut r = pollster::block_on(Renderer::new_headless(w, h, &textures));
     r.egui.upload_block_textures(&r.device, &r.queue, &textures, 16);
-    r.egui.ctx.global_style_mut(|s| s.animation_time = 0.0);
+    r.egui.ctx.global_style_mut(|s| {
+        s.animation_time = 0.0;
+        // A scroll lands in the next frame, so a "-bottom" picture shows the bottom.
+        s.scroll_animation = egui::style::ScrollAnimation::none();
+    });
     r
 }
 
@@ -148,6 +152,24 @@ fn gallery_part(out: &str) {
         menu_png(&mut rp, &format!("{dp}/hero-{token}.png"), &mut menu, 3);
     }
 
+    // The J board as it opens (lobby-side, so it is shot with the gallery).
+    for (name, (w, h)) in [("desktop", DESKTOP), ("phone", PHONE)] {
+        let rows = crate::challenge_board_ui::board_rows(&bests);
+        let mut r = new_renderer(w, h);
+        let path = format!("{}/board-{name}.png", sub(out, "board"));
+        for _ in 0..3 {
+            r.render_menu_to_png(&path, |ctx| crate::trials_gallery_ui::shots::paint_board(ctx, &rows, None));
+        }
+        let running = rows.get(2).map(|row| row.display.clone()).unwrap_or_default();
+        let path = format!("{}/board-{name}-running.png", sub(out, "board"));
+        for _ in 0..3 {
+            r.render_menu_to_png(&path, |ctx| {
+                crate::trials_gallery_ui::shots::paint_board(ctx, &rows, Some((running.as_str(), (1, 3), 42)))
+            });
+        }
+        eprintln!("LOOKSHOT {path}");
+    }
+
     // The home page, and its Trials tile with and without "Play again".
     let dt = sub(out, "home");
     for (name, (w, h)) in [("desktop", DESKTOP), ("phone", PHONE)] {
@@ -159,7 +181,7 @@ fn gallery_part(out: &str) {
     let again = crate::trials_gallery::title_of_token("kill").expect("a title");
     for (name, (w, h), size) in [
         ("desktop", (520u32, 330u32), egui::vec2(492.0, 300.0)),
-        ("phone", (390, 200), egui::vec2(358.0, 150.0)),
+        ("phone", (390, 210), egui::vec2(358.0, 180.0)),
     ] {
         let mut r = new_renderer(w, h);
         for (label, again) in [("fresh", None), ("play-again", Some(again.as_str()))] {
