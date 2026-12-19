@@ -53,6 +53,10 @@ fn game_harness_a_race_away_from_its_arena_is_practice() {
     assert!(!card.is_best);
     assert!(card.headline.contains(crate::trials::PRACTICE_LINE), "{}", card.headline);
     assert_eq!(hg.state.trial_bests.best("sprint"), Some(&kept), "a faster practice time is not a best");
+    assert!(
+        matches!(hg.state.postcard, crate::postcard_flow::PostcardFlow::Idle),
+        "a practice run takes no postcard for the race's album page"
+    );
 }
 
 /// Try Again after the start column streamed out (a long course): the start is

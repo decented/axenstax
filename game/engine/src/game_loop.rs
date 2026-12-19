@@ -7844,8 +7844,12 @@ impl super::GameState {
                         is_best: improved,
                     });
                     self.release_cursor();
-                    // The postcard moment (a burst, then the picture).
-                    if let Some(token) = crate::postcard::token_for_race(&at.id) {
+                    // The postcard moment (a burst, then the picture): on the
+                    // race's own arena only, so a practice run never puts a
+                    // picture of somewhere else on the race's album page.
+                    if at.canonical
+                        && let Some(token) = crate::postcard::token_for_race(&at.id)
+                    {
                         self.begin_postcard(token);
                     }
                 }

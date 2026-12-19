@@ -3912,7 +3912,8 @@ through the real game: `test_game_harness/tests/place_trials.rs`.
   again and a repeat `/trial` lay the same cells, never a second tier: the marks are never read as
   ground (`race_marks::is_mark`; a paper lantern and a banner are solid cubes) and the finish is
   read down through its own lanterns (`race_marks::finish_ground`), so a practice beacon in a
-  player's own world never grows (review 2, N1). The
+  player's own world never grows (review 2, N1). Only a run on the race's own arena takes a
+  postcard; a practice run takes none (N6). The
   runner opens looking a little down (`race_marks::START_PITCH`). The line sits four cells ahead,
   or on the nearest level row of 3, 5, 6 or 2 (`AHEAD_TRIES`), so it never breaks over a step. The
   marks are dressing and change no course; course 3 moved the Cross Country start to `[3, -8]` and
