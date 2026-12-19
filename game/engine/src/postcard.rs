@@ -267,16 +267,25 @@ pub const WEB_QUOTA_BYTES: usize = 5_000_000;
 #[cfg_attr(not(test), allow(dead_code))]
 pub const WEB_BYTES_PER_CHAR: usize = 2;
 
-/// The longest stored value one postcard may take, in characters. With one
-/// postcard per trial this keeps every trial's card under half the quota.
+/// How many trials the web budget is planned for: the 51 of today with room
+/// to grow. Past this, re-plan the budget (a test holds it).
+#[cfg_attr(not(test), allow(dead_code))]
+pub const WEB_PLANNED_TRIALS: usize = 60;
+
+/// The longest stored value one postcard may take, in characters. One
+/// postcard per trial, [`WEB_PLANNED_TRIALS`] of them at this size with their
+/// keys, take under half the quota (60 x 20,050 characters x 2 bytes is about
+/// 2.4 MB of 5 MB), leaving the rest for the trials store and the game's
+/// other keys. A real gameplay picture lands at 160 x 90 within it.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub const WEB_MAX_VALUE_CHARS: usize = 24_000;
+pub const WEB_MAX_VALUE_CHARS: usize = 20_000;
 
 /// The sizes the web tries, largest first, and the bits per channel kept at
-/// each: the first encoding that fits [`WEB_MAX_VALUE_CHARS`] is stored.
+/// each: the first encoding that fits [`WEB_MAX_VALUE_CHARS`] is stored. The
+/// 4-bit 160 x 90 step keeps a busy scene at that size before the last resort.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub const WEB_LADDER: [(u32, u32, u8); 4] =
-    [(192, 108, 8), (192, 108, 5), (160, 90, 5), (128, 72, 4)];
+pub const WEB_LADDER: [(u32, u32, u8); 5] =
+    [(192, 108, 8), (192, 108, 5), (160, 90, 5), (160, 90, 4), (128, 72, 4)];
 
 /// The localStorage key prefix (one key per trial).
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -745,13 +754,19 @@ mod tests {
     #[test]
     fn the_web_budget_keeps_every_trial_well_inside_the_quota() {
         let trials = TRIAL_ORDER.len();
-        let longest_key = TRIAL_ORDER.iter().map(|(_, r)| token_of(*r).len()).max().unwrap()
+        assert!(
+            trials <= WEB_PLANNED_TRIALS,
+            "the budget is planned for up to {WEB_PLANNED_TRIALS} trials ({trials} now): re-plan it past that"
+        );
+        // A key for a token up to 32 characters (today's longest is 16): the
+        // planned trials to come may have longer names.
+        let longest_key = TRIAL_ORDER.iter().map(|(_, r)| token_of(*r).len()).max().unwrap().max(32)
             + WEB_KEY_PREFIX.len();
-        let worst = trials * (WEB_MAX_VALUE_CHARS + longest_key) * WEB_BYTES_PER_CHAR;
-        assert!(trials <= 45, "the budget is planned for up to 45 trials ({trials} now): re-plan it past that");
-        let at_45 = 45 * (WEB_MAX_VALUE_CHARS + longest_key) * WEB_BYTES_PER_CHAR;
-        assert!(at_45 * 2 <= WEB_QUOTA_BYTES, "45 postcards take {at_45} bytes: over half the quota");
-        assert!(worst * 2 <= WEB_QUOTA_BYTES + WEB_QUOTA_BYTES / 10, "{trials} postcards take {worst} bytes");
+        let planned = WEB_PLANNED_TRIALS * (WEB_MAX_VALUE_CHARS + longest_key) * WEB_BYTES_PER_CHAR;
+        assert!(
+            planned * 2 <= WEB_QUOTA_BYTES,
+            "{WEB_PLANNED_TRIALS} postcards take {planned} bytes: over half the quota"
+        );
         // The ladder runs largest first and ends small.
         assert!(WEB_LADDER.windows(2).all(|w| w[0].0 * w[0].1 >= w[1].0 * w[1].1));
     }
