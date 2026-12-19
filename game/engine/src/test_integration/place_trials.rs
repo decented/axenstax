@@ -80,7 +80,7 @@ impl Rig {
         let mut ecs = hecs::World::new();
         let mut water = WaterSystem::new();
         let mut lava = crate::lava::LavaSystem::new();
-        crate::arena_build::build_arena(&mut world, &mut water, &mut lava, &mut ecs, ORIGIN, &arena);
+        crate::arena_build::build_arena(&mut world, &mut water, &mut lava, &mut ecs, &crate::block::BlockRegistry::new(), ORIGIN, &arena);
         let mut bloom = BloomField::new();
         bloom.set_time_scale(place_trial::effective_bloom_time_scale(Some(def.tuning.bloom_time_scale), true));
         let mut scn = ScenarioState::new(def.clone());
@@ -476,7 +476,7 @@ impl HearthRig {
         let mut ecs = hecs::World::new();
         let mut water = WaterSystem::new();
         let mut lava = crate::lava::LavaSystem::new();
-        crate::arena_build::build_arena(&mut world, &mut water, &mut lava, &mut ecs, ORIGIN, def.arena.as_ref().unwrap());
+        crate::arena_build::build_arena(&mut world, &mut water, &mut lava, &mut ecs, &crate::block::BlockRegistry::new(), ORIGIN, def.arena.as_ref().unwrap());
         let steps = steps.unwrap_or_else(|| place_trial::turn::effective_place_steps(Some(def.tuning.place_steps), true));
         let scn = ScenarioState::new(def.clone());
         Self { def, world, bg, ecs, registry: BlockRegistry::new(), scn, ticks: 0, steps }
