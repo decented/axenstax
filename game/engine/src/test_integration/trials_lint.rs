@@ -1624,7 +1624,18 @@ fn check_every_arena_trial_names_its_ground_bites_on_an_arena_with_no_ground() {
     assert!(err.contains("seeded") && err.contains("pad"), "{err}");
     def.arena.as_mut().unwrap().pad =
         Some(crate::scenario::ArenaPad { from: [-3, -3], to: [3, 3], floor: "grass".into(), under: "dirt".into(), clear: 8, blend: 3 });
-    check_every_arena_trial_names_its_ground(&[("seeded", def)]).expect("a fixed seed and a pad name its ground");
+    check_every_arena_trial_names_its_ground(&[("seeded", def.clone())]).expect("a fixed seed and a pad name its ground");
+    // A small pad far from the spawn: under the column cap, but over its reach.
+    def.arena.as_mut().unwrap().pad = Some(crate::scenario::ArenaPad {
+        from: [10_000, 10_000],
+        to: [10_002, 10_002],
+        floor: "grass".into(),
+        under: "dirt".into(),
+        clear: 8,
+        blend: 3,
+    });
+    let err = check_every_arena_trial_names_its_ground(&[("far", def)]).expect_err("a far-off pad must be rejected");
+    assert!(err.contains("far") && err.contains("reaches"), "{err}");
 }
 
 // ─────────────────────────────────────────────────────────────────────────

@@ -64,6 +64,16 @@ pub(super) fn check_pad(token: &str, def: &ScenarioDef, arena: &ArenaSetup) -> R
             "{token}: a dressed arena needs a pinned `arena_seed`, so its spot is the one that was checked ({fix})."
         ));
     }
+    if !pad.within_limits() {
+        return Err(format!(
+            "{token}: the pad {:?}..{:?} (with its blend ring) reaches more than {} cells from the spawn, or covers \
+             more than {} columns: keep it round the spawn ({fix}).",
+            pad.from,
+            pad.to,
+            crate::scenario::MAX_PAD_REACH,
+            crate::scenario::MAX_PAD_COLUMNS
+        ));
+    }
     if pad.columns() > crate::scenario::MAX_PAD_COLUMNS
         || !(2..=crate::scenario::MAX_PAD_CLEAR).contains(&pad.clear)
         || !(0..=crate::scenario::MAX_PAD_BLEND).contains(&pad.blend)

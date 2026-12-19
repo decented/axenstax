@@ -30,7 +30,9 @@ pub(crate) mod stand_on;
 mod arena_pad;
 mod power_events;
 pub use power_events::power_challenge_events;
-pub use arena_pad::{ArenaPad, MAX_PAD_COLUMNS, MAX_PAD_FILL_DEPTH};
+pub use arena_pad::{ArenaPad, MAX_PAD_FILL_DEPTH};
+#[cfg(test)]
+pub use arena_pad::{MAX_PAD_COLUMNS, MAX_PAD_REACH};
 #[cfg(test)]
 pub(crate) use arena_pad::{MAX_PAD_BLEND, MAX_PAD_CLEAR};
 pub(crate) use touch::{face_touch_focus, trial_satoshi_touch, trial_satoshi_touch_for_display};
