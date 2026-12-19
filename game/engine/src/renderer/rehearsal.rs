@@ -27,4 +27,11 @@ impl Renderer {
             .expect("GPU completion");
         submitted.elapsed()
     }
+
+    /// One complete frame, world and the HUD the last game frame built, written to `path`
+    /// (the Trials look inventory's in-trial pictures).
+    pub(crate) fn render_retained_view_to_png(&mut self, path: &str) {
+        let _ = self.rehearse_frame();
+        self.save_color_target_png(path);
+    }
 }

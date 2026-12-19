@@ -16,7 +16,7 @@ use crate::graphics_settings::{GraphicsPreset, GraphicsSettings};
 
 
 /// Frames until the streamer stops adding meshes.
-fn stream_in(hg: &mut HeadlessGame) {
+pub(super) fn stream_in(hg: &mut HeadlessGame) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
     let (mut last, mut still) = (usize::MAX, 0);
     while still < 4 {
@@ -34,7 +34,7 @@ fn stream_in(hg: &mut HeadlessGame) {
 
 /// Launch `def` as the gallery's Play does and wait for the trial (its arena,
 /// or its race) to be in place.
-fn launch(hg: &mut HeadlessGame, def: crate::scenario::ScenarioDef) {
+pub(super) fn launch(hg: &mut HeadlessGame, def: crate::scenario::ScenarioDef) {
     let has_arena = def.arena.is_some();
     let race = def.trial_race.is_some();
     hg.state.arena_spawn = None;

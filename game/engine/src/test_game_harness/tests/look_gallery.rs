@@ -21,13 +21,13 @@ const FLOOR_Y: i32 = 200;
 const PER_PAGE: usize = 64;
 const COLS: i32 = 16;
 
-fn aim(eye: Vec3, target: Vec3) -> (f32, f32) {
+pub(super) fn aim(eye: Vec3, target: Vec3) -> (f32, f32) {
     let d = (target - eye).normalize();
     ((-d.x).atan2(-d.z), d.y.clamp(-1.0, 1.0).asin())
 }
 
 /// Set a cell without block updates, keeping a record for one relight.
-fn put(hg: &mut HeadlessGame, changes: &mut Vec<((i32, i32, i32), BlockId, BlockId)>, p: (i32, i32, i32), id: BlockId, m: u8) {
+pub(super) fn put(hg: &mut HeadlessGame, changes: &mut Vec<((i32, i32, i32), BlockId, BlockId)>, p: (i32, i32, i32), id: BlockId, m: u8) {
     let prev = hg.state.world.get_block(p.0, p.1, p.2);
     hg.state.world.set_block(p.0, p.1, p.2, id);
     if m != 0 {
@@ -39,7 +39,7 @@ fn put(hg: &mut HeadlessGame, changes: &mut Vec<((i32, i32, i32), BlockId, Block
 }
 
 /// Relight what `changes` touched and rebuild the meshes round it.
-fn relight(hg: &mut HeadlessGame, changes: &[((i32, i32, i32), BlockId, BlockId)], lo: (i32, i32, i32), hi: (i32, i32, i32)) {
+pub(super) fn relight(hg: &mut HeadlessGame, changes: &[((i32, i32, i32), BlockId, BlockId)], lo: (i32, i32, i32), hi: (i32, i32, i32)) {
     crate::lighting::relight_stamped(&mut hg.state.world, &hg.state.registry, changes);
     let cs = crate::chunk::CHUNK_SIZE as i32;
     let mut x = lo.0 - cs;
@@ -59,7 +59,7 @@ fn relight(hg: &mut HeadlessGame, changes: &[((i32, i32, i32), BlockId, BlockId)
 
 /// Stand over `p` until the streamer has loaded the columns round it, so the
 /// generator never lays a column over what the gallery builds there.
-fn visit(hg: &mut HeadlessGame, p: Vec3) {
+pub(super) fn visit(hg: &mut HeadlessGame, p: Vec3) {
     let eye = Vec3::new(p.x, FLOOR_Y as f32 + 12.0, p.z - 14.0);
     let (yaw, pitch) = aim(eye, Vec3::new(p.x, FLOOR_Y as f32, p.z));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
@@ -76,7 +76,7 @@ fn visit(hg: &mut HeadlessGame, p: Vec3) {
 }
 
 /// Clear a box to air and lay a stone floor under it.
-fn floor(hg: &mut HeadlessGame, x0: i32, z0: i32, w: i32, d: i32, changes: &mut Vec<((i32, i32, i32), BlockId, BlockId)>) {
+pub(super) fn floor(hg: &mut HeadlessGame, x0: i32, z0: i32, w: i32, d: i32, changes: &mut Vec<((i32, i32, i32), BlockId, BlockId)>) {
     for x in x0..x0 + w {
         for z in z0..z0 + d {
             put(hg, changes, (x, FLOOR_Y, z), block::STONE, 0);
@@ -87,7 +87,7 @@ fn floor(hg: &mut HeadlessGame, x0: i32, z0: i32, w: i32, d: i32, changes: &mut 
     }
 }
 
-fn shoot_at(hg: &mut HeadlessGame, path: &str, eye: Vec3, target: Vec3) {
+pub(super) fn shoot_at(hg: &mut HeadlessGame, path: &str, eye: Vec3, target: Vec3) {
     set_time(hg, NOON);
     let (yaw, pitch) = aim(eye, target);
     pose_eye(hg, eye.to_array(), yaw, pitch);
@@ -112,7 +112,7 @@ fn is_crop_stage(name: &str) -> bool {
 
 /// Place block `id` in its cell as it would stand: plants on soil, a door with its
 /// top half, fluids walled in glass so they cannot run across the floor.
-fn place_shown(hg: &mut HeadlessGame, changes: &mut Vec<((i32, i32, i32), BlockId, BlockId)>, (x, y, z): (i32, i32, i32), id: BlockId) {
+pub(super) fn place_shown(hg: &mut HeadlessGame, changes: &mut Vec<((i32, i32, i32), BlockId, BlockId)>, (x, y, z): (i32, i32, i32), id: BlockId) {
     let reg = &hg.state.registry;
     let name = reg.get(id).name;
     let class = crate::mesh::render_class(id, reg);
