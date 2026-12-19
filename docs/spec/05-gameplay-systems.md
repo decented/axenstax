@@ -3428,7 +3428,7 @@ craft filter), `trials_unlock.rs` (unlock by doing), `trials.rs` (`TRIAL_ORDER`,
 
 ### 8b.1 The list
 
-44 challenges (onboarding + 43 `explorer-*.json`), plus the three ghost Races.
+48 challenges (onboarding + 47 `explorer-*.json`), plus the three ghost Races.
 `TRIAL_ORDER` is the single order:
 
 1. **Front shelf** — the first `FRONT_SHELF_LEN` (10) entries, visible from the
@@ -3685,9 +3685,10 @@ restoration).
 - **Unlock** `{ on: [PlaceWentGrey], after: ["generator"] }`: `on` and `after`
   were already either-or (`trials_unlock::rule_met` is `after || on`), so no
   any-of form was needed. A pin test records it.
-- **End card**: a four-petal flower (life, ideas, people, time) sized by each
+- **End card**: a flower of the two working petals (life and people; ideas and
+  time are not built and not drawn, Trials session decision D3) sized by each
   term's share of the recovery (a Shapley split of the rise in target, so the
-  shares add to one), ideas and time drawn closed, one sentence ("mostly
+  shares add to one), one sentence ("mostly
   through life" / "mostly through people together" / "through life and people
   together" when the two shares are within 25 points), and Satoshi's end line.
   `TrialBests::ways_done` records "life" and/or "people". The gallery card
@@ -3701,6 +3702,60 @@ restoration).
 - Not built: before/after pictures on the end card (D15: `world_picture.rs`
   cannot render from a fixed camera without a window and a GPU), and a fifth
   Trials-island wedge (a Bloom trial stands in the Tend wedge).
+
+#### 8b.3b The rest of the Bloom shelf (Trials audit P2-3, P2-4; 2026-12-19)
+
+Four more Bloom trials, each built on the Grey Quarry's machinery (arena, grey
+start, tempo, the two-petal flower). Every one names `"grey-quarry"` in its
+`unlock.after`, so none appears before the Quarry is done unless "Show every
+trial" is on. The Quarry is the gate of its shelf: `trials_unlock::next_hints_in`
+nudges a locked trial with an `on` clause from the start when every other trial
+on its shelf needs it done (`needs`, through `after` chains); it was the "only
+trial on its shelf" rule. Scripted plays: `test_integration/place_trials.rs`;
+through the real game: `test_game_harness/tests/place_trials.rs`.
+
+- **First Hearth** (`first-hearth`, Tier 3): `Sequence [CraftItem hearth,
+  FoundPlace, PlaceCamp]` on a flat Sprint world. `ScenarioTuning.world_pace`
+  (`place_trial::turn::TrialPace`) is written into the fresh arena's meta by the
+  launch's named path `place_trial::turn::set_trial_world_pace` (listed in
+  `pace_lint::ALLOWED`; still no command writes a pace, and a Creative trial
+  gets 0). `ScenarioTuning.place_steps` (default 1, at most 20) runs the Places
+  step that many times on each Places tick in a fresh arena only
+  (`effective_place_steps`; the standalone path's loop in `game_loop.rs`;
+  `--solo-hosted`'s lent step does not read it). First Hearth uses 12: three
+  kinds of penned animal (+3 Food), a kitchen (+2) and a Feast (+2) make a Camp
+  about a minute after they are in place. `ChallengeEvent::FoundPlace` is fired
+  by the local placement arm after `places_edit::apply`, only for
+  `Placement::Found` that now stands (`place_trial::turn::founded`); a restore,
+  a village's hearth and a joiner's Hearth fire nothing. `ChallengeEvent::
+  PlaceCamp` is fired once per run (`PlaceTrack::camp_told`) on the first Places
+  tick a standing Place here is Camp or above. Copy keeps the hard lines: the
+  turn is the place's, no number or rank, never "safe".
+- **After the Raid** (`after-the-raid`, after the Quarry and Raiders at the
+  Gate): a grey village of trampled earth, ash gravel, broken cobblestone
+  houses, a well and five villagers. `Place` over 24 x 24 at 0.55, tempo 12.
+  Replanting carries it through life; a Feast with the five villagers carries
+  it through people.
+- **The Blight** (`the-blight`): a 20 x 20 field of wheat on tilled soil with a
+  water row (380 crops, a monoculture in every chunk alignment).
+  `ScenarioTuning.blight` lets blight run in this fresh arena only
+  (`GameState::trial_lets_blight_run`, read where `machine_client` writes
+  `World::trial_running`). `Sequence [Place farm 0.55, HarvestCrop]`. Left
+  alone the field blights and never comes alive; mixed rows, hedges and trees
+  bring it through.
+- **Seed the Island** (`seed-the-island`): a sand island with a soil heart in a
+  water moat, a plank bridge to a shore with sheep, chickens and rabbits.
+  `Place` over the island at 0.55. Lots of one crop falls short; many kinds
+  bring it to life. (The vision's timed `PlaceVariety` score is not built: no
+  number on a Bloom card.)
+- **Not built**, each needing a system rather than a trial: **The Pond**
+  (a pond fish stock that NPC fishers draw down, a `PondStock` measure and
+  Site Board rules that change the fishers' take: none of it exists); **The
+  Abundance Trap** (villager wants that shift with supply; vendor prices are
+  set by their owner). **The Feast** and **Commons Claim** as Place trials are
+  skipped: The Long Table and Common Ground already cover the act, the Grey
+  Quarry and After the Raid already finish through a Feast, and Commons Claim's
+  "more than one builder" needs a second player.
 
 ### 8b.4 Arena and label rules learned in the reshape
 
@@ -6441,7 +6496,7 @@ Seasons, patina, ruins, Plans moving between worlds and further act-two trials a
 ### 16.13 Places and the turn (Tier 3 S1 to S5, S8a) and Open Plans (S6a, S6b-1, S6b-2)
 
 Modules `places/`, `places_phase.rs`, `places_reads.rs`, `places_save.rs`, `places_edit.rs`, `places_wire.rs`, `places_client.rs`, `places_fed.rs`, `places_edge.rs`, `hearth_wire.rs`, `hearth_ui.rs`, `hearth_game.rs`, `hosted_server/hearth_view.rs`. Source of truth: `docs/superpowers/specs/2026-11-15-living-world-tier3-the-turn.md` (T).
-- **Pace.** `WorldMeta.pace`, set when a world is made and never changed: 1 Sprint, 2 Steady (the default), 3 Saga; 0, no turn, for every older world and for Creative, flat, Workshop and trial worlds. No command writes it. It reaches a joiner in `WorldRules.pace` (protocol 102). T §2.
+- **Pace.** `WorldMeta.pace`, set when a world is made and never changed: 1 Sprint, 2 Steady (the default), 3 Saga; 0, no turn, for every older world and for Creative, flat, Workshop and trial worlds, except a trial that names one in `ScenarioTuning.world_pace` (First Hearth, Sprint, written at its fresh arena's creation by `place_trial::turn::set_trial_world_pace`; §8b.3b). No command writes it. It reaches a joiner in `WorldRules.pace` (protocol 102). T §2.
 - **The Hearth.** Block 381, 8 cobblestone round 1 campfire, hand-placed. In a world with a pace, placing one restores a removed Place, becomes a village's hearth, or founds a Place over the 9 x 9 chunk columns round it (all heights), judged in that order by one authority function, `places_edit::judge`. A refusal reads "This land is claimed.", "This place has a hearth." or "This world can't hold another place."; a joiner with no verified key is told "Sign in to found a place.". Breaking the Hearth a standing Place names is for its founder (or a member of 3 lived days) while the place is Wild or Camp; others get "Only people of this place can change that.", "Not yet. New people of a place wait three days." or "This hearth belongs to the place now.". The Hearth is blast-proof, never pushed by a piston, never burnt and never moved by a Plan stamp. A broken Hearth makes its Place removed for 3 lived days, and placing a Hearth on the same column restores it. T §3.1, §7.5.
 - **Villages.** Each worldgen village becomes a Place of its own kind, starting Wild, and a Hearth placed inside it becomes its hearth. T §3.2.
 - **Life and the turn.** The authority scans an active Place (a living body in one of its 81 columns, outside Creative), reads its Life from the world (not from the `BloomField`), recounts its Food capacity every 1,200 ticks and steps each rung Short, Turning (four steps in words) or Plentiful. Food capacity comes from food crop kinds, animal kinds, a kitchen and a Feast. Working mills add Wood and Stone capacity, and working Bloomeries add Iron capacity. A quiet place cannot rise. A place nobody stands in holds steady. T §3.4, §3.5, §4, §5.1.

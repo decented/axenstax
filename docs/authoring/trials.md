@@ -182,7 +182,7 @@ returns a parse error. Fields with a default are optional.
   // (sprint/cross-country/marathon) — never on an Explorer Challenge. Leave
   // it out.
 
-  // OPTIONAL (default: {}). Balance knobs. Both fields are optional.
+  // OPTIONAL (default: {}). Balance knobs. Every field is optional.
   //   "work_exponent":    scoring exponent for work-scored games; leave it out.
   //   "bloom_time_scale": the living world's tempo while THIS trial runs in
   //                       its fresh arena (default 1.0). The Grey Quarry sets
@@ -191,6 +191,18 @@ returns a parse error. Fields with a default are optional.
   //                       in-world `/scenario` overlay never changes the
   //                       tempo of the player's own world
   //                       (`place_trial::effective_bloom_time_scale`).
+  //   "world_pace":       "sprint", "steady" or "saga": the pace the trial's
+  //                       fresh arena world is MADE with (default none: no
+  //                       turn, a Hearth is only a block). Written once, by the
+  //                       launch's named path (`place_trial::turn::
+  //                       set_trial_world_pace`); a Creative trial gets none.
+  //                       First Hearth sets "sprint".
+  //   "place_steps":      Places steps per Places tick in the fresh arena
+  //                       (default 1, at most 20): the turn's own tempo, the
+  //                       Places twin of bloom_time_scale. First Hearth sets 12
+  //                       so a fed place is a Camp in a minute or two.
+  //   "blight":           true lets blight run in the fresh arena (every other
+  //                       trial keeps it off). Only The Blight sets it.
   "tuning": { "bloom_time_scale": 12.0 },
 
   // OPTIONAL (default: null). Blocks + mobs planted next to the player's
@@ -333,7 +345,8 @@ stretch of ground, not an event:
   `at_least` against a scripted restoration (see
   `src/test_integration/grey_quarry.rs`): it must be reachable by real work
   (several tree kinds, crops, water, animals) and not by one shortcut.
-- The end card draws a four-petal flower (life, ideas, people, time) from the
+- The end card draws the flower's two working petals (life and people; ideas
+  and time are not built and are not drawn) from the
   probe's start and end terms, one sentence ("You brought it back mostly
   through life." / "...through people together." / "...through life and
   people together."), and Satoshi's end line (`trial_satoshi_end`, §5 (6)).
@@ -343,6 +356,23 @@ stretch of ground, not an event:
   people-together is players near each other, a Feast, a Commons. A solo player
   can reach `at_least` through life; the people route needs a crowd (about five
   guests at a Feast).
+- The Bloom shelf's Place trials are the Grey Quarry (the gate: every other
+  Bloom trial names it in `after`, `trials_unlock::next_hints_in` nudges it
+  first), After the Raid (a grey village, its five villagers as Feast guests),
+  The Blight (`tuning.blight`: a 380-cell wheat field that blights unless it is
+  mixed, then a `HarvestCrop`) and Seed the Island (a bare island where many
+  kinds count more than many of one). Their scripted plays are in
+  `src/test_integration/place_trials.rs`.
+
+**The turn (Tier 3) in a trial.** A trial can found a Place and watch it turn:
+set `tuning.world_pace` (the fresh arena's world is made with that pace) and
+`tuning.place_steps` (Places steps per Places tick), and listen for
+`FoundPlace` and `PlaceCamp`. First Hearth is the example: `Sequence [CraftItem
+hearth, FoundPlace, PlaceCamp]`, Sprint, 12 steps; the pen's three kinds of
+animal, a kitchen (food in a chest near a fire) and a Feast make Food
+Plentiful in a minute or two. Copy keeps the Tier 3 hard lines: the turn
+belongs to the place, never a number or a rank on screen, never "safe" (say
+"quiet nights" for what a Hamlet gives).
 
 **`Checklist` fills the FIRST unfinished item that matches**, so put filtered
 items before an unfiltered one (Skybox Studio lists the door and the window
@@ -398,6 +428,8 @@ specific one" — see §6 for what that implies for your arena.
 | `PlaceWentGrey` | A place in the player's own world went grey (living-world bloom, spec §1.7). Once per session; never inside a trial arena. | Unfiltered. |
 | `HoldFeast` | A Feast Table was used with guests near and became a Feast Marker (living-world spec §3). The local holder only; a joiner fires no trial events. Needs a second player or a village near the table. | Unfiltered. |
 | `ClaimCommons` | A Commons Stone was placed (living-world spec §4). The local player only. | Unfiltered. |
+| `FoundPlace` | A local seat's Hearth founded a new Place (Tier 3 §3.1 step 3): fired from the placement arm after the founding stands. A restored Place, a village's hearth and a joiner's Hearth fire nothing. Needs a world with a pace: set `tuning.world_pace`. | Unfiltered. |
+| `PlaceCamp` | A Place in the trial's world became a Camp (its Food rung Plentiful). The place's fact, never a person's. Fired once per run, only while a trial runs, from `src/place_trial/turn.rs`. Set `tuning.place_steps` so it is minutes away. | Unfiltered. |
 | `PlanBuilt` | A Plan's auto-build ("Build it automatically") finished. Fired from the machine phase's drain (`machine_client.rs`), so a standalone game and a lending host fire it; a dedicated server and a joined seat do not. A Great Work's stage is not a Plan build. Build-along is `CompleteBuildGuide`, not this. | Unfiltered. |
 | `WorksOutput { kind }` | A Works machine committed a beat's item into its chest: `"Sawmill"` (planks from a felled tree), `"StoneMill"` (one cobblestone), `"Bloomery"` (one iron ingot). Same drain as `PlanBuilt`. A beat that commits nothing (no grove, no room, no fuel) fires nothing. | `kind` is a required `WorksMachine` filter, no "any" option. |
 | `StandOn { block }` | A local seat comes to be **over** a block of that kind: the block is in its feet cell or one or two cells below. A seated seat is judged at its mount, so a rider on a horse, a blimp resting on a pad and a cart on the rail above the marker all count. Fires once on **arrival**, never every tick while the seat stays; leaving and coming back is a second arrival, and a leaf that opens while a seat is already there counts it. Looked for only while the trial has an open `StandOn` leaf (fired from `src/scenario/stand_on.rs`). | **Required**: `"block": <id>` (an unnamed one is never looked for; the lint refuses it). The arena must lay that block (`blocks` or `fills`). Never an unlock `on` event (lint). Every bundled trial marks its goal with amethyst (73), "the purple block". |

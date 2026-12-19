@@ -79,6 +79,18 @@ tower, reel yourself up and drop onto the purple top. In **Up and Away** the
 blimp is already full of gas: climb in, fly up and land on the purple pad on
 top of the far tower.
 
+The **Bloom** shelf is about places, not people. It starts with **[The Grey
+Quarry](grey-quarry.md)**, and the rest appear once it is done. **First Hearth**:
+craft a Hearth, set it down to found a place, then feed the place (animals, a
+kitchen, a Feast, fields of crops) until it becomes a **Camp**. Use the Hearth to
+see what the place still needs. **The Blight**: a farm of nothing but wheat,
+and a blight that spreads to the same crop next door. Mix the field, break it
+up with hedges and trees, then harvest a crop that made it. **Seed the
+Island**: a bare island where many kinds of life count for more than lots of
+one. **After the Raid** (after Raiders at the Gate too): a broken, grey
+village whose people are still there. These places come back faster than a
+normal world, a setting for the Trial only.
+
 Machines that work while you watch have Trials of their own. **Stand Back**:
 set down a Plan, choose **Build it automatically** and watch a hut go up.
 **The Mill Yard**: put a Sawmill on the hopper, switch it on, and about 30

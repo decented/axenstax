@@ -16,7 +16,7 @@ You land in a fresh quarry world, with a survival kit.
 
 **The quarry** is about 24 blocks by 24. It is a stone quarry in four terraces, with a few rows of bare dirt and three oak stumps. A spring, a water source held back by two cobblestone blocks, sits at the top. Take the stones away and the water runs down the old stream bed.
 
-**Beside it** is a fenced meadow with **2 sheep, 1 cow and 2 rabbits**. A chest sits near where you start.
+**Beside it** is a fenced meadow with **2 sheep, 1 cow and 2 rabbits**. **Five villagers** stand on the first terrace. A chest sits near where you start.
 
 **In your kit**
 
@@ -52,7 +52,7 @@ Everything alive helps. A few things to try:
 
 Water, animals and crops get the quarry a good way, but not all the way. **Trees are what carry it over the line**, and saplings take a while to grow. Plant them first.
 
-A Feast Table is in the kit, but a Feast needs guests, and there are no villagers in the quarry. A Feast is for your own worlds, where there is someone to feast with. See **[The Feast](the-feast.md)**.
+A Feast Table is in the kit. Set it down near the villagers and share the bread: five guests at a Feast carry the quarry by themselves, through **people together**. See **[The Feast](the-feast.md)**.
 
 ## What is different here
 
@@ -62,14 +62,15 @@ A Feast Table is in the kit, but a Feast needs guests, and there are no villager
 
 ## The end
 
-When the quarry is Alive, you see an end card with a **four-petal flower**. The petals are **life, ideas, people and time**.
-
-- The **life** and **people** petals open, and are as big as each one helped.
-- The **ideas** and **time** petals are closed buds for now.
+When the quarry is Alive, you see an end card with a flower of two petals, **life** and **people**. Each petal is as big as that way helped.
 
 Under the flower is a single sentence about how you did it, for example **"You brought it back mostly through life."** It is never a score. Satoshi says: "Look at it. Nobody owns that colour. It's just there now, for whoever comes next."
 
-Your Trial record notes **how** you did it, so the card can show the ways you have brought it back. You can press **Try again** and the quarry is reset, grey again, to try a different way.
+Your Trial record notes **how** you did it, so the card can show the ways you have brought it back. You can press **Try again** for a fresh, grey quarry and try a different way.
+
+## What comes next
+
+Finishing the Grey Quarry opens the rest of the **Bloom** shelf. See **[Minigames](minigames.md)**: **First Hearth**, **The Blight**, **Seed the Island**, and **After the Raid** (once you have also won **Raiders at the Gate**).
 
 ## See also
 
