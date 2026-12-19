@@ -3430,6 +3430,9 @@ craft filter), `trials_unlock.rs` (unlock by doing), `trials.rs` (`TRIAL_ORDER`,
 - **Narrow shelves**: below 420 usable points two whole cards fill a shelf (12-point gap, the
   picture 0.545 of the card's width) and round chevrons (44 points) beside a heading page along a
   shelf that holds more; a page lands on a card's edge and focuses the first card in view.
+- **A finished card keeps its cover art**: its newest postcard is a small 54 x 32 inset (in
+  proportion on the hero picture) in the picture's bottom-left corner, on a cream paper edge,
+  instead of replacing the picture (`trials_gallery_ui::paint_art`). The album shows postcards whole.
 - **The home tile** shows all six emblems, the clock's flag included, in equal bands (a phone tile
   is 180 points tall, so its strip is 60); "Play again" is a 44-point row with a replay arrow.
   "Challenge" is not player-facing text there (the key's name in Controls is still "Challenges").
