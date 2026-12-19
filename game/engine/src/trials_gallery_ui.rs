@@ -33,6 +33,9 @@ pub struct GalleryState {
     scroll_to_focus: bool,
     /// Set when the hero just opened: give the Play button keyboard focus.
     hero_fresh: bool,
+    /// When (egui time, seconds) a card was opened by a click, so a second
+    /// click right after it plays the trial without the hero.
+    hero_opened_at: Option<f64>,
     /// Every kept postcard, newest first (read when the gallery opens).
     pub(crate) postcards: Vec<Postcard>,
     /// Textures made from `postcards` (by index) the first time each is drawn;
@@ -74,6 +77,21 @@ impl GalleryState {
         self.album = None;
         self.hero = None;
         self.scroll_to_focus = false;
+    }
+
+    /// Rebuild the shelves from the bests held now (the "Show every trial"
+    /// switch changed). Focus stays where it was when that card still exists.
+    fn rebuild(&mut self) {
+        let rows = build_rows(&self.bests);
+        let (r, c) = self.focus;
+        self.focus = if rows.get(r).is_some_and(|row| c < row.cards.len()) {
+            (r, c)
+        } else {
+            (rows.iter().position(|row| !row.cards.is_empty()).unwrap_or(0), 0)
+        };
+        self.built = Some(rows);
+        self.hero = None;
+        self.scroll_to_focus = true;
     }
 
     /// An opened hero view clears its card's "New" mark, remembered (and
@@ -172,6 +190,8 @@ const CARD_H: f32 = 150.0;
 /// Height of the picture part of a card; the rest is the title.
 const ART_H: f32 = 104.0;
 const CARD_GAP: f32 = 16.0;
+/// A second click this soon after opening a card plays it.
+const DOUBLE_CLICK_SECS: f64 = 0.6;
 /// How much a lifted card grows.
 const LIFT_SCALE: f32 = 0.06;
 
@@ -465,6 +485,9 @@ fn paint_hint_card(
     );
 }
 
+/// The quiet per-device switch's label.
+pub const SHOW_EVERY_TRIAL: &str = "Show every trial";
+
 /// What the shelves view found this frame.
 #[derive(Default)]
 struct ShelfResult {
@@ -626,6 +649,7 @@ pub fn draw(
     let mut back = false;
     let mut album = false;
     let mut island = false;
+    let mut switch: Option<bool> = None;
     let mut shelf_result = ShelfResult::default();
     let mut hero_result = HeroResult::default();
     let hero_pos = st.hero;
@@ -693,6 +717,17 @@ pub fn draw(
                 }
                 None => {
                     ui.label(egui::RichText::new("Pick one to look into it, then play.").size(15.0).color(MUTED));
+                    let mut on = crate::graphics_settings::show_every_trial();
+                    ui.scope(|ui| {
+                        ui.spacing_mut().interact_size.y = crate::ui_safe_area::HIT;
+                        if ui
+                            .checkbox(&mut on, egui::RichText::new(SHOW_EVERY_TRIAL).size(15.0).color(MUTED))
+                            .on_hover_text("Opens every trial on this device. It does not change your progress.")
+                            .changed()
+                        {
+                            switch = Some(on);
+                        }
+                    });
                     shelf_result = draw_shelves(ui, rows, focus, scroll_to_focus, icons, &art);
                 }
             }
@@ -717,6 +752,10 @@ pub fn draw(
             return out;
         }
     }
+    if let Some(on) = switch {
+        crate::graphics_settings::set_show_every_trial(on);
+        st.rebuild();
+    }
     if let Some(pos) = shelf_result.hovered {
         st.focus = pos;
     }
@@ -728,6 +767,28 @@ pub fn draw(
     st.note_hero_opened();
     if let Some(a) = hero_result.action {
         out.action = a;
+    }
+    // A second click right after opening a card plays it, hero skipped.
+    let now = ctx.input(|i| i.time);
+    if let Some(at) = st.hero_opened_at
+        && now - at > DOUBLE_CLICK_SECS
+    {
+        st.hero_opened_at = None;
+    }
+    if shelf_result.opened.is_some() {
+        st.hero_opened_at = Some(now);
+    } else if st.hero_opened_at.is_some()
+        && matches!(out.action, MenuAction::None)
+        && ctx.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary))
+        && let Some(card) = st.hero.and_then(|(r, c)| st.built.as_ref()?.get(r)?.cards.get(c))
+    {
+        out.action = MenuAction::PlayScenario { def: Box::new(card.def.clone()) };
+    }
+    if matches!(out.action, MenuAction::PlayScenario { .. })
+        && let Some(card) = st.hero.and_then(|(r, c)| st.built.as_ref()?.get(r)?.cards.get(c))
+    {
+        crate::graphics_settings::set_last_trial(card.token);
+        st.hero_opened_at = None;
     }
     if hero_result.how_it_works
         && let Some(card) = hero_pos.and_then(|(r, c)| st.built.as_ref()?.get(r)?.cards.get(c))
@@ -745,7 +806,8 @@ pub fn draw(
 /// overhaul spec §3): the four shelf colours as band art across the top, then
 /// the title and its line. `scale` is the lobby's large-screen scale. Returns
 /// true when pressed.
-pub fn draw_trials_tile(ui: &mut egui::Ui, size: egui::Vec2, scale: f32) -> bool {
+pub fn draw_trials_tile(ui: &mut egui::Ui, size: egui::Vec2, scale: f32, again: Option<&str>) -> TileHit {
+    let mut hit = TileHit::None;
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let painter = ui.painter();
     let cr = egui::CornerRadius::same(16);
@@ -754,7 +816,7 @@ pub fn draw_trials_tile(ui: &mut egui::Ui, size: egui::Vec2, scale: f32) -> bool
     // The four shelves as tall coloured bands, each with its glyph.
     let text_h = 96.0 * scale;
     let art = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, (rect.max.y - text_h).max(rect.min.y + 24.0)));
-    let shelves = [TrialType::Make, TrialType::Tend, TrialType::Tech, TrialType::Brave];
+    let shelves = [TrialType::Make, TrialType::Tend, TrialType::Tech, TrialType::Brave, TrialType::Bloom];
     let gap = 6.0 * scale;
     let inner = art.shrink(12.0 * scale);
     let seg = (inner.width() - gap * 3.0) / shelves.len() as f32;
@@ -787,13 +849,40 @@ pub fn draw_trials_tile(ui: &mut egui::Ui, size: egui::Vec2, scale: f32) -> bool
         egui::FontId::proportional(26.0 * scale),
         brand::COPPER,
     );
-    painter.text(
-        egui::pos2(tx, rect.max.y - text_h + 68.0 * scale),
-        egui::Align2::LEFT_CENTER,
-        "Little challenges. Pick one and play.",
-        egui::FontId::proportional(15.0 * scale),
-        MUTED,
-    );
+    if let Some(title) = again {
+        // One press to run the last trial again, in place of the tagline.
+        let h = (crate::ui_safe_area::HIT).max(30.0 * scale);
+        let pill = egui::Rect::from_min_max(
+            egui::pos2(tx, rect.max.y - text_h + 68.0 * scale - h / 2.0),
+            egui::pos2(rect.max.x - 56.0 * scale, rect.max.y - text_h + 68.0 * scale + h / 2.0),
+        );
+        let pr = ui.interact(pill, resp.id.with("play_again"), egui::Sense::click());
+        let fill = if pr.hovered() || pr.has_focus() { mix(brand::SURFACE_HOVER, brand::COPPER, 0.25) } else { mix(brand::SURFACE, brand::COPPER, 0.14) };
+        let painter = ui.painter();
+        painter.rect_filled(pill, egui::CornerRadius::same(8), fill);
+        painter.rect_stroke(pill, egui::CornerRadius::same(8), egui::Stroke::new(1.0_f32, brand::COPPER), egui::StrokeKind::Inside);
+        let mut job = egui::text::LayoutJob::simple(
+            again_label(title),
+            egui::FontId::proportional(15.0 * scale),
+            TEXT,
+            pill.width() - 16.0 * scale,
+        );
+        job.wrap.max_rows = 1;
+        let galley = painter.layout_job(job);
+        painter.galley(egui::pos2(pill.min.x + 8.0 * scale, pill.center().y - galley.size().y / 2.0), galley, TEXT);
+        if pr.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            hit = TileHit::PlayAgain;
+        }
+    } else {
+        ui.painter().text(
+            egui::pos2(tx, rect.max.y - text_h + 68.0 * scale),
+            egui::Align2::LEFT_CENTER,
+            "Little trials. Pick one and play.",
+            egui::FontId::proportional(15.0 * scale),
+            MUTED,
+        );
+    }
+    let painter = ui.painter();
     painter.text(
         egui::pos2(rect.max.x - 18.0 * scale, rect.max.y - text_h / 2.0),
         egui::Align2::RIGHT_CENTER,
@@ -802,7 +891,25 @@ pub fn draw_trials_tile(ui: &mut egui::Ui, size: egui::Vec2, scale: f32) -> bool
         brand::COPPER,
     );
     painter.rect_stroke(rect, cr, egui::Stroke::new(1.0_f32, brand::BORDER), egui::StrokeKind::Inside);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && hit == TileHit::None {
+        hit = TileHit::Open;
+    }
+    hit
+}
+
+/// What a press on the home Trials tile asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileHit {
+    None,
+    /// Open the gallery.
+    Open,
+    /// Run the last trial again.
+    PlayAgain,
+}
+
+/// The pill's words for the last trial played.
+pub fn again_label(title: &str) -> String {
+    format!("Play again: {title}")
 }
 
 #[cfg(test)]

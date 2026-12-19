@@ -434,10 +434,17 @@ fn build_hint(token: &'static str, hint: String) -> Option<(RowKind, HintCard)> 
 /// are unlocked (the front ten always are), in `TRIAL_ORDER`, then up to two
 /// frosted hint cards for what comes next. A row with neither is left out.
 pub(crate) fn build_rows(bests: &TrialBests) -> Vec<BuiltRow> {
+    build_rows_with(bests, crate::graphics_settings::show_every_trial())
+}
+
+/// [`build_rows`] with the "show every trial" switch given. On, every trial in
+/// `TRIAL_ORDER` has a card and nothing is frosted; `bests` is only read.
+pub(crate) fn build_rows_with(bests: &TrialBests, show_all: bool) -> Vec<BuiltRow> {
     let listing: std::collections::HashMap<&'static str, String> =
         crate::scenario::challenge_listing().into_iter().collect();
     let hints: Vec<(RowKind, HintCard)> = next_hints(bests)
         .into_iter()
+        .filter(|_| !show_all)
         .filter(|(_, text)| !text.trim().is_empty())
         .filter_map(|(token, text)| build_hint(token, text))
         .collect();
@@ -453,7 +460,7 @@ pub(crate) fn build_rows(bests: &TrialBests) -> Vec<BuiltRow> {
                     let token = match tref {
                         TrialRef::Race(id) | TrialRef::Challenge(id) => *id,
                     };
-                    front_shelf().contains(&(*ttype, *tref)) || is_unlocked(token, bests)
+                    is_listed(*ttype, *tref, token, bests, show_all)
                 })
                 .filter_map(|(_, tref)| build_card(spec.kind, *tref, bests, &listing))
                 .collect(),
@@ -530,6 +537,57 @@ pub fn fixture_bests(name: &str) -> TrialBests {
     }
     bests.refresh_unlocks();
     bests
+}
+
+fn listing_map() -> &'static std::collections::HashMap<&'static str, String> {
+    static LISTING: std::sync::OnceLock<std::collections::HashMap<&'static str, String>> =
+        std::sync::OnceLock::new();
+    LISTING.get_or_init(|| crate::scenario::challenge_listing().into_iter().collect())
+}
+
+/// A trial's short title by token (or race id); `None` for an unknown token.
+pub(crate) fn title_of_token(token: &str) -> Option<String> {
+    if let Some(d) = crate::trials::find_def(token) {
+        return Some(d.name.to_string());
+    }
+    let display = listing_map().get(token)?;
+    Some(display.split_once(" \u{2014} ").map_or(display.as_str(), |(h, _)| h).to_string())
+}
+
+/// The scenario that plays this trial, exactly what its card plays.
+pub(crate) fn play_def(token: &str) -> Option<crate::scenario::ScenarioDef> {
+    match crate::trials::find_def(token) {
+        Some(d) => Some(crate::trials::race_scenario_def(d)),
+        None => crate::scenario::named_builtin_def(token),
+    }
+}
+
+/// Whether the gallery lists this trial: the front ten and anything unlocked,
+/// or everything when the switch is on.
+fn is_listed(ttype: TrialType, tref: TrialRef, token: &str, bests: &TrialBests, show_all: bool) -> bool {
+    show_all || front_shelf().contains(&(ttype, tref)) || is_unlocked(token, bests)
+}
+
+/// The J board's rows: the gallery's trials, shelf by shelf, with the same
+/// visibility as the gallery (the switch included). Challenge trials only (the
+/// board starts a trial by its name; races start from the gallery).
+/// `(token, short title, shelf title)`. Light: builds no cards.
+pub(crate) fn board_rows(bests: &TrialBests, show_all: bool) -> Vec<(&'static str, String, &'static str)> {
+    let listing: std::collections::HashMap<&'static str, String> =
+        crate::scenario::challenge_listing().into_iter().collect();
+    let mut out = Vec::new();
+    for spec in row_specs() {
+        for (ttype, tref) in &spec.entries {
+            let TrialRef::Challenge(token) = tref else { continue };
+            if !is_listed(*ttype, *tref, token, bests, show_all) {
+                continue;
+            }
+            let Some(display) = listing.get(token) else { continue };
+            let head = display.split_once(" \u{2014} ").map_or(display.as_str(), |(h, _)| h);
+            out.push((*token, head.to_string(), spec.kind.title()));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -835,5 +893,54 @@ mod tests {
             let (_, hint) = build_hint(t, "Something\u{2026}".into()).expect("a hint card builds");
             assert_ne!(hint.art, CardArt::Shelf, "{t} has no usable card_art");
         }
+    }
+
+    #[test]
+    fn show_every_trial_lists_trial_order_exactly() {
+        let rows = build_rows_with(&TrialBests::default(), true);
+        let shown: std::collections::HashSet<&str> =
+            rows.iter().flat_map(|r| r.cards.iter()).map(|c| c.token).collect();
+        for (_, tref) in TRIAL_ORDER.iter() {
+            let (TrialRef::Race(t) | TrialRef::Challenge(t)) = tref;
+            assert!(shown.contains(t), "{t} is missing with the switch on");
+        }
+        assert_eq!(shown.len(), TRIAL_ORDER.len());
+        assert!(rows.iter().all(|r| r.hints.is_empty()), "nothing is frosted");
+        // Within a shelf the order is TRIAL_ORDER's.
+        for row in &rows {
+            let want: Vec<&str> = row_specs()
+                .into_iter()
+                .find(|s| s.kind == row.kind)
+                .unwrap()
+                .entries
+                .iter()
+                .map(|(_, r)| match r {
+                    TrialRef::Race(t) | TrialRef::Challenge(t) => *t,
+                })
+                .collect();
+            let got: Vec<&str> = row.cards.iter().map(|c| c.token).collect();
+            assert_eq!(got, want);
+        }
+    }
+
+    #[test]
+    fn show_every_trial_writes_nothing_to_bests() {
+        let bests = fixture_bests("started");
+        let before = bests.clone();
+        let view = |rows: Vec<BuiltRow>| -> Vec<(String, Vec<&'static str>, Vec<&'static str>)> {
+            rows.iter()
+                .map(|r| {
+                    (
+                        r.kind.title().to_string(),
+                        r.cards.iter().map(|c| c.token).collect(),
+                        r.hints.iter().map(|h| h.token).collect(),
+                    )
+                })
+                .collect()
+        };
+        let off_first = view(build_rows_with(&bests, false));
+        let _ = build_rows_with(&bests, true);
+        assert_eq!(bests, before, "the switch only reads");
+        assert_eq!(view(build_rows_with(&bests, false)), off_first, "off restores the same view");
     }
 }

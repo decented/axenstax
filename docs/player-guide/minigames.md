@@ -35,7 +35,7 @@ first Satori, your time is recorded and you can keep playing.
 
 → **[How to Win Satori Rush](https://learn.axenstax.com/docs/journey/learn-journey/win-satori-rush.md)**
 
-## The Challenge Board (Trials)
+## Trials
 
 Open **Trials** from the home screen and choose a picture. **First Light**
 walks you through your first camp. A frosted picture gives you a hint about
@@ -45,7 +45,13 @@ On a phone or tablet, swipe up to read the steps and Satoshi's advice.
 **Play** and **How it works** stay in reach. Choose **How it works** for
 the task list and any recipe hints. **Cancel** brings you back to the card.
 On a keyboard, use the arrows to pick a picture, press **Enter** to open
-it and press **Enter** again to play.
+it and press **Enter** again to play. Click a picture twice, quickly, to play
+it without opening it. The home Trials tile shows **Play again** for the last
+Trial you started.
+
+Want to reach any Trial at once? Tick **Show every trial** under the title.
+It only changes what this device shows. Your progress is not touched, and
+unticking it puts the list back as it was.
 
 You can also choose **Walk the island** and step into a doorway to read its
 card. Choose **Play** to start or step back out to keep exploring.
@@ -53,7 +59,7 @@ card. Choose **Play** to start or step back out to keep exploring.
 Most Trials let you take your time. Try farming, taming a wolf, wiring a
 lamp or bringing a stripped place back to life in **[The Grey Quarry](grey-quarry.md)**.
 Look in the clock corner for timed races. In a world, **J** opens the
-**Challenge Board**. The **[Site Board](site-board.md)** is a separate block
+**Trials** list, the same as the gallery. The **[Site Board](site-board.md)** is a separate block
 you can craft and place.
 
 ---

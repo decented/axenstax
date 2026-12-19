@@ -320,6 +320,83 @@ fn reduce_motion_moves_the_focus_ring_without_resizing_cards() {
     assert!(rig.gallery.hero.is_some() && rig.actions.is_empty());
 }
 
+fn mouse_click(at: Pos2) -> Vec<Vec<Event>> {
+    let button = |pressed| Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    vec![vec![Event::PointerMoved(at), button(true)], vec![button(false)]]
+}
+
+#[test]
+fn a_double_click_on_a_card_plays_it() {
+    let desktop = Screen { pixels: vec2(1920.0, 1080.0), scale: 1.0, insets: [0.0; 4] };
+    let mut rig = Rig::new(desktop, false);
+    rig.settle();
+    let at = rig.rect("First Light").center();
+    // One click only opens the hero.
+    for frames in mouse_click(at) {
+        rig.frame(frames);
+    }
+    for _ in 0..3 {
+        rig.frame(vec![]);
+    }
+    assert!(rig.gallery.hero.is_some());
+    assert!(rig.actions.is_empty(), "a single click does not play");
+    // A second click right after plays it, hero skipped.
+    for frames in mouse_click(at) {
+        rig.frame(frames);
+    }
+    rig.assert_played("onboarding");
+}
+
+#[test]
+fn a_slow_second_click_does_not_play() {
+    let desktop = Screen { pixels: vec2(1920.0, 1080.0), scale: 1.0, insets: [0.0; 4] };
+    let mut rig = Rig::new(desktop, false);
+    rig.settle();
+    let at = rig.rect("First Light").center();
+    for frames in mouse_click(at) {
+        rig.frame(frames);
+    }
+    for _ in 0..90 {
+        rig.frame(vec![]);
+    }
+    for frames in mouse_click(at) {
+        rig.frame(frames);
+    }
+    assert!(rig.actions.is_empty());
+}
+
+#[test]
+fn the_show_every_trial_switch_adds_cards_and_turns_back_off_cleanly() {
+    let desktop = Screen { pixels: vec2(1920.0, 1080.0), scale: 1.0, insets: [0.0; 4] };
+    let mut rig = Rig::new(desktop, false);
+    rig.settle();
+    let view = |rig: &Rig| -> Vec<Vec<&'static str>> {
+        rig.gallery.built.as_ref().unwrap().iter().map(|r| r.cards.iter().map(|c| c.token).collect()).collect()
+    };
+    let before = view(&rig);
+    let count = |rig: &Rig| rig.gallery.built.as_ref().unwrap().iter().map(|r| r.cards.len()).sum::<usize>();
+    let hidden = count(&rig);
+    let at = rig.rect("Show every trial").center();
+    for frames in mouse_click(at) {
+        rig.frame(frames);
+    }
+    rig.settle();
+    assert!(count(&rig) > hidden, "every trial is listed");
+    assert!(rig.gallery.built.as_ref().unwrap().iter().all(|r| r.hints.is_empty()));
+    let at = rig.rect("Show every trial").center();
+    for frames in mouse_click(at) {
+        rig.frame(frames);
+    }
+    rig.settle();
+    assert_eq!(view(&rig), before, "off restores the child's view exactly");
+    assert_eq!(rig.gallery.bests, fixture_bests("started"), "bests untouched");
+}
+
 #[test]
 fn desktop_keeps_full_art_and_enter_opens_before_it_plays() {
     let mut rig = Rig::new(

@@ -453,6 +453,15 @@ pub struct GraphicsSettings {
     /// BRIDGE: drop one release after the new look ships.
     #[serde(default)]
     pub classic_look: bool,
+    /// Trials: show every trial in the gallery and on the J board, locked or not
+    /// (a tester's switch). Per device, writes nothing to the trial records, off
+    /// by default; an old file loads it off.
+    #[serde(default)]
+    pub show_every_trial: bool,
+    /// Trials: the token of the trial this device launched last, for the home
+    /// tile's "Play again". Empty until one is launched.
+    #[serde(default)]
+    pub last_trial: String,
     /// Auto quality (Spec 03 §10.3): a runtime governor may hold render
     /// distance, render scale and particles temporarily BELOW the values above
     /// when frames run long. It never raises past them and never writes its
@@ -741,6 +750,8 @@ impl GraphicsSettings {
             clouds: !matches!(preset, GraphicsPreset::Potato),
             colour_drift: preset_colour_drift(preset),
             classic_look: false,
+            show_every_trial: false,
+            last_trial: String::new(),
             auto_quality: false,
             // Comfort toggle — on for every preset (Phase-6 panel flips it).
             avatar_fade: true,
@@ -973,10 +984,102 @@ impl GraphicsSettings {
     /// Persist these settings (best-effort — persistence failure never breaks
     /// the game; the in-memory settings still apply this session).
     pub fn save(&self) {
-        if let Ok(json) = serde_json::to_string_pretty(self) {
+        // The trial prefs are written from the gallery, not from this copy, so
+        // the live values win over whatever this copy last loaded.
+        let mut live = self.clone();
+        trial_prefs_overlay(&mut live);
+        if let Ok(json) = serde_json::to_string_pretty(&live) {
             save_raw(&json);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Trial prefs: two small per-device values (the "show every trial" switch and
+// the last trial launched) that the gallery reads and writes without holding
+// the game's settings.
+// ---------------------------------------------------------------------------
+
+static TRIAL_PREFS: std::sync::Mutex<Option<(bool, String)>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SHOW_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn with_trial_prefs<R>(f: impl FnOnce(&mut (bool, String)) -> R) -> R {
+    let mut guard = TRIAL_PREFS.lock().unwrap_or_else(|e| e.into_inner());
+    let prefs = guard.get_or_insert_with(|| {
+        let g = GraphicsSettings::load();
+        (g.show_every_trial, g.last_trial)
+    });
+    f(prefs)
+}
+
+#[cfg(not(test))]
+fn save_trial_prefs() {
+    // A first run has no file yet; the game's own first save carries the values.
+    if !GraphicsSettings::is_first_run() {
+        GraphicsSettings::load().save();
+    }
+}
+
+fn trial_prefs_overlay(g: &mut GraphicsSettings) {
+    if let Some((show, last)) = TRIAL_PREFS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        g.show_every_trial = *show;
+        g.last_trial = last.clone();
+    }
+}
+
+/// Whether this device shows every trial (the quiet gallery switch). Other
+/// code, such as a "Next trial" button, reads it here.
+pub fn show_every_trial() -> bool {
+    #[cfg(test)]
+    {
+        TEST_SHOW_ALL.with(|c| c.get())
+    }
+    #[cfg(not(test))]
+    {
+        with_trial_prefs(|p| p.0)
+    }
+}
+
+/// Turn the switch on or off and save it with the device settings.
+pub fn set_show_every_trial(on: bool) {
+    #[cfg(test)]
+    {
+        TEST_SHOW_ALL.with(|c| c.set(on));
+    }
+    #[cfg(not(test))]
+    {
+        if with_trial_prefs(|p| std::mem::replace(&mut p.0, on)) != on {
+            save_trial_prefs();
+        }
+    }
+}
+
+/// The token of the trial last launched on this device, if any.
+pub fn last_trial() -> Option<String> {
+    #[cfg(test)]
+    {
+        None
+    }
+    #[cfg(not(test))]
+    {
+        Some(with_trial_prefs(|p| p.1.clone())).filter(|t| !t.is_empty())
+    }
+}
+
+/// Remember the trial just launched, for "Play again".
+pub fn set_last_trial(token: &str) {
+    #[cfg(not(test))]
+    {
+        if with_trial_prefs(|p| std::mem::replace(&mut p.1, token.to_string())) != token {
+            save_trial_prefs();
+        }
+    }
+    #[cfg(test)]
+    let _ = token;
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]

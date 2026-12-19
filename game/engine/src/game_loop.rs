@@ -24810,14 +24810,7 @@ impl super::GameState {
         // one's progress. Starting routes through the same `start_scenario` the
         // command uses, so the two can't drift.
         if self.challenge_board_open {
-            let listing = crate::scenario::challenge_listing();
-            let rows: Vec<crate::challenge_board_ui::ChallengeRow> = listing
-                .iter()
-                .map(|(name, display)| crate::challenge_board_ui::ChallengeRow {
-                    name,
-                    display: display.clone(),
-                })
-                .collect();
+            let rows = crate::challenge_board_ui::board_rows(&self.trial_bests);
             let active = self
                 .scenario
                 .as_ref()

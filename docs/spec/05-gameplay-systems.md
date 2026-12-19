@@ -3407,6 +3407,23 @@ tables), `objective_progress.rs` (pure progress rules), `item_kind.rs` (the
 craft filter), `trials_unlock.rs` (unlock by doing), `trials.rs` (`TRIAL_ORDER`,
 `TrialBests`).
 
+### 8b.0 Seeing and replaying trials (2026-12-18)
+
+- **Show every trial** (`trials_gallery::build_rows_with`): a quiet per-device switch under the
+  gallery title, saved in `settings.json` / `axenstax_gfx` as `show_every_trial` (default off; an old
+  file loads it off; read anywhere with `graphics_settings::show_every_trial()`). On, every trial in
+  `TRIAL_ORDER` has a card and no hint card is frosted. It reads `TrialBests` and writes nothing to it,
+  so turning it off gives the child's view back exactly.
+- **The J board** is titled "Trials", grouped by shelf with short titles, and lists exactly the
+  challenge trials the gallery lists (`challenge_board_ui::board_rows`), the switch included.
+  "Challenge" is not player-facing text there (the key's name in Controls is still "Challenges").
+- **One press to play.** A second click within 0.6 s of opening a card plays it (hero skipped). The
+  device remembers the last trial started (`last_trial` in the same settings; `graphics_settings::last_trial()`),
+  and the home Trials tile shows "Play again: <title>" for it.
+- **The Grey Quarry** arena has five villagers on the first terrace, so a lone player can hold a
+  Feast (`feast::gather` needs five guests to carry the trial by people alone). The end-card flower
+  draws only the life and people petals; the shelf keeps the name "Bloom".
+
 ### 8b.1 The list
 
 34 challenges (onboarding + 33 `explorer-*.json`), plus the three ghost Races.

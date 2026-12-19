@@ -371,6 +371,28 @@ fn five_guests_at_a_feast_carry_it_too_and_the_card_says_people() {
 }
 
 #[test]
+fn a_feast_can_be_held_at_the_quarry_with_the_arena_villagers() {
+    // A player alone at the quarry: the only guests are the villagers the arena
+    // gives it. Hold the kit's Feast Table over its bread, share it out, and the
+    // people way carries the trial by itself.
+    let mut r = Rig::new();
+    r.settle();
+    let table = crate::feast::cell_centre((ORIGIN.0 + 10, ORIGIN.1 - 1, ORIGIN.2 - 3));
+    let guests = crate::feast::gather(table, [], crate::feast::villagers_in(&r.ecs));
+    assert!(guests.len() >= 5, "the arena's villagers are the guests: {}", guests.len());
+    let def = scenario::named_builtin_def("grey-quarry").unwrap();
+    let bread = def.kit.iter().find(|k| k.name == "bread").expect("the kit has bread");
+    let held = crate::commands::builtins::give::resolve_item(&bread.name, bread.count).expect("bread is an item");
+    let feast = crate::feast::hold((ORIGIN.0 + 10, ORIGIN.1 - 1, ORIGIN.2 - 3), Some(&held), &guests, false)
+        .expect("a lone player can hold a feast with the arena villagers");
+    assert!(feast.guests >= 5);
+    r.bloom.note_feast(ORIGIN.0 + 10, ORIGIN.2 - 3, feast.guests);
+    r.run(10 * MINUTE);
+    assert!(r.scn.is_ended(), "the feast carries it: level {}", r.probe().level);
+    assert_eq!(r.scn.place_recovery().unwrap().ways(), vec!["people"]);
+}
+
+#[test]
 fn the_trials_tempo_is_what_makes_it_a_few_minutes() {
     // The same Feast at the world's own pace has hardly begun after four minutes.
     let mut slow = Rig::with_scale(Some(1.0));
@@ -410,16 +432,21 @@ fn the_arena_builds_the_terraces_fence_chest_and_meadow_the_trial_describes() {
     assert_eq!(at(1, 80, 1), block::CHEST);
     assert_eq!(at(-8, 80, 0), block::OAK_FENCE_GATE);
     assert_eq!(at(-15, 80, -6), block::OAK_FENCE_POST);
-    // 2 sheep, 1 cow, 2 rabbits, all outside the quarry's x range.
+    // 2 sheep, 1 cow, 2 rabbits outside the quarry's x range; 5 villagers on its first terrace.
     let mut census = std::collections::BTreeMap::new();
     for (_, (pos, kind)) in r.ecs.query::<(&crate::entity::Position, &crate::entity::MobKind)>().iter() {
-        assert!(pos.0.x < ORIGIN.0 as f32, "the animals are in the meadow, not the quarry: {}", pos.0.x);
+        if kind.0 == MobType::Villager {
+            assert!((6.0..14.0).contains(&pos.0.x), "the villagers stand on the first terrace: {}", pos.0.x);
+        } else {
+            assert!(pos.0.x < ORIGIN.0 as f32, "the animals are in the meadow, not the quarry: {}", pos.0.x);
+        }
         *census.entry(format!("{:?}", kind.0)).or_insert(0) += 1;
     }
     assert_eq!(census.get("Sheep"), Some(&2));
     assert_eq!(census.get("Cow"), Some(&1));
     assert_eq!(census.get("Rabbit"), Some(&2));
-    assert_eq!(census.len(), 3);
+    assert_eq!(census.get("Villager"), Some(&5));
+    assert_eq!(census.len(), 4);
 }
 
 /// Living world S1 — "Try again" on the Grey Quarry in its fresh arena. The

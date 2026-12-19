@@ -34,6 +34,33 @@ impl Layout {
 
 const GAP: f32 = 18.0;
 
+/// The trial this device launched last, as `(token, title)`, for the Trials
+/// tile's "Play again". `None` until one has been played.
+fn play_again() -> Option<(String, String)> {
+    let token = crate::graphics_settings::last_trial()?;
+    let title = crate::trials_gallery::title_of_token(&token)?;
+    Some((token, title))
+}
+
+/// Act on a press of the Trials tile.
+fn trials_hit(
+    hit: crate::trials_gallery_ui::TileHit,
+    again: Option<&(String, String)>,
+    state: &mut MenuState,
+    action: &mut MenuAction,
+) {
+    use crate::trials_gallery_ui::TileHit;
+    match hit {
+        TileHit::Open => state.trials_gallery.open(),
+        TileHit::PlayAgain => {
+            if let Some(def) = again.and_then(|(token, _)| crate::trials_gallery::play_def(token)) {
+                *action = MenuAction::PlayScenario { def: Box::new(def) };
+            }
+        }
+        TileHit::None => {}
+    }
+}
+
 /// Draw Home for one frame.
 pub(crate) fn draw(ui: &mut egui::Ui, state: &mut MenuState, m: &Metrics, keys: Keys) -> MenuAction {
     let mut action = MenuAction::None;
@@ -52,6 +79,7 @@ pub(crate) fn draw(ui: &mut egui::Ui, state: &mut MenuState, m: &Metrics, keys: 
             let w = ui.available_width();
             let layout = Layout::for_width(w, m.scale);
             let gap = m.px(GAP);
+            let again = play_again();
             let tile_h = match layout {
                 Layout::Phone => m.px(92.0),
                 _ => m.px(124.0),
@@ -67,9 +95,9 @@ pub(crate) fn draw(ui: &mut egui::Ui, state: &mut MenuState, m: &Metrics, keys: 
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = gap;
                         hero(ui, state, m, &icons, egui::vec2(hero_w, card_h), pic_h, keys, &mut action);
-                        if crate::trials_gallery_ui::draw_trials_tile(ui, egui::vec2(trials_w, card_h), m.scale) {
-                            state.trials_gallery.open();
-                        }
+                        let hit = crate::trials_gallery_ui::draw_trials_tile(
+                            ui, egui::vec2(trials_w, card_h), m.scale, again.as_ref().map(|a| a.1.as_str()));
+                        trials_hit(hit, again.as_ref(), state, &mut action);
                     });
                 }
                 Layout::Tablet | Layout::Phone => {
@@ -79,9 +107,9 @@ pub(crate) fn draw(ui: &mut egui::Ui, state: &mut MenuState, m: &Metrics, keys: 
                     hero(ui, state, m, &icons, egui::vec2(w, pic_h + text_h), pic_h, keys, &mut action);
                     ui.add_space(gap);
                     let th = if layout == Layout::Phone { m.px(150.0) } else { m.px(210.0) };
-                    if crate::trials_gallery_ui::draw_trials_tile(ui, egui::vec2(w, th), m.scale) {
-                        state.trials_gallery.open();
-                    }
+                    let hit = crate::trials_gallery_ui::draw_trials_tile(
+                        ui, egui::vec2(w, th), m.scale, again.as_ref().map(|a| a.1.as_str()));
+                    trials_hit(hit, again.as_ref(), state, &mut action);
                 }
             }
             ui.add_space(gap);

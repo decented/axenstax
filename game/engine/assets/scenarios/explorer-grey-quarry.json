@@ -93,7 +93,8 @@
     "mobs": [
       { "at": [-15, 0, -2], "mob": "sheep", "count": 2 },
       { "at": [-13, 0, 2], "mob": "cow", "count": 1 },
-      { "at": [-18, 0, 3], "mob": "rabbit", "count": 2 }
+      { "at": [-18, 0, 3], "mob": "rabbit", "count": 2 },
+      { "at": [10, 0, -3], "mob": "villager", "count": 5 }
     ],
     "drained": [
       {

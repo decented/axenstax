@@ -1,8 +1,8 @@
-//! The end card's flower for a `Place` trial (living world spec §6.1): four
-//! petals, life, ideas, people and time, drawn with egui shapes. A petal's size
-//! is that term's share of the recovery; ideas and time are not built yet, so
-//! they are drawn closed (a small, muted bud). One sentence and Satoshi's end
-//! line go under it.
+//! The end card's flower for a `Place` trial (living world spec §6.1): two
+//! petals, life and people, drawn with egui shapes. A petal's size is that
+//! term's share of the recovery. Ideas and time are not built, so they are not
+//! drawn at all (no closed buds). One sentence and Satoshi's end line go under
+//! it.
 
 use crate::place_trial::Recovery;
 
@@ -11,11 +11,9 @@ const CANVAS: f32 = 150.0;
 /// An open petal's length at a share of 0 and at a share of 1.
 const OPEN_MIN: f32 = 16.0;
 const OPEN_MAX: f32 = 62.0;
-/// A closed petal (a bud).
-const BUD_LEN: f32 = 14.0;
-const BUD_WIDTH: f32 = 5.0;
 
 /// The four directions, clockwise from the top: life, ideas, people, time.
+/// Only life (top) and people (bottom) are drawn.
 const DIRS: [(f32, f32); 4] = [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)];
 
 /// The outline of one petal rooted at `root`, pointing along the unit vector
@@ -46,30 +44,15 @@ pub fn draw_recovery(ui: &mut egui::Ui, recovery: &Recovery, satoshi_line: &str)
     let painter = ui.painter_at(rect);
     let centre = rect.center();
     let sizes = recovery.petals();
-    // Life and people open; ideas and time closed.
-    let open_colours = [
-        egui::Color32::from_rgb(236, 138, 170),
-        egui::Color32::TRANSPARENT,
-        egui::Color32::from_rgb(244, 190, 120),
-        egui::Color32::TRANSPARENT,
-    ];
-    let closed = egui::Color32::from_rgba_unmultiplied(150, 140, 165, 190);
-    for (i, dir) in DIRS.iter().enumerate() {
-        let is_open = i == 0 || i == 2;
-        if is_open {
-            let len = open_petal_len(sizes[i]);
-            painter.add(egui::Shape::convex_polygon(
-                petal_outline(centre, *dir, len, len * 0.62),
-                open_colours[i],
-                egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 120)),
-            ));
-        } else {
-            painter.add(egui::Shape::convex_polygon(
-                petal_outline(centre, *dir, BUD_LEN, BUD_WIDTH),
-                closed,
-                egui::Stroke::NONE,
-            ));
-        }
+    // Life and people only: the petals that exist.
+    let colours = [egui::Color32::from_rgb(236, 138, 170), egui::Color32::from_rgb(244, 190, 120)];
+    for (i, colour) in [0usize, 2].into_iter().zip(colours) {
+        let len = open_petal_len(sizes[i]);
+        painter.add(egui::Shape::convex_polygon(
+            petal_outline(centre, DIRS[i], len, len * 0.62),
+            colour,
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 120)),
+        ));
     }
     painter.circle_filled(centre, 7.0, egui::Color32::from_rgb(252, 226, 130));
     ui.add_space(6.0);
@@ -99,13 +82,23 @@ mod tests {
     }
 
     #[test]
-    fn bigger_share_means_a_longer_open_petal_and_buds_stay_small() {
+    fn bigger_share_means_a_longer_open_petal() {
         assert!(open_petal_len(0.8) > open_petal_len(0.2));
-        assert!(open_petal_len(0.0) > BUD_LEN, "even the smallest open petal outgrows a bud");
         assert_eq!(open_petal_len(7.0), open_petal_len(1.0), "clamped");
         let r = recovery(Terms { life: 0.0, people: 0.0 }, Terms { life: 0.6, people: 0.0 });
         let p = r.petals();
         assert!(p[0] > p[2] && p[1] == 0.0 && p[3] == 0.0);
+    }
+
+    #[test]
+    fn the_flower_draws_exactly_two_petals_and_the_centre() {
+        let ctx = egui::Context::default();
+        let r = recovery(Terms { life: 0.05, people: 0.0 }, Terms { life: 0.7, people: 0.4 });
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| draw_recovery(ui, &r, ""));
+        });
+        let polygons = out.shapes.iter().filter(|s| matches!(s.shape, egui::Shape::Path(_))).count();
+        assert_eq!(polygons, 2, "life and people only");
     }
 
     #[test]
