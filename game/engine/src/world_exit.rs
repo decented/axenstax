@@ -1615,7 +1615,7 @@ mod tests {
         assert_eq!(hg.state.live_world, Some(WorldKind::Local), "still live: a retry can save it");
         let (toast, _) = hg.state.toast.clone().expect("the player is told");
         assert!(toast.starts_with("Couldn't save: "), "{toast}");
-        assert!(toast.ends_with("Your last save is safe."), "{toast}");
+        assert!(toast.ends_with("Try saving again."), "{toast}");
         assert!(
             crate::save::world_dir(&name).join("autosave/world.dat").is_file(),
             "the crash-recovery autosave is kept"
@@ -1699,7 +1699,7 @@ mod tests {
         hg.state.pause_save();
         assert!(dir.join("autosave/world.dat").is_file(), "a failed save keeps the autosave");
         let (toast, _) = hg.state.toast.clone().expect("the player is told");
-        assert!(toast.starts_with("Couldn't save: ") && toast.ends_with("Your last save is safe."));
+        assert!(toast.starts_with("Couldn't save: ") && toast.ends_with("Try saving again."));
 
         // Repaired: the save lands and supersedes the autosave.
         match good_meta {
