@@ -16,9 +16,13 @@ use crate::remote_client::RemoteIdentity;
 use crate::reserve::{ReserveState, RichnessTier};
 use crate::screen::ViewportRect;
 
+pub(crate) mod brief;
 pub(crate) mod guide;
+pub(crate) mod satoshi_face;
 pub(crate) mod steps;
 pub(crate) mod touch_trial;
+pub(crate) mod trial_badge;
+pub(crate) mod trial_top;
 
 /// Theme colours for the HUD.
 const SLOT_BG: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(13, 27, 30, 220);
@@ -431,8 +435,9 @@ pub fn draw_minimap(
         let rect = crate::touch_input::TouchLayout::for_hud(ctx).place_rect(vp.width, rect);
         (vp.x + rect.left(), vp.y + rect.top(), rect.width())
     } else {
-        let side = crate::minimap::MINIMAP_DISPLAY_PTS;
-        (vp.x + vp.width - side - 8.0, vp.y + 8.0, side)
+        let view = egui::Rect::from_min_size(egui::pos2(vp.x, vp.y), egui::vec2(vp.width, vp.height));
+        let rect = trial_top::desktop_map(view);
+        (rect.left(), rect.top(), rect.width())
     };
     egui::Area::new(egui::Id::new(("minimap", pidx)))
         .order(egui::Order::Foreground)
@@ -595,69 +600,18 @@ pub fn draw_trial_clock(
     blocks_done: u32,
     blocks_total: u32,
 ) {
+    let accent = trial_top::clock_accent();
     if crate::touch_input::is_touch_device() {
         let time = crate::trials::format_time(elapsed_ticks);
         let label = if blocks_total > 0 {
-            format!("{time}   ·   {blocks_done}/{blocks_total} blocks")
+            format!("{time}   \u{b7}   {blocks_done}/{blocks_total} blocks")
         } else {
             time
         };
-        touch_trial::draw(ctx, viewport, label);
+        touch_trial::draw_accent(ctx, viewport, label, accent);
         return;
     }
-    let ppp = ctx.pixels_per_point();
-    let vp = ViewportPts::from_physical(viewport, ppp);
-    egui::Area::new(egui::Id::new("trial_clock"))
-        .order(egui::Order::Foreground)
-        // Task 16 — display-only: don't hit-test (see sign_readout).
-        .interactable(false)
-        .fixed_pos(egui::pos2(vp.x + vp.width / 2.0 - 90.0, vp.y + 10.0))
-        .show(ctx, |ui| {
-            egui::Frame::popup(&ctx.global_style())
-                .fill(egui::Color32::from_rgba_premultiplied(15, 25, 40, 210))
-                .show(ui, |ui| {
-                    ui.set_width(170.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            egui::RichText::new(format!("⚡ {name}"))
-                                .size(12.0)
-                                .color(egui::Color32::from_rgb(150, 205, 255)),
-                        );
-                        ui.label(
-                            egui::RichText::new(crate::trials::format_time(elapsed_ticks))
-                                .size(26.0)
-                                .strong()
-                                .color(egui::Color32::WHITE),
-                        );
-                        // Distance progress — "how far have I run?" the clock alone
-                        // never answered. A bar + "X / N blocks" readout.
-                        if blocks_total > 0 {
-                            let frac = (blocks_done as f32 / blocks_total as f32).clamp(0.0, 1.0);
-                            ui.add(
-                                egui::ProgressBar::new(frac)
-                                    .desired_width(150.0)
-                                    .fill(egui::Color32::from_rgb(120, 200, 255))
-                                    .text(
-                                        egui::RichText::new(format!(
-                                            "{blocks_done} / {blocks_total} blocks"
-                                        ))
-                                        .size(11.0)
-                                        .strong(),
-                                    ),
-                            );
-                        }
-                        let best = match best_ticks {
-                            Some(t) => format!("best {}", crate::trials::format_time(t)),
-                            None => "first run!".to_string(),
-                        };
-                        ui.label(
-                            egui::RichText::new(best)
-                                .size(12.0)
-                                .color(egui::Color32::from_rgb(255, 220, 130)),
-                        );
-                    });
-                });
-        });
+    trial_badge::paint_clock(ctx, viewport, name, accent, elapsed_ticks, best_ticks, blocks_done, blocks_total);
 }
 
 #[path = "hud_ui_results.rs"]
@@ -2496,6 +2450,7 @@ pub fn draw_objective_panel(
     controls: steps::Controls,
 ) -> bool {
     let safe = crate::craft_ui::viewport_points(ctx, viewport);
+    brief::note_steps_drawn(ctx);
     if crate::touch_input::is_touch_device() {
         let panel = crate::touch_input::objective_rect(safe.width(), safe.height()).translate(safe.min.to_vec2());
         return draw_touch_steps(ctx, panel, title, how_to, progress, controls.tool, controls.large);
@@ -2528,8 +2483,9 @@ pub(crate) fn draw_touch_steps(
             ui.set_clip_rect(rect);
             ui.set_min_size(rect.size());
             ui.set_max_size(rect.size());
-            ui.painter().rect_filled(rect, 8.0, crate::brand::SURFACE);
+            trial_top::paint_panel(ui.painter(), rect, crate::brand::LANTERN);
             let mut reading = rect.shrink(9.0);
+            reading.min.x += trial_top::STRIPE_W;
             if let Some(label) = tool {
                 let button = if reading.width() >= 290.0 || reading.height() < 112.0 {
                     let centre = egui::pos2(reading.right() - 56.0, reading.center().y);
@@ -2557,68 +2513,25 @@ pub(crate) fn draw_touch_steps(
                     .auto_shrink([false, false])
                     .max_height(ui.available_height())
                     .show(ui, |ui| {
-                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                        ui.label(egui::RichText::new(touch_trial::short_name(title)).strong().size(size(17.0)).color(crate::brand::LANTERN));
-                        if !progress.is_empty() {
-                            ui.label(egui::RichText::new(progress).strong().size(size(14.0)).color(crate::brand::STONE));
-                        }
-                        ui.label(egui::RichText::new(steps).size(size(15.0)).color(crate::brand::STONE));
+                        // The same rows as the keyboard's Steps: markers, hanging
+                        // indents and Satoshi's tip beside his portrait.
+                        let w = ui.available_width();
+                        let doc = steps::doc::layout(ui.ctx(), w, touch_trial::short_name(title), progress, steps, true, size);
+                        let (at, _) = ui.allocate_exact_size(egui::vec2(w, doc.height), egui::Sense::hover());
+                        let clip = ui.clip_rect();
+                        doc.paint(ui.ctx(), ui.painter(), at.min, egui::Rangef::new(0.0, doc.height), clip);
                     });
             });
         });
     pressed
 }
 
-/// Trials — Satoshi's spoken intro card, shown for a few seconds at the top of
-/// the screen when a trial starts (his `intro` from `scenario::trial_satoshi`).
-/// Non-blocking and self-dismissing: a warm "Satoshi:" speech bubble that lets
-/// the kid hear the guide before they glance at the steps (H). Player 0 only.
+/// Trials — Satoshi's spoken intro card when a trial starts (his `intro` from
+/// `scenario::trial_satoshi`): his portrait and a speech bubble below the trial line,
+/// placed and sized by [`brief`] so it never covers the clock, the minimap or a control.
+/// Non-blocking and self-dismissing. Player 0 only.
 pub fn draw_satoshi_brief(ctx: &egui::Context, viewport: &ViewportRect, title: &str, intro: &str, keys: &Bindings) {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    let w = 520.0_f32;
-    let origin = egui::pos2(
-        vp.x + vp.width / 2.0 - w / 2.0,
-        vp.y + vp.height * 0.05,
-    );
-    egui::Area::new(egui::Id::new("satoshi_brief"))
-        .fixed_pos(origin)
-        .order(egui::Order::Foreground)
-        // Task 16 — display-only: don't hit-test (see sign_readout).
-        .interactable(false)
-        .show(ctx, |ui| {
-            egui::Frame::popup(&ctx.global_style())
-                .fill(egui::Color32::from_rgba_premultiplied(24, 20, 36, 244))
-                .stroke(egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 210, 130)))
-                .inner_margin(egui::Margin::same(16))
-                .show(ui, |ui| {
-                    ui.set_max_width(w);
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("🧙").size(22.0));
-                        ui.add_space(4.0);
-                        ui.vertical(|ui| {
-                            ui.label(
-                                egui::RichText::new(format!("Satoshi — {title}"))
-                                    .size(16.0)
-                                    .strong()
-                                    .color(egui::Color32::from_rgb(255, 210, 130)),
-                            );
-                            ui.add_space(4.0);
-                            ui.label(
-                                egui::RichText::new(intro)
-                                    .size(15.0)
-                                    .color(egui::Color32::from_rgb(235, 235, 245)),
-                            );
-                            ui.add_space(6.0);
-                            ui.label(
-                                egui::RichText::new(format!("Press {} any time for the steps", keys.hint(Action::Help)))
-                                    .size(12.0)
-                                    .italics()
-                                    .color(egui::Color32::from_gray(165)),
-                            );
-                        });
-                    });
-                });
-        });
+    let _ = brief::draw(ctx, viewport, title, intro, keys);
 }
 
 /// Goal 1 — small scenario status badge (top-centre): the clock + running work
@@ -2627,6 +2540,13 @@ pub fn draw_satoshi_brief(ctx: &egui::Context, viewport: &ViewportRect, title: &
 /// Nostrich ride speedometer (player 0, top-centre, just under the scenario
 /// badge). A wind-up bar that fills as the bird builds speed, flashing
 /// "💧 WATER-READY!" once you're fast enough to skim across water.
+/// A ride meter's top: under whatever the trial line painted this pass, else where it
+/// always sat (46 points down).
+fn meter_top(ctx: &egui::Context, viewport: &ViewportRect, vp: ViewportPts) -> f32 {
+    let below = trial_top::noted(ctx, viewport).map_or(0.0, |r| r.bottom() + 6.0);
+    (vp.y + 46.0).max(below)
+}
+
 pub fn draw_nostrich_speed(ctx: &egui::Context, viewport: &ViewportRect, speed: f32) {
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
     let frac = (speed / crate::nostrich_ride::MAX_SPEED).clamp(0.0, 1.0);
@@ -2639,10 +2559,7 @@ pub fn draw_nostrich_speed(ctx: &egui::Context, viewport: &ViewportRect, speed: 
         format!("🪶 {meter}")
     };
     let approx_w = 240.0_f32;
-    let origin = egui::pos2(
-        vp.x + vp.width / 2.0 - approx_w / 2.0,
-        vp.y + 46.0,
-    );
+    let origin = egui::pos2(vp.x + vp.width / 2.0 - approx_w / 2.0, meter_top(ctx, viewport, vp));
     let (fill, fg) = if water_ready {
         (
             egui::Color32::from_rgba_premultiplied(20, 60, 90, 225),
@@ -2654,7 +2571,7 @@ pub fn draw_nostrich_speed(ctx: &egui::Context, viewport: &ViewportRect, speed: 
             egui::Color32::from_rgb(255, 200, 120),
         )
     };
-    egui::Area::new(egui::Id::new("nostrich_speed"))
+    let shown = egui::Area::new(egui::Id::new("nostrich_speed"))
         .fixed_pos(origin)
         .interactable(false)
         .order(egui::Order::Tooltip)
@@ -2663,6 +2580,7 @@ pub fn draw_nostrich_speed(ctx: &egui::Context, viewport: &ViewportRect, speed: 
                 ui.label(egui::RichText::new(label).size(16.0).color(fg).strong());
             });
         });
+    trial_top::note(ctx, viewport, shown.response.rect);
 }
 
 /// Tier 3 S8b P2 — the blimp's gas bar (player 0, top-centre, where the Nostrich speedometer sits):
@@ -2672,9 +2590,9 @@ pub fn draw_blimp_gas(ctx: &egui::Context, viewport: &ViewportRect, band: u8) {
     let meter: String = (0..4).map(|i| if i < band { '▰' } else { '▱' }).collect();
     let label = if band == 0 { format!("Gas {meter}  low") } else { format!("Gas {meter}") };
     let approx_w = 160.0_f32;
-    let origin = egui::pos2(vp.x + vp.width / 2.0 - approx_w / 2.0, vp.y + 46.0);
+    let origin = egui::pos2(vp.x + vp.width / 2.0 - approx_w / 2.0, meter_top(ctx, viewport, vp));
     let fg = if band == 0 { egui::Color32::from_rgb(255, 170, 120) } else { egui::Color32::from_rgb(200, 230, 255) };
-    egui::Area::new(egui::Id::new("blimp_gas"))
+    let shown = egui::Area::new(egui::Id::new("blimp_gas"))
         .fixed_pos(origin)
         .interactable(false)
         .order(egui::Order::Tooltip)
@@ -2685,6 +2603,7 @@ pub fn draw_blimp_gas(ctx: &egui::Context, viewport: &ViewportRect, band: u8) {
                     ui.label(egui::RichText::new(label).size(16.0).color(fg).strong());
                 });
         });
+    trial_top::note(ctx, viewport, shown.response.rect);
 }
 
 pub fn draw_scenario_hud(
@@ -2695,134 +2614,22 @@ pub fn draw_scenario_hud(
     // "Keep playing" closed the end card: the finished run reads "Done".
     card_closed: bool,
 ) {
-    let title = crate::trials_loop::trial_title(scenario.display_name());
-    let kept_playing = card_closed && scenario.shows_blocking_end_card();
+    let accent = trial_top::accent_for(scenario.display_name());
     if crate::touch_input::is_touch_device() {
+        let title = crate::trials_loop::trial_title(scenario.display_name());
+        let kept_playing = card_closed && scenario.shows_blocking_end_card();
         if kept_playing {
-            touch_trial::draw(ctx, viewport, format!("{title} \u{b7} Done"));
+            touch_trial::draw_accent(ctx, viewport, format!("{title} \u{b7} Done"), accent);
         } else if let Some(label) = touch_trial::status(scenario) {
-            touch_trial::draw(ctx, viewport, label);
+            touch_trial::draw_accent(ctx, viewport, label, accent);
         }
         return;
     }
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    // The badge content depends on objective + state. Timed runs count DOWN and
-    // hand off to a blocking modal on end; the Satori speedrun counts UP and ends
-    // with a NON-blocking "Genesis Block!" celebration (the player keeps playing).
-    let label = match scenario.def().objective {
-        crate::scenario::Objective::Timed { .. } => {
-            if scenario.is_ended() {
-                return; // the blocking end-card (drawn elsewhere) shows the result
-            }
-            let secs_total = scenario.remaining_ticks() / 20;
-            let line = format!("⏱  {}:{:02}", secs_total / 60, secs_total % 60);
-            match scenario.def().scoring {
-                crate::scenario::Scoring::Work => format!("{line}   Score {}", scenario.score()),
-                crate::scenario::Scoring::BlocksMined => format!("{line}   ⛏ {} mined", scenario.score()),
-                crate::scenario::Scoring::InventoryVariety => {
-                    format!("{line}   🎒 {} different", scenario.score())
-                }
-                crate::scenario::Scoring::None => line,
-            }
-        }
-        crate::scenario::Objective::FirstSatori => {
-            if scenario.is_ended() {
-                let t = scenario.result_tick().unwrap_or_else(|| scenario.elapsed_ticks());
-                let secs_total = t / 20;
-                let day = t / 24_000 + 1;
-                format!(
-                    "🏆  Genesis Block!  {}:{:02}  ·  Day {}",
-                    secs_total / 60,
-                    secs_total % 60,
-                    day
-                )
-            } else {
-                let secs_total = scenario.elapsed_ticks() / 20;
-                format!("⛏  {}:{:02}", secs_total / 60, secs_total % 60)
-            }
-        }
-        // Free-roam exploration shows no objective HUD.
-        crate::scenario::Objective::FreeRoam => return,
-        // Feature-coverage challenges: render "name — done / total" progress
-        // (Action count, or completed steps/items), and a non-blocking
-        // "complete!" celebration on the finishing frame.
-        crate::scenario::Objective::Action { .. }
-        | crate::scenario::Objective::Place { .. }
-        | crate::scenario::Objective::Sequence { .. }
-        | crate::scenario::Objective::Checklist { .. }
-        | crate::scenario::Objective::AnyOf { .. } => {
-            if scenario.is_ended() {
-                if kept_playing {
-                    format!("✅  {title}  ·  Done")
-                } else if scenario.shows_blocking_end_card() {
-                    return; // the blocking completion card (drawn elsewhere) shows the result
-                } else {
-                    format!("✅  {title}  —  complete!")
-                }
-            } else if let crate::scenario::Objective::Place { .. } = &scenario.def().objective {
-                // A place coming back to life reads in words, never a number
-                // (just the name until its probe has been read, about a second).
-                match scenario.place_stage_phrase() {
-                    Some(phrase) => format!("\u{1F338}  {title}  \u{2014}  {phrase}"),
-                    None => format!("\u{1F338}  {title}"),
-                }
-            } else if let Some((done, total)) = scenario.objective_progress() {
-                // For a stepped trial, name the step you're on so the badge says
-                // WHAT to do now, not just "1 / 4".
-                let stepped = matches!(
-                    scenario.def().objective,
-                    crate::scenario::Objective::Sequence { .. }
-                        | crate::scenario::Objective::Checklist { .. }
-                        | crate::scenario::Objective::AnyOf { .. }
-                );
-                let step_label = if stepped {
-                    scenario.current_step().and_then(|i| {
-                        crate::scenario::trial_tasks_for_display(scenario.display_name())
-                            .and_then(|t| t.lines.get(i).cloned())
-                    })
-                } else {
-                    None
-                };
-                match step_label {
-                    Some(lbl) => format!("🎯  {title}  ·  {done}/{total}  ·  {lbl}"),
-                    None => format!("🎯  {title}  —  {done} / {total}"),
-                }
-            } else {
-                return;
-            }
-        }
-    };
-    draw_scenario_badge(ctx, &vp, player_index, label);
-}
-
-/// The trial badge's fill.
-const SCENARIO_BADGE_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(20, 30, 60, 220);
-
-/// The badge, top-centre of the seat's view, centred on its measured width
-/// (egui's pivot) and wrapped to fit inside the view.
-fn draw_scenario_badge(ctx: &egui::Context, vp: &ViewportPts, player_index: usize, label: String) {
-    let max_text = (vp.width - 48.0).max(80.0);
-    egui::Area::new(egui::Id::new(("scenario_hud", player_index)))
-        .pivot(egui::Align2::CENTER_TOP)
-        .fixed_pos(egui::pos2(vp.x + vp.width / 2.0, vp.y + 12.0))
-        .interactable(false)
-        .order(egui::Order::Tooltip)
-        .show(ctx, |ui| {
-            egui::Frame::popup(&ctx.global_style())
-                .fill(SCENARIO_BADGE_FILL)
-                .show(ui, |ui| {
-                    ui.set_max_width(max_text);
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(label)
-                                .size(18.0)
-                                .color(egui::Color32::from_rgb(255, 210, 130))
-                                .strong(),
-                        )
-                        .wrap(),
-                    );
-                });
-        });
+    // Timed runs count down and hand off to a blocking card on end; the Satori
+    // speedrun counts up and ends with a non-blocking "Genesis Block!" line.
+    if let Some(badge) = trial_badge::content(scenario, card_closed) {
+        trial_badge::paint(ctx, viewport, player_index, &badge, accent);
+    }
 }
 
 /// Dig Dash's result: how many blocks the player mined, said plainly.
