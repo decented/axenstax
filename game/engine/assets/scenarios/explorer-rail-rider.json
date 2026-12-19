@@ -5,47 +5,26 @@
     { "block": "cobblestone", "at": [0, 0, 0] },
     { "block": "cobblestone", "at": [1, 0, 0] },
     { "block": "cobblestone", "at": [2, 0, 0] },
-    { "block": "cobblestone", "at": [3, 0, 0] },
+    { "block": "amethyst", "at": [3, 0, 0] },
     { "block": "track", "at": [0, 1, 0] },
     { "block": "track", "at": [1, 1, 0] },
     { "block": "track", "at": [3, 1, 0] },
     { "block": "track", "at": [2, 1, 0] }
   ],
   "unlock": {
-    "after": [
-      "ride"
-    ],
+    "after": ["ride"],
     "hint": "Something about a track and a cart\u2026"
   },
   "kit": [
-    {
-      "name": "rail",
-      "count": 32
-    },
-    {
-      "name": "cart",
-      "count": 2
-    }
+    { "name": "rail", "count": 32 },
+    { "name": "cart", "count": 2 }
   ],
   "objective": {
     "Sequence": {
       "steps": [
-        {
-          "Action": {
-            "event": {
-              "PlaceBlock": {
-                "block": 260
-              }
-            },
-            "count": 3
-          }
-        },
-        {
-          "Action": {
-            "event": "RideEntity",
-            "count": 1
-          }
-        }
+        { "Action": { "event": { "PlaceBlock": { "block": 260 } }, "count": 3 } },
+        { "Action": { "event": "RideEntity", "count": 1 } },
+        { "Action": { "event": { "StandOn": { "block": 73 } }, "count": 1 } }
       ]
     }
   },
@@ -53,55 +32,13 @@
   "time_lock": "day",
   "mobs_enabled": false,
   "arena": {
+    "fills": [
+      { "from": [2, -1, 0], "to": [11, -1, 0], "block": "cobblestone" }
+    ],
     "blocks": [
-      {
-        "at": [
-          2,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          5,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          6,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          7,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      }
+      { "at": [12, -1, 0], "block": "amethyst" },
+      { "at": [13, 0, 0], "block": "fence_post" },
+      { "at": [13, 1, 0], "block": "lantern" }
     ]
   },
   "world_type": "flat"

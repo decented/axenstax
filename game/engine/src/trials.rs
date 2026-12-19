@@ -585,6 +585,8 @@ pub const TRIAL_ORDER: &[(TrialType, TrialRef)] = &[
     (TrialType::Brave, TrialRef::Challenge("breach-and-clear")),
     (TrialType::Brave, TrialRef::Challenge("armour-up")),
     (TrialType::Brave, TrialRef::Challenge("champion")),
+    (TrialType::Brave, TrialRef::Challenge("hook-and-swing")),
+    (TrialType::Brave, TrialRef::Challenge("up-and-away")),
     // Act two (living world): a place trial, unlocked when somewhere in the
     // player's own world goes grey, or after Power Plant.
     (TrialType::Bloom, TrialRef::Challenge("grey-quarry")),
@@ -1076,10 +1078,10 @@ mod tests {
                 assert!(def.unlock.is_some(), "{token} must appear by doing (give it an unlock)");
             }
         }
-        // 37 trials in the list: the front shelf, the 26 that appear by doing,
+        // 39 trials in the list: the front shelf, the 28 that appear by doing,
         // and Scavenger.
         let challenges = TRIAL_ORDER.iter().filter(|(_, r)| matches!(r, TrialRef::Challenge(_))).count();
-        assert_eq!(challenges, 37);
+        assert_eq!(challenges, 39);
     }
 
     #[test]

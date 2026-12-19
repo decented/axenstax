@@ -58,8 +58,8 @@ pub(crate) fn trial_satoshi_touch(token: &str) -> (&'static str, &'static str) {
             "Face the sticky piston towards the block you want to move. Connect the lever with cable, then aim at the lever and tap Place.",
         ),
         "rail-rider" => (
-            "You can lay the railway and take its first ride.",
-            "Tap Place to lay connected rails. Select the cart and tap Place on a rail. Choose an empty slot, aim at the cart and tap Place to climb in.",
+            "Lay the railway up to the purple block, then take its first ride.",
+            "Tap Place to lay connected rails onto the purple block. Select the cart and tap Place on a rail. Choose an empty slot, aim at the cart and tap Place to climb in.",
         ),
         "bucket" => (
             "There’s a dry trough waiting for water. Or would you like to build your own pool?",
@@ -86,8 +86,8 @@ pub(crate) fn trial_satoshi_touch(token: &str) -> (&'static str, &'static str) {
             "Select the rod. Aim at the pond and tap Place to cast. Tap Place again as soon as the float dips and splashes.",
         ),
         "ride" => (
-            "The horse and the Nostrich are both ready for a ride. Who’s coming with you?",
-            "Choose an empty slot, walk up close and aim at the animal. Tap Place to climb aboard. Use the stick to steer.",
+            "The horse and the Nostrich are both ready for a ride. Can you reach the far post?",
+            "Choose an empty slot, walk up close and aim at the animal. Tap Place to climb aboard. Use the stick to steer onto the purple patch by the lantern post.",
         ),
         "vendor-sale" => (
             "The stall has bread and you have spare stone. Fancy a swap?",
@@ -102,8 +102,8 @@ pub(crate) fn trial_satoshi_touch(token: &str) -> (&'static str, &'static str) {
             "Hold Break to gather a little of each material. Open Inventory and turn logs into planks, then sticks. Each new kind counts once.",
         ),
         "lava-floor" => (
-            "The floor is lava! Can you make a path of stepping stones all the way across?",
-            "Aim at the edge of a block and tap Place to extend the path. Use the stick to move and tap Jump to cross a gap.",
+            "The floor is lava! Can you make a path of stepping stones to the purple block?",
+            "Aim at the edge of a block and tap Place to extend the path. Use the stick to move, and tap Jump to cross a gap and climb onto the purple block.",
         ),
         "funny-farm" => (
             "A whole farm to look after. Who needs you first?",
@@ -152,6 +152,14 @@ pub(crate) fn trial_satoshi_touch(token: &str) -> (&'static str, &'static str) {
         "kill" | "armour-up" | "breach-and-clear" | "champion" => (
             "Tap Steps to see the Trial objectives.",
             "Tap Pause, then Controls to review the touch buttons.",
+        ),
+        "hook-and-swing" => (
+            "See that beam high over the tower? Hook it, reel yourself up and land on the purple top.",
+            "Aim at the beam and tap the hook button. Hold Jump to reel in, then tap the hook button again over the purple top to let go.",
+        ),
+        "up-and-away" => (
+            "A blimp full of gas and a tower on the skyline. Fly up and land on the purple pad on top!",
+            "Choose an empty slot, aim at the blimp and tap Place to climb in. Steer with the stick, hold Jump to rise and Sneak to sink onto the pad.",
         ),
         // The Grey Quarry's story has no input prompts. Keep its authored lines.
         _ => super::trial_satoshi(token),

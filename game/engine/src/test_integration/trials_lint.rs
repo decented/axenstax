@@ -107,6 +107,8 @@ fn event_variant_name(e: &ChallengeEvent) -> &'static str {
         ChallengeEvent::PlaceWentGrey => "PlaceWentGrey",
         ChallengeEvent::HoldFeast => "HoldFeast",
         ChallengeEvent::ClaimCommons => "ClaimCommons",
+        ChallengeEvent::StandOn { .. } => "StandOn",
+        ChallengeEvent::GrappleHook => "GrappleHook",
     }
 }
 
@@ -165,7 +167,14 @@ fn check_events_fired_in_gameplay(defs: &[(&str, ScenarioDef)], game_loop_src: &
 
 #[test]
 fn every_objective_event_is_fired_in_gameplay() {
-    let game_loop_src = concat!(include_str!("../game_loop.rs"), "\n", include_str!("../machine_client.rs"));
+    let game_loop_src = concat!(
+        include_str!("../game_loop.rs"),
+        "\n",
+        include_str!("../machine_client.rs"),
+        "\n",
+        // `StandOn` is judged and fired from the scenario's own look.
+        include_str!("../scenario/stand_on.rs"),
+    );
     check_events_fired_in_gameplay(&all_bundled_defs(), game_loop_src)
         .unwrap_or_else(|e| panic!("{e}"));
 }
@@ -691,7 +700,7 @@ fn check_arena_provides_bites_on_an_undersupplied_mob_count() {
     let mut def = fixture_def(Objective::Action { event: ChallengeEvent::KillMob, count: 5 });
     def.arena = Some(ArenaSetup {
         blocks: vec![],
-        mobs: vec![crate::scenario::ArenaMob { at: [1, 0, 0], mob: "brigand".to_string(), count: 1 }],
+        mobs: vec![crate::scenario::ArenaMob { at: [1, 0, 0], mob: "brigand".to_string(), count: 1, gas: None }],
         ..Default::default()
     });
     let err = check_arena_provides_objective_targets(&[("bad-trial", def)])
@@ -712,8 +721,8 @@ fn check_arena_provides_bites_on_an_unbreedable_pair() {
     def.arena = Some(ArenaSetup {
         blocks: vec![],
         mobs: vec![
-            crate::scenario::ArenaMob { at: [1, 0, 0], mob: "cow".to_string(), count: 1 },
-            crate::scenario::ArenaMob { at: [2, 0, 0], mob: "pig".to_string(), count: 1 },
+            crate::scenario::ArenaMob { at: [1, 0, 0], mob: "cow".to_string(), count: 1, gas: None },
+            crate::scenario::ArenaMob { at: [2, 0, 0], mob: "pig".to_string(), count: 1, gas: None },
         ],
         ..Default::default()
     });
@@ -729,7 +738,7 @@ fn check_arena_provides_bites_on_a_tame_trial_with_an_untameable_arena() {
     let mut def = fixture_def(Objective::Action { event: ChallengeEvent::TameMob, count: 1 });
     def.arena = Some(ArenaSetup {
         blocks: vec![],
-        mobs: vec![crate::scenario::ArenaMob { at: [1, 0, 0], mob: "cow".to_string(), count: 1 }],
+        mobs: vec![crate::scenario::ArenaMob { at: [1, 0, 0], mob: "cow".to_string(), count: 1, gas: None }],
         ..Default::default()
     });
     let err = check_arena_provides_objective_targets(&[("bad-trial", def)])
@@ -744,7 +753,7 @@ fn check_arena_provides_bites_on_a_ride_trial_with_a_non_rideable_arena() {
     let mut def = fixture_def(Objective::Action { event: ChallengeEvent::RideEntity, count: 1 });
     def.arena = Some(ArenaSetup {
         blocks: vec![],
-        mobs: vec![crate::scenario::ArenaMob { at: [1, 0, 0], mob: "pig".to_string(), count: 1 }],
+        mobs: vec![crate::scenario::ArenaMob { at: [1, 0, 0], mob: "pig".to_string(), count: 1, gas: None }],
         ..Default::default()
     });
     let err = check_arena_provides_objective_targets(&[("bad-trial", def)])
@@ -758,7 +767,7 @@ fn check_arena_provides_bites_on_a_shear_trial_with_the_wrong_species() {
     let mut def = fixture_def(Objective::Action { event: ChallengeEvent::ShearOrMilk, count: 1 });
     def.arena = Some(ArenaSetup {
         blocks: vec![],
-        mobs: vec![crate::scenario::ArenaMob { at: [1, 0, 0], mob: "horse".to_string(), count: 1 }],
+        mobs: vec![crate::scenario::ArenaMob { at: [1, 0, 0], mob: "horse".to_string(), count: 1, gas: None }],
         ..Default::default()
     });
     let err = check_arena_provides_objective_targets(&[("bad-trial", def)])
@@ -894,8 +903,8 @@ fn check_unfiltered_bites_on_an_unacknowledged_multi_species_arena() {
     def.arena = Some(ArenaSetup {
         blocks: vec![],
         mobs: vec![
-            crate::scenario::ArenaMob { at: [1, 0, 0], mob: "cow".to_string(), count: 1 },
-            crate::scenario::ArenaMob { at: [2, 0, 0], mob: "pig".to_string(), count: 1 },
+            crate::scenario::ArenaMob { at: [1, 0, 0], mob: "cow".to_string(), count: 1, gas: None },
+            crate::scenario::ArenaMob { at: [2, 0, 0], mob: "pig".to_string(), count: 1, gas: None },
         ],
         ..Default::default()
     });
@@ -911,7 +920,7 @@ fn check_unfiltered_does_not_flag_a_single_species_arena() {
     let mut def = fixture_def(Objective::Action { event: ChallengeEvent::TameMob, count: 1 });
     def.arena = Some(ArenaSetup {
         blocks: vec![],
-        mobs: vec![crate::scenario::ArenaMob { at: [1, 0, 0], mob: "wolf".to_string(), count: 1 }],
+        mobs: vec![crate::scenario::ArenaMob { at: [1, 0, 0], mob: "wolf".to_string(), count: 1, gas: None }],
         ..Default::default()
     });
     check_unfiltered_event_trials_are_intentional(&[("fine-trial", def)])
@@ -1587,4 +1596,116 @@ fn check_every_arena_trial_names_its_ground_bites_on_an_arena_with_no_ground() {
     def.world_type = None;
     def.arena_seed = Some(180);
     check_every_arena_trial_names_its_ground(&[("seeded", def)]).expect("a fixed seed names its ground");
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// StandOn, GrappleHook and a blimp's starting gas
+// ─────────────────────────────────────────────────────────────────────────
+
+/// Does the arena lay at least one block of `id`, as a single block or in a fill?
+fn arena_lays(arena: Option<&ArenaSetup>, id: BlockId) -> bool {
+    let is = |name: &str| resolve_item(name, 1).ok().and_then(|s| s.item.as_block()) == Some(id);
+    arena.is_some_and(|a| a.blocks.iter().any(|b| is(&b.block)) || a.fills.iter().any(|f| is(&f.block)))
+}
+
+/// A `StandOn` leaf names a block (an unnamed one is never looked for, so it
+/// could never complete) that the arena lays; it is never an unlock `on` event
+/// (it is only looked for while a trial has it open); a `GrappleHook` leaf's
+/// kit holds a grappling hook; and an arena mob's `gas` is `"full"`, on a blimp.
+fn check_stand_on_hook_and_gas(defs: &[(&str, ScenarioDef)]) -> Result<(), String> {
+    for (token, def) in defs {
+        for (event, _) in collect_leaf_events(&def.objective) {
+            match event {
+                ChallengeEvent::StandOn { block: None } => {
+                    return Err(format!(
+                        "{token}: a StandOn leaf must name its block (`{{\"StandOn\": {{\"block\": 73}}}}`); \
+                         an unnamed one is never looked for and can never complete."
+                    ));
+                }
+                ChallengeEvent::StandOn { block: Some(id) } if !arena_lays(def.arena.as_ref(), *id) => {
+                    return Err(format!(
+                        "{token}: a StandOn leaf waits for block id {id}, but the arena never lays one. \
+                         Add the marked spot to arena.blocks or arena.fills."
+                    ));
+                }
+                ChallengeEvent::GrappleHook
+                    if !def.kit.iter().any(|k| {
+                        resolve_item(&k.name, 1).is_ok_and(|s| crate::grapple::is_hook(Some(&s.item)))
+                    }) =>
+                {
+                    return Err(format!(
+                        "{token}: a GrappleHook leaf needs a grappling hook in the kit (`\"grappling_hook\"`)."
+                    ));
+                }
+                _ => {}
+            }
+        }
+        if let Some(u) = &def.unlock
+            && u.on.iter().any(|e| matches!(e, ChallengeEvent::StandOn { .. }))
+        {
+            return Err(format!(
+                "{token}: StandOn is only looked for while a trial has it open, so as an unlock `on` \
+                 event it would never fire. Unlock this trial `after` another, or on another event."
+            ));
+        }
+        for m in def.arena.iter().flat_map(|a| a.mobs.iter()) {
+            if let Some(gas) = &m.gas
+                && (gas != "full" || MobType::from_name(&m.mob) != Some(MobType::Blimp))
+            {
+                return Err(format!(
+                    "{token}: arena mob {} has `\"gas\": \"{gas}\"`; `gas` is only for a blimp, and \
+                     its one value is \"full\".",
+                    m.mob
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn stand_on_hook_and_gas_rows_are_sound() {
+    check_stand_on_hook_and_gas(&all_bundled_defs()).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn check_stand_on_hook_and_gas_bites() {
+    let amethyst = Some(crate::block::AMETHYST_BLOCK);
+    // An unnamed StandOn.
+    let def = fixture_def(Objective::Action { event: ChallengeEvent::StandOn { block: None }, count: 1 });
+    assert!(check_stand_on_hook_and_gas(&[("unnamed", def)]).unwrap_err().contains("name its block"));
+    // A StandOn on a block the arena never lays, then laid by a fill.
+    let mut def = fixture_def(Objective::Action { event: ChallengeEvent::StandOn { block: amethyst }, count: 1 });
+    def.arena = Some(ArenaSetup::default());
+    assert!(check_stand_on_hook_and_gas(&[("bare", def.clone())]).unwrap_err().contains("never lays"));
+    def.arena.as_mut().unwrap().fills.push(crate::scenario::ArenaFill {
+        from: [4, -1, -1],
+        to: [6, -1, 1],
+        block: "amethyst".to_string(),
+    });
+    check_stand_on_hook_and_gas(&[("pad", def.clone())]).expect("a pad laid by a fill counts");
+    // StandOn as an unlock event.
+    let mut unlock = fixture_def(Objective::Action { event: ChallengeEvent::KillMob, count: 1 });
+    unlock.unlock = Some(Box::new(crate::trials_unlock::TrialUnlock {
+        after: vec![],
+        on: vec![ChallengeEvent::StandOn { block: amethyst }],
+        hint: "Somewhere purple".to_string(),
+    }));
+    assert!(check_stand_on_hook_and_gas(&[("unlock", unlock)]).unwrap_err().contains("unlock"));
+    // A hook trial with no hook, then with one.
+    let mut hook = fixture_def(Objective::Action { event: ChallengeEvent::GrappleHook, count: 1 });
+    assert!(check_stand_on_hook_and_gas(&[("nohook", hook.clone())]).unwrap_err().contains("grappling hook"));
+    hook.kit.push(crate::scenario::KitItem { name: "grappling_hook".to_string(), count: 1 });
+    check_stand_on_hook_and_gas(&[("hook", hook)]).expect("the kit holds the hook");
+    // Gas on a horse, and a gas value the engine does not know.
+    let mut gas = fixture_def(Objective::Action { event: ChallengeEvent::RideEntity, count: 1 });
+    gas.arena = Some(ArenaSetup {
+        mobs: vec![crate::scenario::ArenaMob { at: [3, 0, 0], mob: "horse".to_string(), count: 1, gas: Some("full".to_string()) }],
+        ..ArenaSetup::default()
+    });
+    assert!(check_stand_on_hook_and_gas(&[("horse", gas.clone())]).unwrap_err().contains("only for a blimp"));
+    gas.arena.as_mut().unwrap().mobs[0].mob = "blimp".to_string();
+    check_stand_on_hook_and_gas(&[("blimp", gas.clone())]).expect("a full blimp is fine");
+    gas.arena.as_mut().unwrap().mobs[0].gas = Some("half".to_string());
+    assert!(check_stand_on_hook_and_gas(&[("half", gas)]).unwrap_err().contains("\"full\""));
 }

@@ -8633,6 +8633,7 @@ impl super::GameState {
         // Fixed 20 TPS step — the same dt the camera-collision smoothing assumes.
         let tick_dt = 1.0 / 20.0;
         let joined = self.remote_client.is_some();
+        let mut hooks_taken = 0u32;
         for (i, intent) in intents.iter().enumerate() {
             if i >= self.players.len() { break; }
             let grapple_gate = self.grapple_gate(i);
@@ -8723,11 +8724,16 @@ impl super::GameState {
             // fire it made, and on a joined client's seat 0 an anchor whose column has not
             // streamed in held (the server judges it), as the replay of the same input does.
             let intent = crate::prediction::live_step_intent(intent, grapple_fire, i == 0 && joined);
+            let rope_before = slot.player.rope.is_some();
             slot.player.tick(&intent, &slot.camera, &self.world, &self.registry, self.play_mode);
             #[cfg(test)]
             crate::sim_lend::order::mark(crate::sim_lend::order::Mark::Physics);
             if grapple_fire && slot.player.rope.is_some() {
                 slot.grapple_flight = crate::grapple::FLIGHT_TICKS;
+            }
+            // Trials: the hook took (a missed shot leaves no rope and fires nothing).
+            if crate::scenario::stand_on::hook_took(rope_before, grapple_fire, slot.player.rope.is_some()) {
+                hooks_taken += 1;
             }
             // A joiner's small corrections glide (the body is already
             // corrected; only the camera eases over) — zero otherwise.
@@ -8750,6 +8756,10 @@ impl super::GameState {
                 let speed = glam::Vec2::new(slot.player.velocity.x, slot.player.velocity.z).length();
                 slot.camera.tick_auto_recenter(steering, speed, tick_dt);
             }
+        }
+
+        for _ in 0..hooks_taken {
+            self.fire_challenge(crate::scenario::ChallengeEvent::GrappleHook);
         }
 
         // ── Phase 7 viewmodel swing: arm + decay the LOCAL swing window ───────
@@ -9152,6 +9162,11 @@ impl super::GameState {
             let entries = crate::cart::tick_carts(&mut self.ecs, &mut self.world);
             self.note_gate_entries(&entries);
         }
+
+        // Trials: a seat that has just come to be over an open `StandOn` leaf's
+        // block (`ChallengeEvent::StandOn`, `scenario::stand_on`), judged here,
+        // after the mounts moved and before a parked cart lets its rider off.
+        self.observe_stand_on();
 
         // Ride-along — pin every rider to its seat now that entity physics
         // and `tick_carts` have moved the mounts (zero lag), and end the rides

@@ -23,6 +23,7 @@ use crate::item::MaterialId;
 mod touch;
 #[cfg(test)]
 mod content_tests;
+pub(crate) mod stand_on;
 pub(crate) use touch::{face_touch_focus, trial_satoshi_touch, trial_satoshi_touch_for_display};
 
 /// Which built-in challenge a def describes. Defs are *data*, but the kind tags
@@ -232,6 +233,17 @@ pub enum ChallengeEvent {
     /// The player placed a Commons Stone (living-world spec §4). Fired locally
     /// on placement from `game_loop.rs`.
     ClaimCommons,
+    // ── Trials events wave (StandOn, GrappleHook) ──
+    /// A local seat came to be over a block of this kind: on foot, riding a
+    /// mount, or in a cart on a rail above it (its feet cell or up to two
+    /// cells below; a seated seat is judged at its mount). Fired once on
+    /// arrival, never every tick while it stays, and only while the running
+    /// trial has an open `StandOn` leaf (`scenario::stand_on`), so normal play
+    /// pays nothing. The filter must name a block (`trials_lint`).
+    StandOn { block: Option<crate::block::BlockId> },
+    /// A local seat's grappling hook took: its rope went from none to some on
+    /// a fire. A missed shot fires nothing.
+    GrappleHook,
 }
 
 /// Which self-driving power source turned, for [`ChallengeEvent::SourceTurned`].
@@ -282,6 +294,8 @@ enum ChallengeEventWire {
     PlaceWentGrey,
     HoldFeast,
     ClaimCommons,
+    StandOn { block: Option<crate::block::BlockId> },
+    GrappleHook,
 }
 
 impl Serialize for ChallengeEvent {
@@ -319,6 +333,7 @@ impl ChallengeEvent {
             }
             (SourceTurned { kind: a }, SourceTurned { kind: b }) => a == b,
             (CraftItem { item: pat }, CraftItem { item: got }) => pat.is_none() || pat == got,
+            (StandOn { block: pat }, StandOn { block: got }) => pat.is_none() || pat == got,
             (CookAtCampfire, CookAtCampfire)
             | (TameMob, TameMob)
             | (VendorSale, VendorSale)
@@ -340,7 +355,8 @@ impl ChallengeEvent {
             | (SpawnRig, SpawnRig)
             | (PlaceWentGrey, PlaceWentGrey)
             | (HoldFeast, HoldFeast)
-            | (ClaimCommons, ClaimCommons) => true,
+            | (ClaimCommons, ClaimCommons)
+            | (GrappleHook, GrappleHook) => true,
             _ => false,
         }
     }
@@ -622,6 +638,19 @@ pub struct ArenaMob {
     pub mob: String,
     #[serde(default = "arena_mob_count_default")]
     pub count: u8,
+    /// Optional starting state for a blimp: `"full"` starts it with a full tank
+    /// (`blimp::GAS_FULL`), so a trial can fly at once without a Gas Works. A
+    /// new blimp has none. Any other value, or `gas` on a mob that is not a
+    /// blimp, is ignored at runtime and fails `trials_lint`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gas: Option<String>,
+}
+
+impl ArenaMob {
+    /// The gas a blimp spawned from this entry starts with, when it names one.
+    pub fn starting_gas(&self) -> Option<u32> {
+        (self.gas.as_deref() == Some("full")).then_some(crate::blimp::GAS_FULL)
+    }
 }
 
 fn arena_mob_count_default() -> u8 {
@@ -671,6 +700,9 @@ pub struct ScenarioState {
     /// What the run remembers about its `Place` leaves (bloom probes, stages,
     /// start and end terms for the end card). Empty for every other objective.
     place: crate::place_trial::PlaceTrack,
+    /// Which local seats are over an open `StandOn` leaf's block now, so the
+    /// event fires on arrival only (`stand_on`). Empty while no leaf is open.
+    stand_on: stand_on::StandOnTrack,
 }
 
 impl ScenarioState {
@@ -686,6 +718,7 @@ impl ScenarioState {
             progress,
             variety_seen: std::collections::HashSet::new(),
             place: crate::place_trial::PlaceTrack::default(),
+            stand_on: stand_on::StandOnTrack::default(),
         }
     }
 
@@ -709,6 +742,7 @@ impl ScenarioState {
             progress,
             variety_seen: std::collections::HashSet::new(),
             place: crate::place_trial::PlaceTrack::default(),
+            stand_on: stand_on::StandOnTrack::default(),
         }
     }
 
@@ -1166,6 +1200,9 @@ pub const EXPLORER_CHALLENGES: &[(&str, &[u8])] = &[
     // Living world S4 (2026-11-08) — act two: the first place trial. A stripped
     // quarry, a bloom probe over it, and the player's own way of bringing it back.
     ("grey-quarry", include_bytes!("../assets/scenarios/explorer-grey-quarry.json")),
+    // Trials events wave: the hook and the blimp, both ending on a StandOn.
+    ("hook-and-swing", include_bytes!("../assets/scenarios/explorer-hook-and-swing.json")),
+    ("up-and-away", include_bytes!("../assets/scenarios/explorer-up-and-away.json")),
 ];
 
 /// `(start-name, display-name)` pairs for the feature-coverage challenges — the
@@ -1245,6 +1282,10 @@ pub fn event_task_label(event: &ChallengeEvent, count: u32) -> String {
         ChallengeEvent::PlaceWentGrey => "Let a place go grey".to_string(),
         ChallengeEvent::HoldFeast => "Hold a feast".to_string(),
         ChallengeEvent::ClaimCommons => "Declare a Commons".to_string(),
+        ChallengeEvent::StandOn { .. } => "Get to the marked spot".to_string(),
+        ChallengeEvent::GrappleHook => {
+            if n == 1 { "Throw your hook and make it catch".to_string() } else { format!("Make your hook catch {n} times") }
+        }
     }
 }
 
@@ -1391,7 +1432,7 @@ pub fn trial_task_labels(token: &str) -> &'static [&'static str] {
         "power" => &["Lay 4 cables from the lever toward the lamp", "Place the lever", "Flip the lever to light the lamp"],
         "logic-gate" => &["Place the motion sensor", "Wire 3 cables through the logic gate", "Make it trip the lamp automatically"],
         "piston" => &["Place the sticky piston against the wall", "Run 2 cables from the lever", "Flip the lever to slide the door open"],
-        "rail-rider" => &["Lay 3 rail tracks in a line", "Drop a cart on and ride it"],
+        "rail-rider" => &["Lay 3 or more rails along the stone path", "Put a cart on the track and get in", "Ride to the purple block at the end of the line"],
         "bucket" => &["Build a pool wall from 8 glass blocks", "Fill your bucket at the pond and pour it into your pool (twice)", "Scoop water from the pond with your bucket", "Pour it into the dry trough"],
         "kill" => &["Defeat 3 raiders at the gate"],
         "armour-up" => &["Smelt iron in the furnace", "Forge an iron helmet", "Forge an iron chestplate", "Forge iron leggings", "Forge iron boots", "Defeat 2 raiders"],
@@ -1401,14 +1442,14 @@ pub fn trial_task_labels(token: &str) -> &'static [&'static str] {
         "rancher" => &["Feed the horse and the donkey until a mule foal is born", "Feed a pair of the same animal until a baby appears"],
         "tame-wolf" => &["Tame an animal — a wolf, cat, parrot or fox"],
         "fish" => &["Catch 2 fish from the pond"],
-        "ride" => &["Climb aboard a horse or a Nostrich and ride"],
+        "ride" => &["Climb aboard the horse or the Nostrich", "Ride out to the purple patch by the far post"],
         "vendor-sale" => &["Trade your spare stone with the vendor"],
         "claim-plot" => &["Plant a claim marker", "Place a block on your new land"],
         "long-table" => &["Set down the Feast Table", "Share the bread with the village"],
         "bookbinder" => &["Bind a Book", "Make a Book and Quill"],
         "common-ground" => &["Set down the Commons Stone", "Build something on the common ground"],
         "scavenger" => &["Grab as many DIFFERENT things as you can before time runs out"],
-        "lava-floor" => &["Place 20 blocks to bridge across the lava sea"],
+        "lava-floor" => &["Place 10 blocks to make a path across the lava", "Stand on the purple block on the far island"],
         "funny-farm" => &["Tame an animal", "Breed a pair of animals", "Ride an animal", "Shear a sheep or milk a cow"],
         "champion" => &["Defeat the valley's fiercest raider"],
         "generator" => &["Place the water wheel in the falling water", "Get the wheel turning in the current", "Wire it up and light a lamp", "Place the windmill on the hilltop platform", "Let the storm get the sails turning", "Wire it up and light a lamp", "Place the hand crank", "Wire it to a lamp and crank it until the lamp lights"],
@@ -1419,6 +1460,8 @@ pub fn trial_task_labels(token: &str) -> &'static [&'static str] {
         "fresh-coat" => &["Paint the mannequin, then pin it on to wear it"],
         "bouncer" => &["Build a rig, give it the Bounce clip, and spawn it"],
         "grey-quarry" => &["Bring the quarry back to life"],
+        "hook-and-swing" => &["Throw your grappling hook so it catches the beam", "Reel yourself up and land on the purple top"],
+        "up-and-away" => &["Climb into the blimp", "Fly up and land on the tower's purple pad"],
         _ => &[],
     }
 }
@@ -1525,8 +1568,8 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
             "There's a stone wall blocking the passage with one gap for a piston. Place the sticky piston so it pushes a wall block, then run cable from a lever to the piston. RIGHT-CLICK the lever — the piston shoves the block aside and the wall opens like a hidden door. Flip it back and it closes. Secret-base technology!",
         ),
         "rail-rider" => (
-            "Lay down rail, set a cart on the line, hop in, and ride the railway you just built.",
-            "Build a railway! RIGHT-CLICK to lay rail blocks in a line along the ground — make it as long as you like. Then place a cart on the track and RIGHT-CLICK it to climb aboard. Give yourself a push and roll down the line you laid. You're the engineer AND the driver.",
+            "Lay a railway to the purple block, set a cart on it, hop in and ride to the end of the line.",
+            "Build a railway! RIGHT-CLICK to lay rails along the cobblestone path, all the way onto the purple block at the far end (the lantern post marks it). Then place a cart on the track at the start and RIGHT-CLICK the cart to climb in. It rolls along the line you laid and stops at the end of it. You're the engineer AND the driver.",
         ),
         "bucket" => (
             "Carry water in a bucket — into the dry trough, or into a glass pool you build yourself.",
@@ -1565,8 +1608,8 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
             "Stand on the stone dock facing the water, hold the fishing rod and right-click to cast your line out onto the pond. Now wait — when the bobber dips and you see splashes, right-click again FAST to yank the fish in. Land 2 fish to finish.",
         ),
         "ride" => (
-            "Hop on the horse or the Nostrich and take your first ride.",
-            "Walk right up to the horse or the Nostrich and right-click it to climb on. Once you're in the saddle, use your normal walk keys to move — give it a little ride around. Mounting up is all it takes to finish.",
+            "Hop on the horse or the Nostrich and ride out to the far post.",
+            "Walk right up to the horse or the Nostrich and right-click it to climb on. Once you're in the saddle, use your normal walk keys to move and look where you want to go. Far across the field there's a post with a lantern on top: ride over to it and onto the purple patch beside it. Crouch to get off.",
         ),
         "vendor-sale" => (
             "Trade your stone for warm bread at the village stall — a fair barter.",
@@ -1613,8 +1656,8 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
             "The clock starts at 3:00 and your pockets are empty. Punch trees, dig dirt, sand and stone, pick flowers, scoop up water — every NEW thing counts once. Even better, CRAFT: turn logs into planks, planks into sticks, build a crafting table and tools — each different item bumps your score. It's variety that counts, not how many: one of everything beats a hundred of one. Fill your bag with as many different things as you can before time runs out!",
         ),
         "lava-floor" => (
-            "The playground classic, for REAL — the whole floor is lava! Build blocks to make your own way across.",
-            "Look down — that whole glowing orange floor is LAVA, and you do NOT want to touch it! Lucky you've got a giant stack of blocks. Right-click to place a block, hop onto it, and place the next — build your own islands and bridges all the way across the lava sea. Lay down 20 blocks to claim your path. You're flying in creative so it's totally safe... but pretend it isn't!",
+            "The playground classic, for REAL — the whole floor is lava! Build a path across and stand on the purple block.",
+            "Look down — that whole glowing orange floor is LAVA, and you do NOT want to touch it! Lucky you've got a giant stack of blocks. Right-click to place a block, hop onto it, and place the next — build islands and bridges all the way across the lava sea to the stone island in the middle. Climb up onto the purple block there to finish. You could fly over in creative... but pretend you can't!",
         ),
         "funny-farm" => (
             "Assemble a wonderfully wacky menagerie: tame a wolf, breed the cows, ride a horse, and shear a sheep.",
@@ -1639,6 +1682,14 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
         "grey-quarry" => (
             "It was alive once. What lives in places like this?",
             "Somebody took everything this place had. Look around: there is stone, a little soil, a spring behind a wall, and a meadow with animals just outside. The words in the corner tell you how the place is doing, and they change as it does. Take your time. Some things grow slowly, and some places wake faster than you would think.",
+        ),
+        "hook-and-swing" => (
+            "Throw your grappling hook at the high beam, reel yourself up and land on top of the tower.",
+            "Your grappling hook is already in your off-hand. Look up at the wooden beam over the stone tower and press G to throw the hook. When it catches, hold SPACE to reel yourself in: the rope pulls you up the side of the tower. Keep reeling until you're over the purple top, then press G again to let go and drop onto it. SHIFT lets out more rope if you need it.",
+        ),
+        "up-and-away" => (
+            "Fly the blimp up into the sky and land it on the purple pad on top of the stone tower.",
+            "The blimp is already full of gas. Walk up to it and RIGHT-CLICK it to climb in. Look where you want to go and hold W to fly that way; hold SPACE to rise and CROUCH to come down. Rise above the tower, drift over the purple pad on top and come down gently onto it. Once it rests on something, CROUCH gets you off.",
         ),
         _ => ("", ""),
     }
@@ -1694,8 +1745,8 @@ pub fn trial_satoshi(name: &str) -> (&'static str, &'static str) {
             "Connect the lever to the piston with cable, make sure the piston faces a block to push, then flip the lever to fire it.",
         ),
         "rail-rider" => (
-            "You're the engineer and the driver. Lay the railway, then take its first ride.",
-            "Lay several rail blocks in a connected line first, then place the cart ON the rail and right-click it to ride.",
+            "You're the engineer and the driver. Lay the railway to the purple block, then ride it to the end.",
+            "Lay connected rails right up onto the purple block, place the cart at the start, then right-click it to ride.",
         ),
         "bucket" => (
             "A dry trough is waiting for water. Or build a pool of your own!",
@@ -1734,8 +1785,8 @@ pub fn trial_satoshi(name: &str) -> (&'static str, &'static str) {
             "Cast with right-click, then right-click again the instant the bobber dips and splashes.",
         ),
         "ride" => (
-            "Nothing covers ground like a good mount. The horse is steady, the Nostrich is quick. Pick one.",
-            "Get right next to the horse or the Nostrich and right-click it to mount up.",
+            "Nothing covers ground like a good mount. The horse is steady, the Nostrich is quick. Ride to the far post!",
+            "Right-click the horse or the Nostrich to mount up, then steer onto the purple patch by the lantern post.",
         ),
         "vendor-sale" => (
             "A trade is two people each handing over what the other wants more. Your stone for their bread!",
@@ -1794,8 +1845,8 @@ pub fn trial_satoshi(name: &str) -> (&'static str, &'static str) {
             "Variety beats quantity — one of each new thing scores, a stack of the same doesn't. Crafting planks, sticks and tools makes whole new items, so keep crafting as you go!",
         ),
         "lava-floor" => (
-            "The floor is LAVA! The only way across is the path you build. Drop blocks and hop along them.",
-            "Right-click to lay a block at your feet, step onto it, and keep going — a chain of islands all the way across the lava.",
+            "The floor is LAVA! The only way across is the path you build. Reach the purple block on the island.",
+            "Right-click to lay a block at your feet, step onto it, and keep going until you can climb onto the purple block.",
         ),
         "funny-farm" => (
             "A wolf, some cows, a horse and a fluffy sheep. Tame, breed, ride and shear your way to the wackiest zoo ever.",
@@ -1820,6 +1871,14 @@ pub fn trial_satoshi(name: &str) -> (&'static str, &'static str) {
         "grey-quarry" => (
             "Somebody took everything this place had and walked away. It's still here, though. Let's see if it remembers how to be alive.",
             "Plant trees and crops, bring water and animals, and share a meal. Keep going: it wakes up a little at a time.",
+        ),
+        "hook-and-swing" => (
+            "See that beam high over the tower? Hook it, reel yourself up and land on the purple top.",
+            "The hook throws from your off-hand: press G at the beam. Hold Space to reel in, then G again over the purple top to let go.",
+        ),
+        "up-and-away" => (
+            "A blimp full of gas and a tower on the skyline. Fly up and land on the purple pad on top!",
+            "Right-click the blimp to climb in. Look and hold W to steer, Space to rise, Crouch to sink gently onto the pad.",
         ),
         _ => ("", ""),
     }
@@ -2016,6 +2075,12 @@ pub fn provision_all_players(players: &mut [crate::player_slot::PlayerSlot], def
             if let Ok(stack) =
                 crate::commands::builtins::give::resolve_item(&kit_item.name, kit_item.count)
             {
+                // A grappling hook only throws from the off-hand, so a kit's hook
+                // starts there when that hand is free (Hook and Swing).
+                if crate::grapple::is_hook(Some(&stack.item)) && slot.offhand.is_none() {
+                    slot.offhand = Some(stack);
+                    continue;
+                }
                 let _ = slot.inventory.add_item(stack);
             }
         }

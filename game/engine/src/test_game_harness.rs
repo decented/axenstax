@@ -339,6 +339,9 @@ mod tests {
     #[path = "trials_loop.rs"]
     mod trials_loop;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "trials_events.rs"]
+    mod trials_events;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "torch_diag.rs"]
     mod torch_diag;
     #[cfg(not(target_arch = "wasm32"))]

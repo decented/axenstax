@@ -71,6 +71,13 @@ Feast Table and share bread with the villagers), **The Bookbinder** (bind a
 Book and make a Book and Quill; nothing has to be written) and **Common
 Ground** (set a Commons Stone and build on it). Each one starts on a flat,
 plain world so the ground is the same every time.
+Some Trials end when you reach the **purple block**: bridge the lava to it in
+**The Floor Is Lava**, ride out to it in **Saddle Up**, or lay a railway that
+ends on it in **Rail Rider**. Two more ask you to get up high. In **Hook and
+Swing** your grappling hook starts in your off-hand: hook the beam over the
+tower, reel yourself up and drop onto the purple top. In **Up and Away** the
+blimp is already full of gas: climb in, fly up and land on the purple pad on
+top of the far tower.
 Look in the clock corner for timed races. In a world, **J** opens the
 **Trials** list, the same as the gallery. The **[Site Board](site-board.md)** is a separate block
 you can craft and place.

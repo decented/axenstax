@@ -3426,13 +3426,13 @@ craft filter), `trials_unlock.rs` (unlock by doing), `trials.rs` (`TRIAL_ORDER`,
 
 ### 8b.1 The list
 
-37 challenges (onboarding + 36 `explorer-*.json`), plus the three ghost Races.
+39 challenges (onboarding + 38 `explorer-*.json`), plus the three ghost Races.
 `TRIAL_ORDER` is the single order:
 
 1. **Front shelf** — the first `FRONT_SHELF_LEN` (10) entries, visible from the
    start, one per core verb: onboarding (First Light), mine, craft, build,
    smelt, harvest, cook-three, tame-wolf, ride, kill.
-2. **Unlocked by doing** (26), grouped Make → Tend → Tech → Brave → Bloom; within a
+2. **Unlocked by doing** (28), grouped Make → Tend → Tech → Brave → Bloom; within a
    shelf a trial comes after the ones that unlock it. Each has an `unlock`:
 
    | Token | Appears when |
@@ -3458,6 +3458,8 @@ craft filter), `trials_unlock.rs` (unlock by doing), `trials.rs` (`TRIAL_ORDER`,
    | long-table (Tend shelf) | on `HoldFeast`, or after cook-three |
    | common-ground (Tend shelf) | on `ClaimCommons`, or after claim-plot |
    | grey-quarry (Bloom shelf) | on `PlaceWentGrey`, or after generator |
+   | hook-and-swing (Brave shelf) | after lava-floor |
+   | up-and-away (Brave shelf) | after ride |
 3. **Clock corner** — Scavenger (typed Make; the gallery files it with the
    races), sprint, cross-country, marathon. Always visible, never unlocked.
 
@@ -3521,6 +3523,40 @@ Survivors with routes: Camp Cook, The Plumber, Two of Every Kind, Power Plant,
 Bring the Wall Down. Best Friend (wolf/cat/parrot/fox) and Saddle Up
 (horse/Nostrich) need no routes: one unfiltered event, and the arena offers
 every animal.
+
+**`StandOn { block }` (Trials events wave, 2026-12-19)** — "get to the marked
+spot". A local seat is *over* a block when the block is in its feet cell or one
+or two cells below; a seated seat is judged at its mount's position, so a rider
+on a horse, a blimp resting on a pad and a cart on the rail above the marker all
+count. It fires once on arrival (the seat was not over it at the last look),
+never every tick while it stays; leaving and coming back is a second arrival. A
+leaf that opens while a seat is already over its block counts it as arriving.
+It is looked for once a tick (`GameState::observe_stand_on`, after carts move
+and before a parked cart lets its rider off) and only while the running trial
+has an open `StandOn` leaf (the current `Sequence` step, an unfinished
+`Checklist` item, any `AnyOf` route), so normal play never reads the world for
+it. `trials_lint` requires a named block that the arena lays (blocks or fills)
+and refuses it as an unlock `on` event. Every bundled marker is amethyst (73),
+"the purple block". The Floor Is Lava is `Sequence [PlaceBlock any x10, StandOn
+amethyst]` (the amethyst stands on a stone island in a 15 x 13 lava sea); Saddle
+Up is `Sequence [RideEntity, StandOn]` to a purple patch by a lantern post 24
+blocks out; Rail Rider is `Sequence [PlaceBlock rail x3, RideEntity, StandOn]`
+with the marker under the last rail of a cobblestone path.
+
+**`GrappleHook`** — a local seat's rope goes from none to some on a fire (a
+fire while roped drops the rope and hooks anew, which also counts). A missed
+shot leaves no rope and fires nothing. Read at the per-seat physics step
+(`scenario::stand_on::hook_took`). A kit's grappling hook is provisioned into
+the off-hand when it is free, so G works at once. Hook and Swing is `Sequence
+[GrappleHook, StandOn amethyst]`: a stone tower with an amethyst cap under an
+oak beam on a log post; hook the beam, reel up, let go over the cap.
+
+**Arena blimps with gas.** An `arena.mobs` row may carry `"gas": "full"`; a
+blimp spawned from it starts with `blimp::GAS_FULL` (a new blimp has none and
+cannot climb). `trials_lint` allows it only on a blimp and only that value. Up
+and Away is `Sequence [RideEntity, StandOn amethyst]`: a full blimp beside the
+spawn and a 5 x 5 stone tower 22 blocks out with a 3 x 3 amethyst pad on top
+(about 10 seconds of flight at the blimp's 2 b/s, climb 1 b/s).
 
 **`CraftItem { item: Option<ItemKind> }`** — `None` = any craft. The filter is
 authored as a `/give` name (`"iron_pickaxe"`, `"orange_dye"`,
