@@ -349,12 +349,26 @@ pub(crate) enum LaunchMode {
     Refused,
 }
 
-/// A scenario that clears or fills the inventory never runs in the player's
-/// current world: that is how the J board's "Scavenger" wiped real gear and
-/// how a kit Challenge became an infinite item tap (audit 2026-09-27, P3/P7).
-/// Those go to their arena. One that leaves the bag alone may still overlay.
+/// Must `def` start in a fresh world of its own, never on the player's current
+/// one? Two reasons, both read off the definition:
+/// - it has an `arena`: the blocks, fills, pad and mobs its objective is played
+///   on (`trials_lint` checks that an objective's targets are among them) are
+///   laid only on a fresh launch, so in place Saddle Up has no horse and no
+///   purple patch, and Up and Away no blimp (review 2026-12-19, #1);
+/// - it clears or fills the inventory: that is how the J board's "Scavenger"
+///   wiped real gear and how a kit Challenge became an infinite item tap
+///   (audit 2026-09-27, P3/P7).
+pub(crate) fn needs_fresh_world(def: &ScenarioDef) -> bool {
+    def.arena.is_some() || crate::scenario::provision_touches_inventory(def)
+}
+
+/// Where a scenario picked from inside a world runs. One that needs a fresh
+/// world ([`needs_fresh_world`]) is refused in a multiplayer session (an arena
+/// hop would drop the player or their guests, and a joined client builds no
+/// arena), and otherwise goes to its arena. Only a scenario that needs nothing
+/// of its own may overlay the current world.
 pub(crate) fn challenge_launch_mode(def: &ScenarioDef, networked: bool) -> LaunchMode {
-    if !crate::scenario::provision_touches_inventory(def) {
+    if !needs_fresh_world(def) {
         LaunchMode::InWorld
     } else if networked {
         LaunchMode::Refused
@@ -1283,6 +1297,7 @@ mod tests {
         let mut def = named_builtin_def("scavenger").unwrap();
         def.objective = crate::scenario::Objective::FreeRoam;
         def.kind = ScenarioKind::Challenge;
+        def.arena = None;
         def.kit = vec![KitItem { name: "stone".to_string(), count: 64 }];
         assert_eq!(challenge_launch_mode(&def, false), LaunchMode::Arena);
         // No kit, no clear → may overlay the current world.
@@ -1297,18 +1312,35 @@ mod tests {
     }
 
     #[test]
-    fn every_bundled_kit_challenge_routes_to_an_arena() {
+    fn every_bundled_challenge_routes_to_an_arena() {
         for (name, _) in crate::scenario::challenge_listing() {
             let def = named_builtin_def(name).unwrap();
-            let touches = !def.kit.is_empty()
+            let needs = def.arena.is_some()
+                || !def.kit.is_empty()
                 || crate::scenario::provision_clears_inventory(&def);
             let mode = challenge_launch_mode(&def, false);
-            assert_eq!(
-                mode == LaunchMode::Arena,
-                touches,
-                "{name}: launch mode {mode:?} disagrees with its inventory use"
-            );
+            assert_eq!(mode == LaunchMode::Arena, needs, "{name}: launch mode {mode:?} disagrees with its definition");
+            assert!(needs, "{name}: every bundled trial plays on something of its own");
         }
+    }
+
+    /// Review 2026-12-19 #1: the kit-free trials that ride, fly or craft on
+    /// their arena used to start in place from the J board and `/scenario`,
+    /// with no horse, no blimp and no crafting table, and on a joined client.
+    #[test]
+    fn a_kit_free_trial_with_an_arena_never_starts_in_place() {
+        for token in ["ride", "up-and-away", "craft"] {
+            let def = named_builtin_def(token).unwrap();
+            assert!(def.kit.is_empty() && !crate::scenario::provision_touches_inventory(&def), "{token} has no kit");
+            assert!(def.arena.is_some(), "{token} has an arena");
+            assert_eq!(challenge_launch_mode(&def, false), LaunchMode::Arena, "{token} goes to its arena");
+            assert_eq!(challenge_launch_mode(&def, true), LaunchMode::Refused, "{token} is refused online and when joined");
+        }
+        // A kit-free def with no arena still overlays, online or not.
+        let mut bare = named_builtin_def("ride").unwrap();
+        bare.arena = None;
+        assert_eq!(challenge_launch_mode(&bare, false), LaunchMode::InWorld);
+        assert_eq!(challenge_launch_mode(&bare, true), LaunchMode::InWorld);
     }
 
     #[test]
