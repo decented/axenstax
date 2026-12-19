@@ -49,14 +49,6 @@ impl RowKind {
             RowKind::Clock => TrialType::Race.color_rgb(),
         }
     }
-
-    /// The row's glyph (the clock row takes the Race flag).
-    pub fn glyph(self) -> &'static str {
-        match self {
-            RowKind::Shelf(t) => t.icon(),
-            RowKind::Clock => TrialType::Race.icon(),
-        }
-    }
 }
 
 /// Which row a trial belongs in: anything typed `Race` (the ghost races) plus
