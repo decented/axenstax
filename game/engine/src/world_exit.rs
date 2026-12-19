@@ -377,6 +377,31 @@ pub(crate) fn challenge_launch_mode(def: &ScenarioDef, networked: bool) -> Launc
     }
 }
 
+/// What a Challenge's "Try again" does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RetryMode {
+    /// Leave (saving) for a fresh run in a fresh arena, as the gallery's Play.
+    FreshArena,
+    /// Restart the steps where the player stands: an overlay that needs nothing
+    /// of its own.
+    InPlace,
+    /// Refused in plain words: the run needs a fresh world and the session is
+    /// networked (no hop without dropping people, and no full reset in place).
+    Refused,
+}
+
+/// "Try again" for `def`, running in its fresh arena (`fresh_arena`) or as an
+/// overlay, in a networked session or not (review 2026-12-19, #3).
+pub(crate) fn retry_mode(def: &ScenarioDef, fresh_arena: bool, networked: bool) -> RetryMode {
+    if !fresh_arena && !needs_fresh_world(def) {
+        RetryMode::InPlace
+    } else if networked {
+        RetryMode::Refused
+    } else {
+        RetryMode::FreshArena
+    }
+}
+
 /// Privilege for a command typed into this machine's chat. In someone else's
 /// world the local player is an ordinary player (`/help` and the other
 /// `OpLevel::None` commands still work); in their own world they are op, and
@@ -1341,6 +1366,27 @@ mod tests {
         bare.arena = None;
         assert_eq!(challenge_launch_mode(&bare, false), LaunchMode::InWorld);
         assert_eq!(challenge_launch_mode(&bare, true), LaunchMode::InWorld);
+    }
+
+    /// Review 2026-12-19 #3: Raiders at the Gate, won in an arena opened to
+    /// the network, then "Try again": it used to restart in place with the
+    /// kit handed out again and the raiders still dead. Now it is refused, and
+    /// only a bare overlay restarts in place.
+    #[test]
+    fn a_networked_arena_retry_is_refused_not_restarted_in_place() {
+        let kill = named_builtin_def("kill").unwrap();
+        assert_eq!(retry_mode(&kill, true, true), RetryMode::Refused);
+        assert_eq!(retry_mode(&kill, true, false), RetryMode::FreshArena);
+        // An arena trial that somehow runs as an overlay still never restarts in place.
+        assert_eq!(retry_mode(&kill, false, true), RetryMode::Refused);
+        assert_eq!(retry_mode(&kill, false, false), RetryMode::FreshArena);
+        let hearth = named_builtin_def("first-hearth").unwrap();
+        assert_eq!(retry_mode(&hearth, true, true), RetryMode::Refused);
+        // A bare overlay (no arena, no kit, no clear) restarts in place, online or not.
+        let mut bare = named_builtin_def("ride").unwrap();
+        bare.arena = None;
+        assert_eq!(retry_mode(&bare, false, true), RetryMode::InPlace);
+        assert_eq!(retry_mode(&bare, false, false), RetryMode::InPlace);
     }
 
     #[test]

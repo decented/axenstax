@@ -1352,28 +1352,35 @@ impl GameState {
     }
 
     /// The one "Try again" for a Challenge (end card and pause menu, via
-    /// `pause_try_again`). A run in its fresh arena gets a fresh arena,
-    /// relaunched through the same path as the gallery's Play: the world
-    /// remade, the arena and its mobs laid, the kit handed out once. An overlay
-    /// run (`/scenario` in the player's own world) restarts in place, as does
-    /// an arena opened to the network (no arena hop there): a Place trial's
-    /// terrain is re-laid for it (`rewind_place_arena`). Gated (review LOW-5).
+    /// `pause_try_again`). A run that needs a world of its own (an arena, a kit
+    /// or a cleared bag: `world_exit::needs_fresh_world`) or that runs in its
+    /// fresh arena gets a fresh arena, relaunched through the same path as the
+    /// gallery's Play: the world remade, the arena and its mobs laid, the kit
+    /// handed out once. In a multiplayer session that hop would drop the player
+    /// or their guests, and a run restarted in place would keep what the first
+    /// run used up (dead raiders, a founded Place), so it is refused in plain
+    /// words. Only an overlay that needs nothing of its own (`/scenario` in the
+    /// player's own world) restarts in place. Gated (review LOW-5).
     pub(crate) fn scenario_try_again(&mut self) {
         if self.handover_blocks_world_action() {
             return;
         }
         let Some(def) = self.scenario.as_ref().map(|s| s.def().clone()) else { return };
-        if self.scenario_fresh_arena && !self.networked() {
-            self.relaunch_in_fresh_arena(def, None);
-            return;
+        match crate::world_exit::retry_mode(&def, self.scenario_fresh_arena, self.networked()) {
+            crate::world_exit::RetryMode::FreshArena => {
+                self.relaunch_in_fresh_arena(def, None);
+            }
+            crate::world_exit::RetryMode::InPlace => {
+                self.start_scenario(def);
+                self.capture_cursor();
+            }
+            crate::world_exit::RetryMode::Refused => {
+                self.toast = Some((
+                    crate::world_exit::ARENA_ONLINE_REFUSAL.to_string(),
+                    web_time::Instant::now() + std::time::Duration::from_secs(5),
+                ));
+            }
         }
-        let fresh_arena = self.scenario_fresh_arena;
-        let arena_spawn = self.arena_spawn;
-        self.start_scenario(def);
-        self.scenario_fresh_arena = fresh_arena;
-        self.arena_spawn = arena_spawn;
-        self.rewind_place_arena();
-        self.capture_cursor();
     }
 }
 
