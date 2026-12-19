@@ -4007,6 +4007,13 @@ impl super::GameState {
         // The course is laid from the world's spawn column, which is always
         // generated and dry (the origin of a v4 world can be open sea).
         let [sx, sz, fx, fz] = crate::trials::course_cells(def, crate::chunk_stream::world_spawn_xz(&self.world, &self.biome_gen));
+        // A retry after a long course: the start column may have streamed out.
+        // Bring it back before reading its ground, or the runner lands at the
+        // sea-level fallback inside the hill it regenerates into.
+        let start_col = crate::chunk_stream::column_of_block(sx, sz);
+        if !self.joined_push_only && !self.loaded_columns.contains(&start_col) {
+            self.load_one_column(start_col.0, start_col.1);
+        }
         let s_surf = self.surface_y(sx, sz);
         let f_surf = self.surface_y(fx, fz);
         self.players[0].player.pos =

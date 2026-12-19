@@ -24,3 +24,25 @@ fn game_harness_the_finish_beacon_settles_once() {
     assert_eq!(lanterns_at(&hg, fx, fz), 3, "three lanterns, never more");
 }
 
+/// Try Again after the start column streamed out (a long course): the start is
+/// read from the column brought back, not from the empty fallback.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_retry_lands_on_the_start_ground() {
+    isolate_saves();
+    let mut hg = HeadlessGame::boot_into_world("harness-race-retry");
+    hg.frames(5);
+    hg.state.start_trial("marathon");
+    let start = hg.state.players[0].player.pos;
+    let (sx, sz) = (start.x.floor() as i32, start.z.floor() as i32);
+    let col = crate::chunk_stream::column_of_block(sx, sz);
+    // The start column streams out while the runner is far away.
+    crate::chunk_stream::unload_column_blocks(&mut hg.state.world, col.0, col.1);
+    hg.state.loaded_columns.remove(&col);
+    hg.state.trial_try_again("marathon");
+    let pos = hg.state.players[0].player.pos;
+    let feet = pos.y.floor() as i32;
+    assert!(hg.state.loaded_columns.contains(&col), "the start column is back");
+    assert_ne!(hg.state.world.get_block(sx, feet - 1, sz), crate::block::AIR, "standing on ground");
+    assert_eq!(pos.y, start.y, "the same start as the first run");
+}
