@@ -14,6 +14,8 @@
 //! Presentation of the result (the flower) is in `hud_ui`; nothing here touches
 //! the wire, a save or the world.
 
+pub(crate) mod turn;
+
 use crate::bloom::level::{self, Stage};
 use crate::bloom::ProbeState;
 use crate::scenario::{ArenaSetup, PlaceArea};
@@ -137,6 +139,8 @@ pub struct PlaceTrack {
     stages: Vec<(usize, Stage)>,
     /// Satoshi's halfway line was offered.
     halfway: bool,
+    /// `ChallengeEvent::PlaceCamp` was fired this run (`turn`).
+    pub(crate) camp_told: bool,
 }
 
 impl PlaceTrack {
@@ -350,6 +354,7 @@ impl crate::GameState {
     /// Per tick, while a scenario with `Place` leaves runs (see [`step`]).
     /// Satoshi's halfway line is offered once.
     pub(crate) fn tick_place_trial(&mut self) {
+        self.tick_place_turn_events();
         let Some(scn) = self.scenario.as_mut() else { return };
         if scn.is_ended() {
             self.remove_place_probes();

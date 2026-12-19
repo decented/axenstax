@@ -8142,15 +8142,18 @@ impl super::GameState {
                     Some(crate::places::hooks::PresentName { pos: slot.player.pos, key, name })
                 })
                 .collect();
-            crate::places_phase::run(
-                &mut self.world,
-                &self.ecs,
-                &self.biome_gen,
-                &self.registry,
-                &bodies,
-                &present,
-                self.tick_counter,
-            );
+            // A Place trial's fresh arena may run several steps a tick (`place_trial::turn`); 1 elsewhere.
+            for _ in 0..self.place_steps_now() {
+                crate::places_phase::run(
+                    &mut self.world,
+                    &self.ecs,
+                    &self.biome_gen,
+                    &self.registry,
+                    &bodies,
+                    &present,
+                    self.tick_counter,
+                );
+            }
         }
         // Living world Tier 2 S5 — Satoshi's line, once per seat per session, the
         // first time it walks into a Commons that was a joiner's Plot. A joined
@@ -12093,6 +12096,8 @@ impl super::GameState {
                         if let Some(d) = launch.def.water_depth {
                             meta.water_depth = d;
                         }
+                        // A Place trial's world is made with the pace its tuning names (no turn otherwise).
+                        crate::place_trial::turn::set_trial_world_pace(&mut meta, &launch.def);
                         if let Err(e) = crate::save::save_world_meta(&folder, &meta) {
                             log::error!("experience world meta save failed: {e}");
                         }
@@ -19653,6 +19658,10 @@ impl super::GameState {
                                     {
                                         let key = crate::places::standing::standing_key(crate::places::standing::Body::Seat(pidx as u8));
                                         crate::places_edit::apply(&mut self.world, edit, (place_x, place_y, place_z), key.as_ref(), self.is_creative);
+                                        // First Hearth: a founding that now stands is a trial event.
+                                        if crate::place_trial::turn::founded(edit, &self.world.places, (place_x, place_y, place_z)) {
+                                            self.fire_challenge(crate::scenario::ChallengeEvent::FoundPlace);
+                                        }
                                     }
                                     if let Some(line) = crate::places::hearth::no_pace_line(block_to_place, self.world.pace, &mut self.works_windows.told_no_pace) {
                                         self.toast = Some((line.to_string(), Instant::now() + std::time::Duration::from_secs(8)));

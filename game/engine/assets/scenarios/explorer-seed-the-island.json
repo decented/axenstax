@@ -1,0 +1,73 @@
+{
+  "kind": "Challenge",
+  "display_name": "Seed the Island \u2014 bring every kind of life you can to a bare island",
+  "card_art": [
+    { "block": "water", "at": [0, 0, 0] },
+    { "block": "sand", "at": [1, 0, 0] },
+    { "block": "dirt", "at": [2, 0, 0] },
+    { "block": "water", "at": [3, 0, 0] },
+    { "block": "oak_leaves", "at": [2, 1, 0] },
+    { "block": "wheat_stage_3", "at": [1, 1, 0] },
+    { "block": "sand", "at": [2, 0, 1] }
+  ],
+  "unlock": {
+    "after": ["grey-quarry"],
+    "hint": "Something about an island with nothing on it\u2026"
+  },
+  "kit": [
+    { "name": "oak_sapling", "count": 3 },
+    { "name": "birch_sapling", "count": 3 },
+    { "name": "spruce_sapling", "count": 3 },
+    { "name": "jungle_sapling", "count": 3 },
+    { "name": "acacia_sapling", "count": 3 },
+    { "name": "wheat_seeds", "count": 8 },
+    { "name": "carrot", "count": 8 },
+    { "name": "potato", "count": 8 },
+    { "name": "corn_seeds", "count": 8 },
+    { "name": "field_poppy_seeds", "count": 8 },
+    { "name": "cornflower_seeds", "count": 8 },
+    { "name": "buttercup_seeds", "count": 8 },
+    { "name": "sugar_cane", "count": 8 },
+    { "name": "wooden_hoe", "count": 1 },
+    { "name": "bone_meal", "count": 16 },
+    { "name": "lead", "count": 3 },
+    { "name": "wheat", "count": 8 }
+  ],
+  "objective": {
+    "Place": {
+      "area": { "from": [10, -1, -8], "to": [25, 6, 7] },
+      "measure": "Bloom",
+      "at_least": 0.55,
+      "hold_seconds": 20
+    }
+  },
+  "tuning": {
+    "bloom_time_scale": 12.0
+  },
+  "game_mode": "survival",
+  "time_lock": "day",
+  "mobs_enabled": false,
+  "world_type": "flat",
+  "arena": {
+    "fills": [
+      { "from": [6, -3, -12], "to": [29, -1, 11], "block": "water" },
+      { "from": [10, -3, -8], "to": [25, -1, 7], "block": "sand" },
+      { "from": [12, -1, -6], "to": [23, -1, 5], "block": "dirt" },
+      { "from": [6, -1, 0], "to": [9, -1, 0], "block": "oak_planks" }
+    ],
+    "blocks": [
+      { "at": [1, 0, 1], "block": "chest" }
+    ],
+    "mobs": [
+      { "at": [-4, 0, -3], "mob": "sheep", "count": 2 },
+      { "at": [-4, 0, 3], "mob": "chicken", "count": 2 },
+      { "at": [-6, 0, 0], "mob": "rabbit", "count": 2 }
+    ],
+    "drained": [
+      {
+        "area": { "from": [10, -1, -8], "to": [25, 6, 7] },
+        "level": 0.05
+      }
+    ]
+  }
+}

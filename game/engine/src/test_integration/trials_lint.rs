@@ -111,6 +111,8 @@ fn event_variant_name(e: &ChallengeEvent) -> &'static str {
         ChallengeEvent::WorksOutput { .. } => "WorksOutput",
         ChallengeEvent::StandOn { .. } => "StandOn",
         ChallengeEvent::GrappleHook => "GrappleHook",
+        ChallengeEvent::FoundPlace => "FoundPlace",
+        ChallengeEvent::PlaceCamp => "PlaceCamp",
     }
 }
 
@@ -176,6 +178,9 @@ fn every_objective_event_is_fired_in_gameplay() {
         "\n",
         // `StandOn` is judged and fired from the scenario's own look.
         include_str!("../scenario/stand_on.rs"),
+        "\n",
+        // `PlaceCamp` is fired from the Place trials' turn glue, after a Places step.
+        include_str!("../place_trial/turn.rs"),
     );
     check_events_fired_in_gameplay(&all_bundled_defs(), game_loop_src)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -435,6 +440,12 @@ const REACHABILITY_MANUALLY_VERIFIED: &[(&str, &str)] = &[
         "harvest",
         "the wheat is GROWN from the kit's seeds (hoe + bone meal) — the arena deliberately \
          holds no ready crops (Trials in Two Acts §A.6), so no static count can see it.",
+    ),
+    (
+        "the-blight",
+        "the crop to harvest is GROWN in the arena's own field (380 planted wheat on lit, \
+         watered soil, plus the kit's carrots, potatoes and bone meal); a run that brings the \
+         farm to Alive has grown some past the blight (test_integration/place_trials.rs).",
     ),
 ];
 

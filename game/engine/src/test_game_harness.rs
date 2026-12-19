@@ -339,6 +339,9 @@ mod tests {
     #[path = "trials_loop.rs"]
     mod trials_loop;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "place_trials.rs"]
+    mod place_trials;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "trials_machines.rs"]
     mod trials_machines;
     #[path = "trials_events.rs"]

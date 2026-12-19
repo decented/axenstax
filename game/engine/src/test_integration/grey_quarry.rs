@@ -449,11 +449,15 @@ fn the_arena_builds_the_terraces_fence_chest_and_meadow_the_trial_describes() {
     assert_eq!(census.len(), 4);
 }
 
-/// Living world S1 — "Try again" on the Grey Quarry in its fresh arena. The
-/// first run is restored fully (the probe and the regions under the quarry
-/// are high, the player has dug a terrace out); the retry the game performs
-/// (`GameState::scenario_try_again`: fresh scenario state, a new probe, then
-/// `place_trial::rewind_arena`) puts the terraces back and starts it grey again.
+/// Living world S1 — "Try again" on the Grey Quarry in a fresh arena that has
+/// been opened to the network. An ordinary retry hops to a brand-new arena world
+/// (`GameState::scenario_try_again` -> `relaunch_in_fresh_arena`, played through
+/// in `test_game_harness/tests/trials_loop.rs`); an arena with joiners cannot be
+/// left without dropping them, so it is rewound in place instead: fresh scenario
+/// state, a new probe, then `place_trial::rewind_arena`. The first run is
+/// restored fully (the probe and the regions under the quarry are high, the
+/// player has dug a terrace out); the rewind puts the terraces back and starts
+/// it grey again.
 #[test]
 fn try_again_relays_the_terraces_and_starts_the_quarry_grey_again() {
     let mut r = Rig::new();
@@ -482,7 +486,7 @@ fn try_again_relays_the_terraces_and_starts_the_quarry_grey_again() {
         r.settle();
     };
 
-    // Without the rewind (what a retry did before): the dug cell stays dug and
+    // Without the rewind (a retry that only restarts the steps): the dug cell stays dug and
     // the world's bloom under the quarry stays high.
     let mut before = Rig::new();
     restore_fully(&mut before);

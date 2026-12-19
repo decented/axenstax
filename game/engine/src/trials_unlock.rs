@@ -144,26 +144,38 @@ pub fn refresh_in(cat: &[TrialEntry], bests: &mut TrialBests) -> bool {
     !newly.is_empty()
 }
 
+/// Does `e` need `token` done before it can appear by its `after` clause:
+/// `token` is in its `after`, directly or through a trial that needs it?
+fn needs(cat: &[TrialEntry], e: &TrialEntry, token: &str, depth: u8) -> bool {
+    let Some(u) = e.unlock.as_ref() else { return false };
+    depth < 16
+        && u.after.iter().any(|t| t == token || entry(cat, t).is_some_and(|p| needs(cat, p, token, depth + 1)))
+}
+
 /// Hidden trials worth a nudge, `(token, hint)`, in `TRIAL_ORDER` order: a
 /// locked trial with at least one `after` prerequisite completed, or an
 /// `on`-only trial whose shelf already has a completed trial. A locked trial
-/// with an `on` alternative that is the only trial on its shelf (the Grey
-/// Quarry) is nudged from the start: nothing else on its shelf could ever be
-/// done to start it, and a single `after` is either not done or unlocks it,
-/// so neither rule above could ever show its hint.
+/// with an `on` alternative that is the gate of its shelf (the Grey Quarry:
+/// every other trial on the Bloom shelf needs it done first, and it was once
+/// the only one there) is nudged from the start: nothing else on its shelf
+/// could ever be done to start it, and a single `after` is either not done or
+/// unlocks it, so neither rule above could ever show its hint. It comes first
+/// in the list because the gate is listed first on its shelf.
 pub fn next_hints_in(cat: &[TrialEntry], bests: &TrialBests) -> Vec<(&'static str, String)> {
     let shelf_started = |shelf: TrialType| {
         cat.iter().any(|e| e.shelf == shelf && bests.is_challenge_done(&e.display_name))
     };
-    let sole_on_shelf = |e: &TrialEntry| cat.iter().filter(|o| o.shelf == e.shelf).count() == 1;
+    let gate_of_shelf = |e: &TrialEntry| {
+        cat.iter().filter(|o| o.shelf == e.shelf && o.token != e.token).all(|o| needs(cat, o, e.token, 0))
+    };
     cat.iter()
         .filter(|e| !is_unlocked_in(cat, e.token, bests))
         .filter_map(|e| {
             let u = e.unlock.as_ref()?;
             let near = if u.after.is_empty() {
-                !u.on.is_empty() && (shelf_started(e.shelf) || sole_on_shelf(e))
+                !u.on.is_empty() && (shelf_started(e.shelf) || gate_of_shelf(e))
             } else {
-                u.after.iter().any(|t| done(cat, t, bests)) || (!u.on.is_empty() && sole_on_shelf(e))
+                u.after.iter().any(|t| done(cat, t, bests)) || (!u.on.is_empty() && gate_of_shelf(e))
             };
             near.then(|| (e.token, u.hint.clone()))
         })
@@ -394,6 +406,44 @@ mod tests {
         // Once the place goes grey the trial is unlocked and the nudge goes.
         record_event_in(&cat, &mut bests, &ChallengeEvent::PlaceWentGrey);
         assert!(!tokens(&bests).contains(&"quarry"));
+    }
+
+    /// The Place trials (Trials audit P2-4): the rest of the Bloom shelf waits
+    /// on the Grey Quarry. None shows before it is done (unless "Show every
+    /// trial" is on), the Quarry is still the one nudged first, and once it is
+    /// done each of them is nudged (the Raid also needs Raiders at the Gate).
+    #[test]
+    fn the_bloom_shelf_waits_on_the_grey_quarry_and_the_quarry_is_nudged_first() {
+        let place_trials = ["first-hearth", "after-the-raid", "the-blight", "seed-the-island"];
+        let cat = catalogue();
+        for t in place_trials {
+            let e = entry(cat, t).unwrap_or_else(|| panic!("{t} is in the catalogue"));
+            assert_eq!(e.shelf, TrialType::Bloom, "{t}");
+            assert!(needs(cat, e, "grey-quarry", 0), "{t} waits on the Grey Quarry");
+        }
+        // Nothing done, even a place gone grey and Power Plant done: only the Quarry shows.
+        let mut b = TrialBests::default();
+        record_event_in(cat, &mut b, &ChallengeEvent::PlaceWentGrey);
+        complete(cat, &mut b, "generator");
+        for t in place_trials {
+            assert!(!is_unlocked(t, &b), "{t} is hidden until the Quarry is done");
+            assert!(!gallery_shows(t, &b, false), "{t}");
+            assert!(gallery_shows(t, &b, true), "{t}: Show every trial shows it");
+        }
+        // The Quarry is nudged first from a fresh store.
+        let none = TrialBests::default();
+        assert_eq!(next_hints(&none).first().map(|(t, _)| *t), Some("grey-quarry"));
+        // Quarry done: the Bloom trials are nudged, in shelf order, and appear.
+        let mut done = TrialBests::default();
+        complete(cat, &mut done, "grey-quarry");
+        for t in ["first-hearth", "the-blight", "seed-the-island"] {
+            assert!(is_unlocked(t, &done), "{t} appears once the Quarry is done");
+        }
+        assert!(!is_unlocked("after-the-raid", &done), "the Raid also needs Raiders at the Gate");
+        let hinted: Vec<_> = next_hints(&done).into_iter().map(|(t, _)| t).collect();
+        assert!(hinted.contains(&"after-the-raid"), "{hinted:?}");
+        complete(cat, &mut done, "kill");
+        assert!(is_unlocked("after-the-raid", &done));
     }
 
     #[test]

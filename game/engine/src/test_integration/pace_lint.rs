@@ -28,6 +28,8 @@ const ALLOWED: &[(&str, &str, usize)] = &[
     ("server_main.rs", "meta.pace = new_world_pace(&cfg);", 1),
     // A fresh Keep world (`AXENSTAX_PACE` if set, else Steady).
     ("keep_world.rs", "meta.pace = asked.unwrap_or(2);", 1),
+    // A Place trial's fresh arena world (the menu's `PlayScenario` launch): the pace its tuning names.
+    ("place_trial/turn.rs", "meta.pace = trial_pace(def);", 1),
     // ── copies and reading ────────────────────────────────────────────────────
     // `save::fork_world`: the fork copies the source's value into the struct it builds.
     ("save.rs", "pace: source_meta.pace,", 1),

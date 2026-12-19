@@ -13,9 +13,11 @@ impl GameState {
         }
         // Tier 2 S8: tell the authority (which borrows this world when it lends
         // it) whether a Trial is running, so blight stays out of it.
-        self.world.trial_running = self.scenario.is_some()
+        // The Blight's fresh arena is the one trial that asks for it (`place_trial::turn`).
+        self.world.trial_running = (self.scenario.is_some()
             || self.pending_scenario_launch.is_some()
-            || self.active_trial.is_some();
+            || self.active_trial.is_some())
+            && !self.trial_lets_blight_run();
         let lent = self.sim_lent();
         if !lent {
             self.sim_runs(SimSystem::Machines);

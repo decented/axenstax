@@ -595,6 +595,11 @@ pub const TRIAL_ORDER: &[(TrialType, TrialRef)] = &[
     // Act two (living world): a place trial, unlocked when somewhere in the
     // player's own world goes grey, or after Power Plant.
     (TrialType::Bloom, TrialRef::Challenge("grey-quarry")),
+    // The rest of the Bloom shelf: each appears once the Grey Quarry is done.
+    (TrialType::Bloom, TrialRef::Challenge("first-hearth")),
+    (TrialType::Bloom, TrialRef::Challenge("after-the-raid")),
+    (TrialType::Bloom, TrialRef::Challenge("the-blight")),
+    (TrialType::Bloom, TrialRef::Challenge("seed-the-island")),
     // The clock corner (§A.7): always visible, never unlocked. Scavenger is
     // typed Make but the gallery puts it in the clock row.
     (TrialType::Make, TrialRef::Challenge("scavenger")),
@@ -1083,10 +1088,10 @@ mod tests {
                 assert!(def.unlock.is_some(), "{token} must appear by doing (give it an unlock)");
             }
         }
-        // 44 trials in the list: the front shelf, the 33 that appear by doing,
+        // 48 trials in the list: the front shelf, the 37 that appear by doing,
         // and Scavenger.
         let challenges = TRIAL_ORDER.iter().filter(|(_, r)| matches!(r, TrialRef::Challenge(_))).count();
-        assert_eq!(challenges, 44);
+        assert_eq!(challenges, 48);
     }
 
     #[test]

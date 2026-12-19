@@ -1,0 +1,89 @@
+{
+  "kind": "Challenge",
+  "display_name": "After the Raid \u2014 help a broken village come back to life",
+  "card_art": [
+    { "block": "dirt", "at": [0, 0, 0] },
+    { "block": "dirt", "at": [1, 0, 0] },
+    { "block": "gravel", "at": [2, 0, 0] },
+    { "block": "cobblestone", "at": [0, 1, 0] },
+    { "block": "cobblestone", "at": [0, 2, 0] },
+    { "block": "cobblestone", "at": [1, 1, 0] },
+    { "block": "oak_leaves", "at": [2, 1, 0] },
+    { "block": "feast_table", "at": [1, 1, 1] }
+  ],
+  "unlock": {
+    "after": ["grey-quarry", "kill"],
+    "hint": "The raiders left. The village is still standing, just\u2026"
+  },
+  "kit": [
+    { "name": "oak_sapling", "count": 4 },
+    { "name": "birch_sapling", "count": 4 },
+    { "name": "spruce_sapling", "count": 4 },
+    { "name": "wheat_seeds", "count": 8 },
+    { "name": "carrot", "count": 8 },
+    { "name": "potato", "count": 8 },
+    { "name": "wooden_hoe", "count": 1 },
+    { "name": "bucket", "count": 1 },
+    { "name": "bone_meal", "count": 8 },
+    { "name": "bread", "count": 16 },
+    { "name": "feast_table", "count": 1 }
+  ],
+  "objective": {
+    "Place": {
+      "area": { "from": [6, -1, -12], "to": [29, 6, 11] },
+      "measure": "Bloom",
+      "at_least": 0.55,
+      "hold_seconds": 20
+    }
+  },
+  "tuning": {
+    "bloom_time_scale": 12.0
+  },
+  "game_mode": "survival",
+  "time_lock": "day",
+  "mobs_enabled": false,
+  "world_type": "flat",
+  "arena": {
+    "fills": [
+      { "from": [6, -1, -12], "to": [29, -1, 11], "block": "gravel" },
+      { "from": [6, -1, -12], "to": [29, -1, -11], "block": "dirt" },
+      { "from": [6, -1, -9], "to": [7, -1, 11], "block": "dirt" },
+      { "from": [19, -1, -9], "to": [21, -1, -4], "block": "dirt" },
+      { "from": [20, -1, 1], "to": [29, -1, 4], "block": "dirt" },
+      { "from": [8, -1, 4], "to": [14, -1, 9], "block": "tilled_soil" },
+      { "from": [8, -1, -10], "to": [12, -1, -6], "block": "oak_planks" },
+      { "from": [8, 0, -10], "to": [12, 1, -10], "block": "cobblestone" },
+      { "from": [8, 0, -9], "to": [8, 1, -7], "block": "cobblestone" },
+      { "from": [8, 0, -6], "to": [9, 0, -6], "block": "cobblestone" },
+      { "from": [12, 0, -9], "to": [12, 0, -8], "block": "cobblestone" },
+      { "from": [22, -1, -10], "to": [27, -1, -5], "block": "oak_planks" },
+      { "from": [22, 0, -10], "to": [27, 0, -10], "block": "cobblestone" },
+      { "from": [27, 0, -9], "to": [27, 1, -5], "block": "cobblestone" },
+      { "from": [22, 0, -9], "to": [22, 0, -8], "block": "cobblestone" },
+      { "from": [22, -1, 5], "to": [27, -1, 10], "block": "oak_planks" },
+      { "from": [22, 0, 10], "to": [24, 0, 10], "block": "cobblestone" },
+      { "from": [27, 0, 6], "to": [27, 0, 10], "block": "cobblestone" },
+      { "from": [16, 0, -2], "to": [18, 0, -2], "block": "cobblestone" },
+      { "from": [16, 0, 2], "to": [18, 0, 2], "block": "cobblestone" },
+      { "from": [16, 0, -1], "to": [16, 0, 1], "block": "cobblestone" },
+      { "from": [18, 0, -1], "to": [18, 0, 1], "block": "cobblestone" },
+      { "from": [14, 0, 11], "to": [18, 0, 11], "block": "oak_fence_post" }
+    ],
+    "blocks": [
+      { "at": [17, -1, 0], "block": "water" },
+      { "at": [7, 0, 2], "block": "oak_log" },
+      { "at": [20, 0, -11], "block": "oak_log" },
+      { "at": [28, 0, 8], "block": "oak_log" },
+      { "at": [1, 0, 1], "block": "chest" }
+    ],
+    "mobs": [
+      { "at": [19, 0, 4], "mob": "villager", "count": 5 }
+    ],
+    "drained": [
+      {
+        "area": { "from": [6, -1, -12], "to": [29, 6, 11] },
+        "level": 0.05
+      }
+    ]
+  }
+}

@@ -257,6 +257,16 @@ pub enum ChallengeEvent {
     /// A local seat's grappling hook took: its rope went from none to some on
     /// a fire. A missed shot fires nothing.
     GrappleHook,
+    // ── Place trials (Tier 3: the turn) ──
+    /// A local seat's Hearth founded a new Place (Tier 3 §3.1 step 3; not a
+    /// restore of a removed one, not a village's hearth). Fired from the local
+    /// placement arm in `game_loop.rs`, after `places_edit::apply` made it true;
+    /// a joiner's Hearth fires nothing (its server founds it).
+    FoundPlace,
+    /// A Place in the trial's world became a Camp: its Food rung is Plentiful
+    /// (Tier 3 §4.6). The place's fact, never a person's. Fired once per run,
+    /// only while a trial runs (`place_trial::turn`), after a Places step.
+    PlaceCamp,
 }
 
 /// Which Works machine committed an output, for [`ChallengeEvent::WorksOutput`].
@@ -339,6 +349,8 @@ enum ChallengeEventWire {
     WorksOutput { kind: WorksMachine },
     StandOn { block: Option<crate::block::BlockId> },
     GrappleHook,
+    FoundPlace,
+    PlaceCamp,
 }
 
 impl Serialize for ChallengeEvent {
@@ -401,7 +413,9 @@ impl ChallengeEvent {
             | (HoldFeast, HoldFeast)
             | (ClaimCommons, ClaimCommons)
             | (PlanBuilt, PlanBuilt)
-            | (GrappleHook, GrappleHook) => true,
+            | (GrappleHook, GrappleHook)
+            | (FoundPlace, FoundPlace)
+            | (PlaceCamp, PlaceCamp) => true,
             _ => false,
         }
     }
@@ -510,6 +524,25 @@ pub struct ScenarioTuning {
     /// the player's own world (`place_trial::effective_bloom_time_scale`).
     #[serde(default = "default_bloom_time_scale")]
     pub bloom_time_scale: f32,
+    /// Tier 3 — the pace (`"sprint"`, `"steady"` or `"saga"`) a FRESH trial arena's
+    /// world is made with, so a Hearth there founds a Place. `None` (the
+    /// default) is no turn. Written into the new world's meta by the one named
+    /// path, `place_trial::turn::set_trial_world_pace`; nothing changes it later.
+    #[serde(default)]
+    pub world_pace: Option<crate::place_trial::turn::TrialPace>,
+    /// Tier 3 — how many Places steps run on each Places tick while this
+    /// scenario runs in a fresh trial arena (`1` = the world's own tempo). Never
+    /// applied by the in-world overlay (`place_trial::turn::effective_place_steps`).
+    #[serde(default = "default_place_steps")]
+    pub place_steps: u32,
+    /// Living world Tier 2 — let blight run in this trial's fresh arena (every
+    /// other trial keeps it off, `World::trial_running`). The Blight sets it.
+    #[serde(default)]
+    pub blight: bool,
+}
+
+fn default_place_steps() -> u32 {
+    1
 }
 
 fn default_bloom_time_scale() -> f32 {
@@ -518,7 +551,13 @@ fn default_bloom_time_scale() -> f32 {
 
 impl Default for ScenarioTuning {
     fn default() -> Self {
-        Self { work_exponent: default_work_exponent(), bloom_time_scale: default_bloom_time_scale() }
+        Self {
+            work_exponent: default_work_exponent(),
+            bloom_time_scale: default_bloom_time_scale(),
+            world_pace: None,
+            place_steps: default_place_steps(),
+            blight: false,
+        }
     }
 }
 
@@ -1012,6 +1051,11 @@ impl ScenarioState {
 
     // ── Place objectives (living world §6.1) ─────────────────────────
 
+    /// The run's `Place` record, read only (`place_trial::turn`).
+    pub(crate) fn place_track(&self) -> &crate::place_trial::PlaceTrack {
+        &self.place
+    }
+
     pub(crate) fn place_track_mut(&mut self) -> &mut crate::place_trial::PlaceTrack {
         &mut self.place
     }
@@ -1245,6 +1289,12 @@ pub const EXPLORER_CHALLENGES: &[(&str, &[u8])] = &[
     // Living world S4 (2026-11-08) — act two: the first place trial. A stripped
     // quarry, a bloom probe over it, and the player's own way of bringing it back.
     ("grey-quarry", include_bytes!("../assets/scenarios/explorer-grey-quarry.json")),
+    // The Place trials (Trials audit P2-3, P2-4): founding a Place and the act-two
+    // family on the Grey Quarry's machinery (living world Part B, B.6).
+    ("first-hearth", include_bytes!("../assets/scenarios/explorer-first-hearth.json")),
+    ("after-the-raid", include_bytes!("../assets/scenarios/explorer-after-the-raid.json")),
+    ("the-blight", include_bytes!("../assets/scenarios/explorer-the-blight.json")),
+    ("seed-the-island", include_bytes!("../assets/scenarios/explorer-seed-the-island.json")),
     // The machine trials (Trials audit P1-8): auto-build, the Works machines and
     // the wind turbine, each a fast way into one feature.
     ("stand-back", include_bytes!("../assets/scenarios/explorer-stand-back.json")),
@@ -1346,6 +1396,8 @@ pub fn event_task_label(event: &ChallengeEvent, count: u32) -> String {
         ChallengeEvent::GrappleHook => {
             if n == 1 { "Throw your hook and make it catch".to_string() } else { format!("Make your hook catch {n} times") }
         }
+        ChallengeEvent::FoundPlace => "Found a place with a Hearth".to_string(),
+        ChallengeEvent::PlaceCamp => "Help the place become a Camp".to_string(),
     }
 }
 
@@ -1520,6 +1572,10 @@ pub fn trial_task_labels(token: &str) -> &'static [&'static str] {
         "fresh-coat" => &["Paint the mannequin, then pin it on to wear it"],
         "bouncer" => &["Build a rig, give it the Bounce clip, and spawn it"],
         "grey-quarry" => &["Bring the quarry back to life"],
+        "first-hearth" => &["Craft a Hearth from cobblestone and a campfire", "Set the Hearth down to found a place", "Help the place grow enough food to be a Camp"],
+        "after-the-raid" => &["Bring the village back to life"],
+        "the-blight" => &["Bring the farm through the blight", "Harvest a crop that made it"],
+        "seed-the-island" => &["Bring the island to life"],
         "stand-back" => &["Set down the Plan, choose to build it automatically, and watch"],
         "mill-yard" => &["Put the Sawmill on the hopper", "Switch on its lever and wait for planks"],
         "stone-mill" => &["Put the Stone Mill on the bare rock", "Add a chest on top and a lever, then collect 3 cobblestone"],
@@ -1744,6 +1800,22 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
             "Invent a little creature in Rig Studio out of blocks, give it the Bounce clip, and spawn it.",
             "Press Y to open RIG STUDIO. Pick a skeleton shape at the top, then hold a block in your hand (press 1–4 for the different kinds) and click a body part in the panel to build that part out of that block — head, body, arms, legs, whatever you fancy. Set the animation to BOUNCE. Then hit SPAWN and your creature appears in front of you, bouncing away. Make it silly. Make it enormous. It's your creature.",
         ),
+        "first-hearth" => (
+            "Light a hearth and a place grows up round it.",
+            "Craft a Hearth: eight cobblestone round a campfire. Set it down on open ground and the land round it becomes a place. Use the Hearth to see how the place is doing and what it still needs. A place's food comes from animals living in it, food kept in a chest near a fire, a feast shared with the villagers, and fields of different crops. When food is plentiful the place becomes a Camp, and food goes further for everyone standing in it.",
+        ),
+        "after-the-raid" => (
+            "The raiders are gone. What does a village need to feel alive again?",
+            "The raiders broke the houses, trampled the fields and left the village grey. The villagers are still here, and so is the well. The words in the corner tell you how the place is doing, and they change as it does. New walls will not wake it on their own.",
+        ),
+        "the-blight" => (
+            "A field of one crop is one bad season from nothing.",
+            "This farm grows only wheat, and a blight is coming. In a big field of one crop it turns plants brown, and it spreads to the same crop next door. The words in the corner tell you how the farm is doing. Change the field so the blight cannot run through it, and when the farm is alive again, harvest something that made it.",
+        ),
+        "seed-the-island" => (
+            "A bare island. How many kinds of life can you bring to it?",
+            "Nothing lives on this island yet: sand, a patch of soil, and water all round. You have saplings, seeds, sugar cane and leads, and there are animals on the near shore with a bridge across. The words in the corner tell you how the island is doing. Lots of one thing barely counts. Lots of kinds does.",
+        ),
         "grey-quarry" => (
             "It was alive once. What lives in places like this?",
             "Somebody took everything this place had. Look around: there is stone, a little soil, a spring behind a wall, and a meadow with animals just outside. The words in the corner tell you how the place is doing, and they change as it does. Take your time. Some things grow slowly, and some places wake faster than you would think.",
@@ -1953,6 +2025,22 @@ pub fn trial_satoshi(name: &str) -> (&'static str, &'static str) {
             "Time to make something alive. Hang blocks on a skeleton and watch it move. The daftest creature wins.",
             "Y opens Rig Studio. Hold a block, click a body part to build that part from it, set the clip to Bounce, then Spawn.",
         ),
+        "first-hearth" => (
+            "A fire on open ground is only a fire. Ring it with stone and it's a hearth, and a hearth makes a place.",
+            "Use the Hearth: it tells you what the place still needs. Animals, a kitchen, a feast and fields all feed it.",
+        ),
+        "after-the-raid" => (
+            "They took what they could carry and broke the rest. The people stayed, though. That's where it starts.",
+            "Fields, trees and water bring the ground back. A meal shared with the villagers brings the rest.",
+        ),
+        "the-blight" => (
+            "All wheat, as far as you can see. Lovely, until something comes along that likes wheat.",
+            "Blight jumps to the same crop next door. Mix in other crops and break the rows with hedges and trees.",
+        ),
+        "seed-the-island" => (
+            "One tree is a tree. A hundred of the same tree is a plantation. Let's see what a mixed island looks like.",
+            "Every new kind counts more than more of the same. Lead the animals over the bridge too.",
+        ),
         "grey-quarry" => (
             "Somebody took everything this place had and walked away. It's still here, though. Let's see if it remembers how to be alive.",
             "Plant trees and crops, bring water and animals, and share a meal. Keep going: it wakes up a little at a time.",
@@ -1995,6 +2083,9 @@ pub fn trial_satoshi(name: &str) -> (&'static str, &'static str) {
 pub fn trial_satoshi_halfway(token: &str) -> &'static str {
     match token {
         "grey-quarry" => "Hear that? Something moved in.",
+        "after-the-raid" => "There. Somebody's humming.",
+        "the-blight" => "See? It stopped at the carrots.",
+        "seed-the-island" => "Listen. The birds found it.",
         _ => "",
     }
 }
@@ -2009,6 +2100,10 @@ pub fn trial_satoshi_halfway_for_display(display: &str) -> &'static str {
 pub fn trial_satoshi_end(name: &str) -> &'static str {
     match name {
         "grey-quarry" => "Look at it. Nobody owns that colour. It's just there now, for whoever comes next.",
+        "first-hearth" => "It's a Camp now. Not mine, not yours: the place's. Anyone who stands here eats well.",
+        "after-the-raid" => "The raid's still in their stories. It isn't in the ground any more.",
+        "the-blight" => "It'll get sick again some year. Just never all of it at once.",
+        "seed-the-island" => "Nobody planned it like this. That's why it works.",
         _ => "",
     }
 }

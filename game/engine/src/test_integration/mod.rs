@@ -61,6 +61,7 @@ pub mod avatars;
 pub mod skins;
 pub mod scenario;
 mod grey_quarry; // Living world S4: the Grey Quarry, from arena to end card, without a window.
+mod place_trials; // Trials audit P2-3/P2-4: First Hearth and the act-two Place trials, played to the end.
 pub mod play_mode;
 pub mod third_person;
 pub mod rail_freight;

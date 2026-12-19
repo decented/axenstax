@@ -1,0 +1,68 @@
+{
+  "kind": "Challenge",
+  "display_name": "The Blight \u2014 bring a one-crop farm through a blight",
+  "card_art": [
+    { "block": "tilled_soil", "at": [0, 0, 0] },
+    { "block": "tilled_soil", "at": [1, 0, 0] },
+    { "block": "tilled_soil", "at": [2, 0, 0] },
+    { "block": "wheat_stage_3", "at": [0, 1, 0] },
+    { "block": "carrot_stage_3", "at": [2, 1, 0] },
+    { "block": "oak_leaves", "at": [2, 1, 1] }
+  ],
+  "unlock": {
+    "after": ["grey-quarry"],
+    "hint": "Something about a field with only one crop in it\u2026"
+  },
+  "kit": [
+    { "name": "carrot", "count": 32 },
+    { "name": "potato", "count": 32 },
+    { "name": "corn_seeds", "count": 16 },
+    { "name": "oak_sapling", "count": 6 },
+    { "name": "birch_sapling", "count": 6 },
+    { "name": "oak_leaves", "count": 32 },
+    { "name": "wooden_hoe", "count": 1 },
+    { "name": "stone_shovel", "count": 1 },
+    { "name": "bone_meal", "count": 16 }
+  ],
+  "objective": {
+    "Sequence": {
+      "steps": [
+        {
+          "Place": {
+            "area": { "from": [4, -1, -12], "to": [27, 6, 11] },
+            "measure": "Bloom",
+            "at_least": 0.55,
+            "hold_seconds": 20
+          }
+        },
+        { "Action": { "event": "HarvestCrop", "count": 1 } }
+      ]
+    }
+  },
+  "tuning": {
+    "bloom_time_scale": 12.0,
+    "blight": true
+  },
+  "game_mode": "survival",
+  "time_lock": "day",
+  "mobs_enabled": false,
+  "world_type": "flat",
+  "arena": {
+    "fills": [
+      { "from": [4, -1, -12], "to": [27, -1, 11], "block": "dirt" },
+      { "from": [6, -1, -10], "to": [25, -1, 9], "block": "tilled_soil" },
+      { "from": [6, -1, -1], "to": [25, -1, -1], "block": "water" },
+      { "from": [6, 0, -10], "to": [25, 0, -2], "block": "wheat_stage_0" },
+      { "from": [6, 0, 0], "to": [25, 0, 9], "block": "wheat_stage_0" }
+    ],
+    "blocks": [
+      { "at": [1, 0, 1], "block": "chest" }
+    ],
+    "drained": [
+      {
+        "area": { "from": [4, -1, -12], "to": [27, 6, 11] },
+        "level": 0.05
+      }
+    ]
+  }
+}
