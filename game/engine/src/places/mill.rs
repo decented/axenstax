@@ -201,11 +201,22 @@ fn commit(world: &mut World, staged: Staged) {
     world.insert_chest(staged.dest, staged.chest);
 }
 
-/// One machine step's work for the Works blocks. Returns the record kind of every machine whose beat
-/// committed an item output this step, in cell order (the Trials' `WorksOutput` facts; a Gas Works's
-/// charge makes no item and is not listed). Nothing reads it for the world's own rules.
-pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>) -> Vec<u8> {
-    let mut committed = Vec::new();
+/// One machine step's work for the Works blocks, telling no one what it made.
+#[cfg(test)]
+pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>) {
+    tick_reporting(world, tick_counter, changes, |_| {});
+}
+
+/// One machine step's work for the Works blocks. `committed` is called with the record kind of every
+/// machine whose beat committed an item output this step, in cell order (the Trials' `WorksOutput`
+/// facts; a Gas Works's charge makes no item and is not reported). Nothing is collected here: the
+/// caller counts what it delivers, and nothing reads it for the world's own rules.
+pub fn tick_reporting(
+    world: &mut World,
+    tick_counter: u64,
+    changes: &mut Vec<BlockChange>,
+    mut committed: impl FnMut(u8),
+) {
     works::sweep(world);
     // Tier 3 S6a (decision 4 b) — the plaque bindings' and rows' sweep, in the same place and manner.
     crate::plan_keep::sweep(world);
@@ -223,7 +234,7 @@ pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>
         }
         if kind == BLOOMERY_KIND {
             if bloomery_step(world, &mut memo, cell, timer, tick_counter) {
-                committed.push(kind);
+                committed(kind);
             }
             continue;
         }
@@ -244,11 +255,10 @@ pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>
             _ => false,
         };
         if made {
-            committed.push(kind);
+            committed(kind);
         }
     }
     world.bloomery_feed = memo;
-    committed
 }
 
 /// The one item a Bloomery puts out.

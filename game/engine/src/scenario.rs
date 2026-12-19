@@ -244,8 +244,9 @@ pub enum ChallengeEvent {
     /// on placement from `game_loop.rs`.
     ClaimCommons,
     /// A Plan's auto-build ("Build it automatically") finished: its last cell
-    /// was stamped and the build completed. Recorded as a machine fact in the
-    /// machine phase (`sim_machines`) and fired by the local client's drain
+    /// was stamped and the build completed. Counted in the machine phase
+    /// (`sim_machines::TrialOutcomes`, apart from the bounded facts, so a full
+    /// batch never loses it) and fired by the local client's drain
     /// (`machine_client::apply_machine_batch`), so a standalone game and a
     /// lending host fire it; a dedicated server and a joined seat fire nothing.
     /// A Great Work's stage is not a Plan build and fires nothing.

@@ -175,6 +175,9 @@ fn every_objective_event_is_fired_in_gameplay() {
         "\n",
         include_str!("../machine_client.rs"),
         "\n",
+        // `PlanBuilt` and `WorksOutput` are counted outcomes the machine drain fires.
+        include_str!("../sim_machines.rs"),
+        "\n",
         // A power batch's `SourceTurned` and `PowerDevice`, in the order a trial hears them.
         include_str!("../scenario/power_events.rs"),
         "\n",
