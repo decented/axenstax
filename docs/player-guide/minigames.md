@@ -78,6 +78,11 @@ again** and the **J** list say to leave the shared world first and start the
 Trial from Trials. On the sofa, **Try again** and **Next** keep everyone in
 their seats.
 
+While you play, the box at the top tells you the Trial and the step to do
+now, and Satoshi's note sits just under it until you start. When you finish,
+the game takes a photograph of what you did, such as the finish line or the
+place you brought back. You can see all of them in the **Album**.
+
 Most Trials let you take your time. Try farming, taming a wolf, wiring a
 lamp or bringing a stripped place back to life in **[The Grey Quarry](grey-quarry.md)**.
 Three small Trials need no gear and no fuss: **The Long Table** (lay a

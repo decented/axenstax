@@ -267,7 +267,7 @@ pub fn step(scn: &mut ScenarioState, bloom: &BloomField, may_complete: bool) -> 
 impl crate::GameState {
     /// The block the area offsets are relative to: the first seat's feet cell
     /// (the same origin `apply_arena_setup` uses).
-    fn place_origin(&self) -> (i32, i32, i32) {
+    pub(crate) fn place_origin(&self) -> (i32, i32, i32) {
         // In a fresh arena the origin is where the arena was laid, wherever
         // the player has walked since.
         if self.scenario_fresh_arena

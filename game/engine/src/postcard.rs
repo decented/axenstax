@@ -142,6 +142,37 @@ pub fn album_groups(cards: &[Postcard]) -> Vec<(RowKind, Vec<usize>)> {
 }
 
 // ---------------------------------------------------------------------------
+// Pure: composition
+// ---------------------------------------------------------------------------
+
+/// Where the postcard camera stands and what it looks at, to photograph `subject` (a
+/// race's finish beacon, a restored place's middle) from near the player's `eye`, who
+/// faces `facing`. Close up (the player is at the subject) it steps back behind the
+/// player and up, so the subject stands in the frame; further off it stands a little
+/// behind and above the player, looking at the subject. `None` when the subject is too
+/// far away to make a picture of (the player's own view is kept).
+pub fn aim(eye: glam::Vec3, facing: glam::Vec3, subject: glam::Vec3) -> Option<(glam::Vec3, glam::Vec3)> {
+    const FAR: f32 = 48.0;
+    let flat = |v: glam::Vec3| glam::Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
+    let to = subject - eye;
+    let d = glam::Vec2::new(to.x, to.z).length();
+    if d > FAR || !d.is_finite() {
+        return None;
+    }
+    let (from, look) = if d < 4.0 {
+        let back = match flat(facing) {
+            v if v != glam::Vec3::ZERO => v,
+            _ => glam::Vec3::X,
+        };
+        (subject - back * 7.0 + glam::Vec3::new(0.0, 3.0, 0.0), subject + glam::Vec3::new(0.0, 1.5, 0.0))
+    } else {
+        let away = flat(-to);
+        (eye + away * 3.0 + glam::Vec3::new(0.0, 2.0, 0.0), subject)
+    };
+    Some((from, look))
+}
+
+// ---------------------------------------------------------------------------
 // Pure: pixels
 // ---------------------------------------------------------------------------
 
@@ -806,6 +837,24 @@ mod tests {
         // Equal times fall back to key order, so the result is stable.
         let tie = vec![e("axenstax_postcard_b", 7), e("axenstax_postcard_a", 7)];
         assert_eq!(eviction_order(&tie), vec!["axenstax_postcard_a", "axenstax_postcard_b"]);
+    }
+
+    #[test]
+    fn the_postcard_camera_keeps_its_subject_in_front_of_it() {
+        let eye = glam::Vec3::new(0.0, 66.6, 0.0);
+        let facing = glam::Vec3::new(0.0, 0.0, -1.0);
+        // At the finish: step back behind the player, look at the beacon.
+        let beacon = glam::Vec3::new(0.5, 65.0, -1.0);
+        let (from, at) = aim(eye, facing, beacon).unwrap();
+        assert!(from.z > beacon.z + 5.0 && from.y > beacon.y, "behind and above: {from:?}");
+        assert!((at - from).dot(beacon - from) > 0.0);
+        // A place off to the side: stand back from it, look straight at it.
+        let place = glam::Vec3::new(20.0, 64.0, 8.0);
+        let (from, at) = aim(eye, facing, place).unwrap();
+        assert_eq!(at, place);
+        assert!(from.distance(place) > eye.distance(place), "a step further back");
+        // Too far to photograph: keep the player's view.
+        assert!(aim(eye, facing, glam::Vec3::new(200.0, 64.0, 0.0)).is_none());
     }
 
     #[test]
