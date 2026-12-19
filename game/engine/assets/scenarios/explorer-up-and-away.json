@@ -28,6 +28,7 @@
   "mobs_enabled": false,
   "arena": {
     "fills": [
+      { "from": [2, -1, -2], "to": [6, -1, 2], "block": "spruce_planks" },
       { "from": [22, -1, -2], "to": [26, 8, 2], "block": "stone" },
       { "from": [23, 8, -1], "to": [25, 8, 1], "block": "amethyst" }
     ],
@@ -35,11 +36,18 @@
       { "at": [22, 9, -2], "block": "lantern" },
       { "at": [26, 9, -2], "block": "lantern" },
       { "at": [22, 9, 2], "block": "lantern" },
-      { "at": [26, 9, 2], "block": "lantern" }
+      { "at": [26, 9, 2], "block": "lantern" },
+      { "at": [2, 0, -2], "block": "oak_fence_post" },
+      { "at": [6, 0, -2], "block": "oak_fence_post" },
+      { "at": [2, 0, 2], "block": "oak_fence_post" },
+      { "at": [6, 0, 2], "block": "oak_fence_post" },
+      { "at": [2, 1, -2], "block": "oak_fence_post" },
+      { "at": [6, 1, 2], "block": "oak_fence_post" }
     ],
     "mobs": [
       { "at": [4, 0, 0], "mob": "blimp", "gas": "full" }
-    ]
+    ],
+    "look": [12, 4, 0]
   },
   "world_type": "flat"
 }

@@ -34,105 +34,50 @@
   "mobs_enabled": false,
   "arena": {
     "pad": { "from": [-2, -2], "to": [7, 2], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
-    "look": [4, 1, 0],
-    "touch_focus": [3, 1, 0],
     "blocks": [
-      {
-        "at": [
-          3,
-          0,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          3,
-          1,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          3,
-          2,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          0,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          1,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          2,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          5,
-          0,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          5,
-          1,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          5,
-          2,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          5,
-          -1,
-          0
-        ],
-        "block": "stone"
-      }
-    ]
+      { "at": [3, 0, 0], "block": "stone" },
+      { "at": [3, 1, 0], "block": "stone" },
+      { "at": [3, 2, 0], "block": "stone" },
+      { "at": [4, 0, 0], "block": "stone" },
+      { "at": [4, 1, 0], "block": "stone" },
+      { "at": [4, 2, 0], "block": "stone" },
+      { "at": [5, 0, 0], "block": "stone" },
+      { "at": [5, 1, 0], "block": "stone" },
+      { "at": [5, 2, 0], "block": "stone" },
+      { "at": [3, -1, 0], "block": "stone" },
+      { "at": [4, -1, 0], "block": "stone" },
+      { "at": [5, -1, 0], "block": "stone" },
+      { "at": [3, 0, -1], "block": "stone" },
+      { "at": [3, 1, -1], "block": "coal_ore" },
+      { "at": [4, 0, -1], "block": "stone" },
+      { "at": [4, 1, -1], "block": "stone" },
+      { "at": [4, 2, -1], "block": "coal_ore" },
+      { "at": [5, 0, -1], "block": "stone" },
+      { "at": [5, 1, -1], "block": "stone" },
+      { "at": [5, 2, -1], "block": "stone" },
+      { "at": [4, 0, 1], "block": "cobbled_deepslate" },
+      { "at": [4, 1, 1], "block": "cobbled_deepslate" },
+      { "at": [4, 2, 1], "block": "stone" },
+      { "at": [5, 0, 1], "block": "stone" },
+      { "at": [5, 1, 1], "block": "stone" },
+      { "at": [5, 2, 1], "block": "stone" },
+      { "at": [4, 0, -2], "block": "stone" },
+      { "at": [4, 1, -2], "block": "stone" },
+      { "at": [5, 0, -2], "block": "stone" },
+      { "at": [5, 1, -2], "block": "stone" },
+      { "at": [4, 0, 2], "block": "stone" },
+      { "at": [4, 1, 2], "block": "stone" },
+      { "at": [5, 0, 2], "block": "stone" },
+      { "at": [5, 1, 2], "block": "stone" },
+      { "at": [6, 0, -1], "block": "stone" },
+      { "at": [6, 1, -1], "block": "stone" },
+      { "at": [6, 0, 0], "block": "stone" },
+      { "at": [6, 1, 0], "block": "stone" },
+      { "at": [6, 2, 0], "block": "stone" },
+      { "at": [6, 0, 1], "block": "stone" },
+      { "at": [6, 1, 1], "block": "stone" }
+    ],
+    "look": [4, 1, 0],
+    "touch_focus": [3, 1, 0]
   }
 }

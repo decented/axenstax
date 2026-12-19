@@ -119,67 +119,18 @@
   "mobs_enabled": false,
   "arena": {
     "pad": { "from": [-2, -3], "to": [11, 3], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
-    "look": [4, 1, 0],
     "blocks": [
-      {
-        "at": [
-          3,
-          -1,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          1
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          2,
-          -1,
-          0
-        ],
-        "block": "furnace"
-      },
-      {
-        "at": [
-          2,
-          0,
-          1
-        ],
-        "block": "crafting_table"
-      },
-      {
-        "at": [
-          2,
-          0,
-          -1
-        ],
-        "block": "cobblestone"
-      }
+      { "at": [3, -1, 0], "block": "stone" },
+      { "at": [4, -1, 0], "block": "stone" },
+      { "at": [2, -1, 0], "block": "stone" },
+      { "at": [5, -1, 0], "block": "stone" },
+      { "at": [6, -1, 0], "block": "stone" },
+      { "at": [3, 0, -1], "block": "furnace" },
+      { "at": [3, 0, 1], "block": "crafting_table" }
     ],
     "mobs": [
-      {
-        "at": [
-          8,
-          0,
-          0
-        ],
-        "mob": "brigand",
-        "count": 2
-      }
-    ]
+      { "at": [8, 0, 0], "mob": "brigand", "count": 2 }
+    ],
+    "look": [5, 1, 0]
   }
 }

@@ -47,139 +47,52 @@
   "mobs_enabled": false,
   "arena": {
     "pad": { "from": [-2, -3], "to": [9, 3], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
-    "look": [5, 1, 0],
     "blocks": [
-      {
-        "at": [
-          3,
-          -1,
-          -1
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          1
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          -1
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          1
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          5,
-          -1,
-          -1
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          5,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          5,
-          -1,
-          1
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          6,
-          -1,
-          -1
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          6,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          6,
-          -1,
-          1
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          7,
-          -1,
-          -1
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          7,
-          -1,
-          0
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          7,
-          -1,
-          1
-        ],
-        "block": "cobblestone"
-      }
+      { "at": [3, -1, -1], "block": "cobblestone" },
+      { "at": [3, -1, 0], "block": "cobblestone" },
+      { "at": [3, -1, 1], "block": "cobblestone" },
+      { "at": [4, -1, -1], "block": "cobblestone" },
+      { "at": [4, -1, 0], "block": "cobblestone" },
+      { "at": [4, -1, 1], "block": "cobblestone" },
+      { "at": [5, -1, -1], "block": "cobblestone" },
+      { "at": [5, -1, 0], "block": "cobblestone" },
+      { "at": [5, -1, 1], "block": "cobblestone" },
+      { "at": [6, -1, -1], "block": "cobblestone" },
+      { "at": [6, -1, 0], "block": "cobblestone" },
+      { "at": [6, -1, 1], "block": "cobblestone" },
+      { "at": [7, -1, -1], "block": "cobblestone" },
+      { "at": [7, -1, 0], "block": "cobblestone" },
+      { "at": [7, -1, 1], "block": "cobblestone" },
+      { "at": [2, -1, -2], "block": "cobblestone" },
+      { "at": [2, -1, 2], "block": "cobblestone" },
+      { "at": [3, -1, -2], "block": "cobblestone" },
+      { "at": [3, -1, 2], "block": "cobblestone" },
+      { "at": [4, -1, -2], "block": "cobblestone" },
+      { "at": [4, -1, 2], "block": "cobblestone" },
+      { "at": [5, -1, -2], "block": "cobblestone" },
+      { "at": [5, -1, 2], "block": "cobblestone" },
+      { "at": [6, -1, -2], "block": "cobblestone" },
+      { "at": [6, -1, 2], "block": "cobblestone" },
+      { "at": [7, -1, -2], "block": "cobblestone" },
+      { "at": [7, -1, 2], "block": "cobblestone" },
+      { "at": [8, -1, -2], "block": "cobblestone" },
+      { "at": [8, -1, 2], "block": "cobblestone" },
+      { "at": [2, -1, -1], "block": "cobblestone" },
+      { "at": [8, -1, -1], "block": "cobblestone" },
+      { "at": [2, -1, 0], "block": "cobblestone" },
+      { "at": [8, -1, 0], "block": "cobblestone" },
+      { "at": [2, -1, 1], "block": "cobblestone" },
+      { "at": [8, -1, 1], "block": "cobblestone" },
+      { "at": [9, 0, -2], "block": "dark_oak_fence_post" },
+      { "at": [9, 1, -2], "block": "dark_oak_fence_post" },
+      { "at": [9, 2, -2], "block": "banner_purple" },
+      { "at": [9, 0, 2], "block": "dark_oak_fence_post" },
+      { "at": [9, 1, 2], "block": "dark_oak_fence_post" },
+      { "at": [9, 2, 2], "block": "banner_purple" }
     ],
     "mobs": [
-      {
-        "at": [
-          7,
-          0,
-          0
-        ],
-        "mob": "berserker",
-        "count": 1
-      }
-    ]
+      { "at": [7, 0, 0], "mob": "berserker", "count": 1 }
+    ],
+    "look": [5, 1, 0]
   }
 }

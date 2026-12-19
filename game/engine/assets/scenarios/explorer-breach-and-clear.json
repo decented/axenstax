@@ -111,355 +111,53 @@
   "mobs_enabled": false,
   "arena": {
     "pad": { "from": [-2, -9], "to": [9, 8], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
-    "look": [5, 1, -3],
     "blocks": [
-      {
-        "at": [
-          4,
-          -1,
-          -1
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          1
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          0,
-          -1
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          0,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          0,
-          1
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          1,
-          -1
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          1,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          1,
-          1
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          -7
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          -6
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          -5
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          -7
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          -6
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          -5
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          5,
-          -1,
-          -7
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          5,
-          -1,
-          -6
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          5,
-          -1,
-          -5
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          6,
-          -1,
-          -7
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          6,
-          -1,
-          -6
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          6,
-          -1,
-          -5
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          7,
-          -1,
-          -7
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          7,
-          -1,
-          -6
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          7,
-          -1,
-          -5
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          5,
-          0,
-          -6
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          5,
-          1,
-          -6
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          5,
-          2,
-          -6
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          5,
-          3,
-          -6
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          5,
-          4,
-          -6
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          0,
-          -6
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          6,
-          0,
-          -6
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          5,
-          0,
-          -5
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          5,
-          0,
-          -7
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          5,
-          1,
-          -5
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          5,
-          1,
-          -7
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          6
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          5,
-          -1,
-          6
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          6,
-          -1,
-          6
-        ],
-        "block": "cobblestone"
-      },
-      {
-        "at": [
-          5,
-          0,
-          5
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          5,
-          1,
-          5
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          6,
-          0,
-          5
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          6,
-          1,
-          5
-        ],
-        "block": "stone"
-      }
+      { "at": [4, -1, -1], "block": "stone" },
+      { "at": [4, -1, 0], "block": "stone" },
+      { "at": [4, -1, 1], "block": "stone" },
+      { "at": [4, 0, -1], "block": "stone" },
+      { "at": [4, 0, 0], "block": "stone" },
+      { "at": [4, 0, 1], "block": "stone" },
+      { "at": [4, 1, -1], "block": "stone" },
+      { "at": [4, 1, 0], "block": "stone" },
+      { "at": [4, 1, 1], "block": "stone" },
+      { "at": [3, -1, -7], "block": "cobblestone" },
+      { "at": [3, -1, -6], "block": "cobblestone" },
+      { "at": [3, -1, -5], "block": "cobblestone" },
+      { "at": [4, -1, -7], "block": "cobblestone" },
+      { "at": [4, -1, -6], "block": "cobblestone" },
+      { "at": [4, -1, -5], "block": "cobblestone" },
+      { "at": [5, -1, -7], "block": "cobblestone" },
+      { "at": [5, -1, -6], "block": "cobblestone" },
+      { "at": [5, -1, -5], "block": "cobblestone" },
+      { "at": [6, -1, -7], "block": "cobblestone" },
+      { "at": [6, -1, -6], "block": "cobblestone" },
+      { "at": [6, -1, -5], "block": "cobblestone" },
+      { "at": [7, -1, -7], "block": "cobblestone" },
+      { "at": [7, -1, -6], "block": "cobblestone" },
+      { "at": [7, -1, -5], "block": "cobblestone" },
+      { "at": [5, 0, -6], "block": "stone" },
+      { "at": [5, 1, -6], "block": "stone" },
+      { "at": [5, 2, -6], "block": "stone" },
+      { "at": [5, 3, -6], "block": "stone" },
+      { "at": [5, 4, -6], "block": "stone" },
+      { "at": [4, 0, -6], "block": "stone" },
+      { "at": [6, 0, -6], "block": "stone" },
+      { "at": [5, 0, -5], "block": "stone" },
+      { "at": [5, 0, -7], "block": "stone" },
+      { "at": [5, 1, -5], "block": "stone" },
+      { "at": [5, 1, -7], "block": "stone" },
+      { "at": [4, -1, 6], "block": "cobblestone" },
+      { "at": [5, -1, 6], "block": "cobblestone" },
+      { "at": [6, -1, 6], "block": "cobblestone" },
+      { "at": [5, 0, 5], "block": "stone" },
+      { "at": [5, 1, 5], "block": "stone" },
+      { "at": [6, 0, 5], "block": "stone" },
+      { "at": [6, 1, 5], "block": "stone" }
     ],
     "mobs": [
-      {
-        "at": [
-          5,
-          0,
-          0
-        ],
-        "mob": "brigand",
-        "count": 1
-      }
-    ]
+      { "at": [5, 0, 0], "mob": "brigand", "count": 1 }
+    ],
+    "look": [6, 1, -1]
   }
 }

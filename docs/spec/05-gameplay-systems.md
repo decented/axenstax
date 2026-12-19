@@ -3817,12 +3817,19 @@ through the real game: `test_game_harness/tests/place_trials.rs`.
   below filled down to solid ground (at most 24), and open air above for `clear` cells (and
   higher where the ground stood higher, so nothing hangs over it). A ring `blend` cells wide is
   graded 1:1 to the land round it; a ring column with water on top is left as a shore. Tufts
-  and flowers stay where the ground was already level, except where a mob stands. With a pad,
-  every arena write is relit (`lighting::relight_stamped`). Caps: 4,096 columns, clear 2..48,
-  blend 0..12.
+  and flowers stay where the ground was already level, except where a mob stands or the arena
+  rewrote the cell under them with anything but grass (no tuft through a pond, a tilled row or
+  a stone floor). Every arena write is relit (`lighting::relight_stamped`), flat or padded, so a
+  lantern in a flat night lab glows. Caps: 4,096 columns, clear 2..48, blend 0..12.
 - **The start view** (`ArenaSetup::look`): every seat faces that offset on the fresh launch;
   on touch an authored `touch_focus` still wins. A race faces down its course, towards the
-  finish.
+  finish. Every bundled arena has a `look` aimed at its first activity, flat trials included
+  (art pass M1, 2026-12-19); `every_trial_opens_facing_its_arena` checks that at least half the
+  arena's blocks and creatures are in the opening view, that nothing the arena laid stands in
+  the player's face along the look, and that a night-locked trial's lanterns are in view.
+- **Opening pose.** Each arena creature is turned to face the spawn when it is laid; a
+  non-hostile one holds that pose for `arena_build::OPENING_POSE_TICKS` (6 s) before its usual
+  idle and wander, a hostile one keeps its usual short idle.
 - **A pinned seed is a current-generator seed.** The fresh-launch path no longer stamps the
   legacy generator on a seeded arena (Scavenger, Dig Dash, Satori Rush and the races moved; a
   Satori Rush world saved before keeps its own generator when resumed). Scavenger and Satori
@@ -3856,7 +3863,8 @@ through the real game: `test_game_harness/tests/place_trials.rs`.
   `ArenaPad::within_limits`), and every chunk column it would write must already be generated;
   otherwise it is not laid at all. The lint refuses a pad over its reach.
 - **Proof:** `test_integration::dressed_arenas` builds every dressed arena on its pinned seed
-  with no GPU (pad level and open to the sky, every arena block has a floor, every mob stands in
+  with no GPU (pad level and open to the sky, every arena block has a floor or rests on a block
+  beside it, as a lintel on its posts, every mob stands in
   air on solid ground, scenery in the start view) and checks the race courses and the seeded
   runs' spawns; `game_harness_trial_start_views` shoots each start view through the real launch
   and checks it built where the proof did. `arena_seed_scan` (ignored) is the seed search.

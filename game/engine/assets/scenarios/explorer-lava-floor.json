@@ -33,14 +33,16 @@
   "mobs_enabled": false,
   "arena": {
     "fills": [
+      { "from": [-1, -1, -6], "to": [1, -1, 6], "block": "cobblestone" },
       { "from": [2, -1, -6], "to": [16, -1, 6], "block": "lava" },
       { "from": [10, -1, -1], "to": [12, -1, 1], "block": "stone" }
     ],
     "blocks": [
       { "at": [11, 0, 0], "block": "amethyst" },
-      { "at": [10, 0, -1], "block": "lantern" },
-      { "at": [12, 0, 1], "block": "lantern" }
-    ]
+      { "at": [11, 0, -1], "block": "lantern" },
+      { "at": [11, 0, 1], "block": "lantern" }
+    ],
+    "look": [10, 0, 0]
   },
   "world_type": "flat"
 }

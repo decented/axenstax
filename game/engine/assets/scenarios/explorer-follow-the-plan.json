@@ -40,5 +40,25 @@
   "game_mode": "creative",
   "time_lock": "day",
   "mobs_enabled": false,
-  "world_type": "flat"
+  "world_type": "flat",
+  "arena": {
+    "fills": [
+      { "from": [3, -1, -4], "to": [11, -1, 4], "block": "gravel" },
+      { "from": [3, -1, -4], "to": [11, -1, -4], "block": "oak_planks" },
+      { "from": [3, -1, 4], "to": [11, -1, 4], "block": "oak_planks" },
+      { "from": [3, -1, -3], "to": [3, -1, 3], "block": "oak_planks" },
+      { "from": [11, -1, -3], "to": [11, -1, 3], "block": "oak_planks" }
+    ],
+    "blocks": [
+      { "at": [3, 0, -4], "block": "oak_fence_post" },
+      { "at": [11, 0, -4], "block": "oak_fence_post" },
+      { "at": [3, 0, 4], "block": "oak_fence_post" },
+      { "at": [11, 0, 4], "block": "oak_fence_post" },
+      { "at": [11, 1, -4], "block": "paper_lantern_white" },
+      { "at": [11, 1, 4], "block": "paper_lantern_white" },
+      { "at": [8, 0, 6], "block": "drafting_table" },
+      { "at": [9, 0, 6], "block": "blueprint_paper" }
+    ],
+    "look": [6, 0, 0]
+  }
 }
