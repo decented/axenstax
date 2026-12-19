@@ -2706,13 +2706,27 @@ pub fn draw_scenario_hud(
         return;
     }
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let Some(label) = scenario_badge_label(scenario, card_closed) else { return };
+    draw_scenario_badge(ctx, &vp, player_index, label);
+}
+
+/// The desktop trial badge's words, or `None` when no badge shows (a blocking
+/// end card is up, a free-roam run, nothing to count). `card_closed`: "Keep
+/// playing" closed the end card.
+pub fn scenario_badge_label(scenario: &crate::scenario::ScenarioState, card_closed: bool) -> Option<String> {
     // The badge content depends on objective + state. Timed runs count DOWN and
     // hand off to a blocking modal on end; the Satori speedrun counts UP and ends
     // with a NON-blocking "Genesis Block!" celebration (the player keeps playing).
+    let title = crate::trials_loop::trial_title(scenario.display_name());
+    // "Keep playing" closed the end card: the finished run reads "Done",
+    // whatever its objective (a timed Scavenger too: review 2026-12-19, #18).
+    if card_closed && scenario.shows_blocking_end_card() {
+        return Some(format!("✅  {title}  ·  Done"));
+    }
     let label = match scenario.def().objective {
         crate::scenario::Objective::Timed { .. } => {
             if scenario.is_ended() {
-                return; // the blocking end-card (drawn elsewhere) shows the result
+                return None; // the blocking end-card (drawn elsewhere) shows the result
             }
             let secs_total = scenario.remaining_ticks() / 20;
             let line = format!("⏱  {}:{:02}", secs_total / 60, secs_total % 60);
@@ -2742,7 +2756,7 @@ pub fn draw_scenario_hud(
             }
         }
         // Free-roam exploration shows no objective HUD.
-        crate::scenario::Objective::FreeRoam => return,
+        crate::scenario::Objective::FreeRoam => return None,
         // Feature-coverage challenges: render "name — done / total" progress
         // (Action count, or completed steps/items), and a non-blocking
         // "complete!" celebration on the finishing frame.
@@ -2752,10 +2766,8 @@ pub fn draw_scenario_hud(
         | crate::scenario::Objective::Checklist { .. }
         | crate::scenario::Objective::AnyOf { .. } => {
             if scenario.is_ended() {
-                if kept_playing {
-                    format!("✅  {title}  ·  Done")
-                } else if scenario.shows_blocking_end_card() {
-                    return; // the blocking completion card (drawn elsewhere) shows the result
+                if scenario.shows_blocking_end_card() {
+                    return None; // the blocking completion card (drawn elsewhere) shows the result
                 } else {
                     format!("✅  {title}  —  complete!")
                 }
@@ -2788,11 +2800,11 @@ pub fn draw_scenario_hud(
                     None => format!("🎯  {title}  —  {done} / {total}"),
                 }
             } else {
-                return;
+                return None;
             }
         }
     };
-    draw_scenario_badge(ctx, &vp, player_index, label);
+    Some(label)
 }
 
 /// The trial badge's fill.
@@ -3248,6 +3260,27 @@ pub fn draw_fund_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review 2026-12-19 #18: the Scavenger (a timed trial) kept its Done
+    /// badge after "Keep playing" no more than any other trial.
+    #[test]
+    fn a_timed_trial_reads_done_after_keep_playing() {
+        let def = crate::scenario::named_builtin_def("scavenger").unwrap();
+        let mut s = crate::scenario::ScenarioState::new(def);
+        assert!(scenario_badge_label(&s, false).is_some_and(|l| l.contains('⏱')), "the clock while it runs");
+        while !s.tick() {}
+        assert!(s.shows_blocking_end_card());
+        assert_eq!(scenario_badge_label(&s, false), None, "the end card shows the result");
+        let title = crate::trials_loop::trial_title(s.display_name()).to_string();
+        assert_eq!(scenario_badge_label(&s, true), Some(format!("✅  {title}  ·  Done")));
+        // And an untimed one, as before.
+        let mut mine = crate::scenario::ScenarioState::new(crate::scenario::named_builtin_def("mine").unwrap());
+        for _ in 0..20 {
+            mine.on_event(crate::scenario::ChallengeEvent::BreakBlock { block: Some(crate::block::STONE) });
+        }
+        assert!(mine.is_ended());
+        assert!(scenario_badge_label(&mine, true).is_some_and(|l| l.ends_with("Done")));
+    }
 
     #[test]
     fn vital_count_text_fits_inside_each_viewport() {
