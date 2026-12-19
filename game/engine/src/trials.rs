@@ -463,7 +463,7 @@ pub enum TrialType {
     /// 🌱 Farming, animals, fishing, riding, trade — tend the living world.
     Tend,
     /// 🌸 Act two: bring a stripped place back to life (living world, the Grey
-    /// Quarry). The label is a placeholder until the vision names the shelf.
+    /// Quarry). Named "Bloom" for good: the shelf keeps that name.
     Bloom,
 }
 

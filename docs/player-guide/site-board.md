@@ -2,7 +2,7 @@
 
 A Site Board is a shared job list for a crew. Pin it up by a build, pick the jobs you are all working on, and tick them off as they get done.
 
-> **Not the Challenge Board.** The **Challenge Board** you open with **J** lists **Trials**. See **[Minigames](minigames.md)**. The Site Board is a block you craft and place.
+> **Not the Trials board.** The **Trials** board you open with **J** lists the Trials. See **[Minigames](minigames.md)**. The Site Board is a block you craft and place.
 
 ## Make a Site Board
 
@@ -72,4 +72,4 @@ You choose from a fixed list. There is no typing, so it is not a chat.
 
 - **[How Places Come Alive](bloom.md)**
 - **[Commons](commons.md)**
-- **[Minigames](minigames.md)** — the Challenge Board (J) and Trials.
+- **[Minigames](minigames.md)** — the Trials board (J).

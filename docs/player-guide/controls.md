@@ -89,7 +89,7 @@ Mining/placing reach is about 5 blocks; attack reach (melee on mobs) is shorter,
 | **Q** | Drop one of the currently held item (1.5 s pickup delay for you; other players grab it instantly) |
 | **E** | Open inventory / crafting (and close it again) |
 | **B** | Open **Inventory Explorer** — browse every block, tool, and material in the game with a search box. Creative: click any entry to add one to your inventory. Survival: hover to see how many you currently hold. Esc closes. |
-| **J** | Open the **Challenge Board** — in-game challenges that nudge you to try specific features. |
+| **J** | Open the **Trials** board — short in-game trials that nudge you to try specific features. |
 | **Y** | Open the **Rig Studio** — author animated rigs in-game. Pick a skeleton (biped / quadruped / bird / fish / swaying plant), pick a **motion** (Walk, Idle, or Bounce), assign a block to each named part with the block in your hand, then **Spawn**. The rig stands in front of you and plays the motion; it saves with your world. If a part's block has a **micro-model** (a built-and-baked mini sculpture), the part is drawn as that sculpture, scaled to fit the limb, instead of a plain box. |
 | **F** | **Swap hands** — your main-hand item and your off-hand item trade places (see **[Off-hand, Shield & Lantern](off-hand-shield-lantern.md)**). On touch, tap the off-hand box left of the hotbar. |
 | **F5** | Cycle the **camera** — first-person → over-shoulder → orbit third-person → back. |
@@ -197,7 +197,7 @@ At a Cornerstone, a Work Plaque, a Library's shelf, a Hearth or a Gate Arch, pre
 | **Every item** | Every player | The list of every block, tool and material. D-pad **Left** and **Right** jump ten rows, the right stick scrolls, and **LB / RB** switch between All, Blocks, Tools and Materials. In Creative, **A** puts one in your bag. With your bag open, **View** goes straight here. |
 | **Swap hands** | Every player | Swaps the item in your hand with your off-hand, such as a grappling hook or a Lantern. |
 | **Map** | Player one | The left stick moves the map and **LB / RB** zoom. The D-pad and **A** work the buttons, such as **Pin map centre**. |
-| **Challenges** | Player one | Pick one and press **A** on **Start**. |
+| **Trials** | Player one | Pick one and press **A** on **Start**. |
 | **Call Satoshi, or send him home** | Player one | The same as **N** on a keyboard. |
 | **Commands** | Player one, in worlds with commands on | Morning, night, clear sky, rain, heal, wake up here and clear dropped items. Any other command needs a keyboard. |
 

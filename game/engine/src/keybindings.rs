@@ -225,7 +225,7 @@ const ACTION_TABLE: [ActionRow; 62] = {
         (Explorer, "explorer", "Search items", Gameplay, key(KeyCode::KeyB), false),
         (Help, "help", "Help", Gameplay, key(KeyCode::KeyH), false),
         (Map, "map", "Map", Gameplay, key(KeyCode::KeyM), false),
-        (Challenges, "challenges", "Challenges", Gameplay, key(KeyCode::KeyJ), false),
+        (Challenges, "challenges", "Trials", Gameplay, key(KeyCode::KeyJ), false),
         (Satoshi, "satoshi", "Call Satoshi", Gameplay, key(KeyCode::KeyN), false),
         (Chat, "chat", "Chat", Gameplay, key(KeyCode::KeyT), false),
         (Command, "command", "Command (chat with /)", Gameplay, key(KeyCode::Slash), false),

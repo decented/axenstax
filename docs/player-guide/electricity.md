@@ -146,7 +146,7 @@ Craft with Copper / Glass / Copper in a row.
   back the way you left it.
 - **Copper now comes straight out of the ground** — it generates as ore in
   mid-depth stone, so a full circuit (dig → smelt → wire it up) is a normal
-  Survival playthrough. The **Copper Rush** trial on the Challenge Board (J)
+  Survival playthrough. The **Copper Rush** trial on the Trials board (J)
   walks through the dig.
 - A friend's own switches (their Lever, Button, Hand Crank, Plunger Detonator
   or Mirror) now work on your hosted world, not just their own screen.
