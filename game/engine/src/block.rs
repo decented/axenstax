@@ -1705,6 +1705,10 @@ pub const TEX_COPPER_ORE: u32 = 508;
 /// bottom faces reuse `TEX_OAK_PLANKS` (the tower cap), so the pair costs two
 /// layers, taking the atlas to 511 of the 512-layer device floor. Lock-step
 /// with `generate_textures`.
+///
+/// Since 2026-12 (the Wind Turbine) they hold the whole turbine as one front-on
+/// picture, its item and card look (`turbine_art::item_sprite`); the rotor the
+/// world draws has layers of its own ([`TEX_TURBINE_ROTOR`]).
 pub const TEX_WINDMILL: u32 = 509;
 pub const TEX_WINDMILL_TURNING: u32 = 510;
 /// Feast Table top (S3, living world Tier 1): a cloth laid over the boards.
@@ -1786,6 +1790,21 @@ pub const TEX_BLOOMERY_SIDE: u32 = layer_of("blocks/bloomery_side");
 pub const TEX_GAS_WORKS_SIDE: u32 = layer_of("blocks/gas_works_side");
 pub const TEX_STONE_MILL_TOP: u32 = layer_of("blocks/stone_mill_top");
 pub const TEX_STONE_MILL_SIDE: u32 = layer_of("blocks/stone_mill_side");
+/// The Wind Turbine's rotor in the world: four quarters of one 32 x 32 picture
+/// (top left, top right, bottom left, bottom right), still and turning
+/// (`turbine_art`, `turbine_shape::rotor_layers`).
+pub const TEX_TURBINE_ROTOR: [u32; 4] = [
+    layer_of("blocks/wind_turbine_rotor_0"),
+    layer_of("blocks/wind_turbine_rotor_1"),
+    layer_of("blocks/wind_turbine_rotor_2"),
+    layer_of("blocks/wind_turbine_rotor_3"),
+];
+pub const TEX_TURBINE_ROTOR_TURNING: [u32; 4] = [
+    layer_of("blocks/wind_turbine_rotor_turning_0"),
+    layer_of("blocks/wind_turbine_rotor_turning_1"),
+    layer_of("blocks/wind_turbine_rotor_turning_2"),
+    layer_of("blocks/wind_turbine_rotor_turning_3"),
+];
 pub const TEX_GATE_ARCH: u32 = layer_of("blocks/gate_arch");
 pub const TEX_COMMONS_STONE_TOP: u32 = layer_of("blocks/commons_stone_top");
 pub const TEX_COMMONS_STONE_SIDE: u32 = layer_of("blocks/commons_stone_side");
@@ -3663,8 +3682,10 @@ impl BlockRegistry {
         // player sees `Item::name`'s "Wind Turbine"). A shaped block
         // (`BlockShape::Turbine`, `turbine_shape`): a slim mast, nacelle and nose
         // drawn from the iron block's steel (`tex_top`), and a cut-out rotor of
-        // three blades (`tex_side`, `turbine_art`); the turning twin's blades
-        // turn (`renderer::turbine`). `transparent` like every shaped solid, so
+        // three blades on layers of its own (`TEX_TURBINE_ROTOR*`, `turbine_art`);
+        // the turning twin's blades turn (`renderer::turbine`). `tex_side` is the
+        // whole turbine's picture, its dropped, framed and card look.
+        // `transparent` like every shaped solid, so
         // light passes the slim mast. Emits no light (see `light_emission`).
         blocks.push(BlockDef { // 318 WINDMILL
             name: "electricity:windmill",

@@ -292,7 +292,8 @@ def patch(images, wanted):
     missing = [k for k in wanted if k not in images]
     if missing:
         sys.exit("no such icon: " + " ".join(f"0x{k:05x}" for k in missing))
-    pinned = {f: hashlib.sha256(f.read_bytes()).hexdigest() for f in DEST.glob("*-[0-9]*.webp")}
+    # The pages (not the patch sheets, which this rewrites).
+    pinned = {f: hashlib.sha256(f.read_bytes()).hexdigest() for f in DEST.glob("inventory-[0-9]*.webp")}
     pinned[DEST / "held-32.webp"] = hashlib.sha256((DEST / "held-32.webp").read_bytes()).hexdigest()
     patched = sorted(set(before[1]) | set(wanted))
     inventory = compose(images, keys)

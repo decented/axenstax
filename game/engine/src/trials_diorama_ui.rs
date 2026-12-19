@@ -5,7 +5,7 @@
 
 use crate::trials_diorama::{
     cube_bounds, cube_faces, fit, project, scene_bounds, Cube, Fit, Shape as CubeShape, CUBE_H, FLAT_LIFT,
-    SHADE_LEFT, SHADE_RIGHT, SHADE_TOP, SPRITE_H, SPRITE_W, TURBINE_HUB, TURBINE_ROTOR,
+    SHADE_LEFT, SHADE_RIGHT, SHADE_TOP, SPRITE_H, SPRITE_W, TURBINE_SPRITE,
 };
 use egui::epaint::Vertex;
 use egui::{Color32, Mesh, Painter, Pos2, Rect, TextureId, Vec2};
@@ -143,40 +143,22 @@ fn paint_cube(painter: &Painter, f: &Fit, c: &Cube, icons: &[TextureId]) {
             painter.add(quad(tex(c.side), scaled(f, corners), Color32::WHITE));
         }
         CubeShape::Turbine => {
+            // The whole turbine's picture (as dropped or framed), on its cell.
             let [x, y, z] = c.pos.map(|v| v as f32);
             let [bx, by] = project(x + 0.5, y, z + 0.5);
-            let hub = by - TURBINE_HUB * CUBE_H;
+            let (hw, h) = (TURBINE_SPRITE / 2.0, TURBINE_SPRITE);
+            let corners = [
+                [bx - hw, by - h, 0.0, 0.0],
+                [bx + hw, by - h, 1.0, 0.0],
+                [bx + hw, by, 1.0, 1.0],
+                [bx - hw, by, 0.0, 1.0],
+            ];
             let foot = f.at([bx, by]);
             painter.add(egui::epaint::EllipseShape::filled(
                 Pos2::new(foot[0], foot[1]),
-                Vec2::new(0.22 * f.scale, 0.08 * f.scale),
+                Vec2::new(0.3 * f.scale, 0.1 * f.scale),
                 Color32::from_black_alpha(46),
             ));
-            // A box of the steel tile's texels `[x0, y0, x1, y1]` (the plain
-            // windows `turbine_shape` uses), `w` wide from `y1` up to `y0`.
-            let part = |w: f32, top: f32, bottom: f32, t: [f32; 4], shade: u8| {
-                let [u0, v0, u1, v1] = t.map(|v| v / 16.0);
-                let corners = [
-                    [bx - w / 2.0, top, u0, v0],
-                    [bx + w / 2.0, top, u1, v0],
-                    [bx + w / 2.0, bottom, u1, v1],
-                    [bx - w / 2.0, bottom, u0, v1],
-                ];
-                quad(tex(c.top), scaled(f, corners), Color32::from_gray(shade))
-            };
-            // The mast, the nacelle behind the hub, then the rotor in front.
-            painter.add(part(0.13, hub, by - 0.06, [5.0, 9.0, 7.0, 11.0], 236));
-            painter.add(part(0.34, by - 0.06, by, [2.0, 2.0, 4.0, 4.0], 220));
-            painter.add(part(0.2, hub - 0.08, hub + 0.07, [8.0, 13.0, 11.0, 15.0], 220));
-            let h = TURBINE_ROTOR / 2.0;
-            // The rotor picture's hub is half a texel up and left of its middle.
-            let (cx, cy) = (bx + TURBINE_ROTOR / 32.0, hub + TURBINE_ROTOR / 32.0);
-            let corners = [
-                [cx - h, cy - h, 0.0, 0.0],
-                [cx + h, cy - h, 1.0, 0.0],
-                [cx + h, cy + h, 1.0, 1.0],
-                [cx - h, cy + h, 0.0, 1.0],
-            ];
             painter.add(quad(tex(c.side), scaled(f, corners), Color32::WHITE));
         }
     }

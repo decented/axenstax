@@ -1,15 +1,19 @@
 //! The Wind Turbine's shape in the world (blocks 318 and 319; the Windmill
-//! until 2026-12): a slim pale mast up the middle of the cell on a small foot,
-//! an iron nacelle near the top with a white nose, and a rotor of three long
-//! thin blades in a vertical plane in front of it.
+//! until 2026-12): a tall slim pale mast up the middle of the cell on a small
+//! foot, a short nacelle near the top with a white nose, and a rotor of three
+//! long blades in a vertical plane in front of it, the hub at 14.25 block pixels
+//! and the blades about 11 pixels long, so the rotor stands half a block above
+//! the cell and a few pixels past its sides.
 //!
 //! The body is ordinary shaped-block cuboids (`block_shape::BlockShape::Turbine`,
 //! meshed by the shaped path into the opaque terrain), each showing a plain
-//! window of the iron block's tile ([`BODY`]). The rotor is one cut-out picture
-//! (the block's side layer, `turbine_art`) on two back-to-back quads in the
-//! chunk's cutout bucket ([`rotor_quads`]), so the real sky shows between the
-//! blades and the turning twin's blades turn when `renderer::turbine` rewrites
-//! that one layer. Eight vertices a turbine for the rotor, nothing per frame.
+//! window of the iron block's tile ([`BODY`]). The rotor is one 32 x 32 cut-out
+//! picture (`turbine_art`) at one texel to a block pixel, kept in the atlas as
+//! four quarters ([`rotor_layers`]) and hung on four quads facing out and four
+//! back to back with them in the chunk's cutout bucket ([`rotor_quads`]), so the
+//! real sky shows between the blades and the turning twin's blades turn when
+//! `renderer::turbine` rewrites those layers. 32 vertices a turbine for the
+//! rotor, nothing per frame.
 //!
 //! The rotor faces the player who placed it: the block's meta keeps the power
 //! device's facing (`placement_meta::device_facing`, the way the player looked),
@@ -50,24 +54,32 @@ const DARK: [f32; 4] = [2.0, 2.0, 4.0, 4.0];
 const WHITE: [f32; 4] = [10.0, 4.0, 12.0, 5.0];
 
 /// The hub's height from the floor, in pixels.
-pub const HUB_Y: f32 = 11.5;
+pub const HUB_Y: f32 = 14.25;
 /// Where the rotor turns, in pixels in front of the mast's middle.
-pub const ROTOR_ALONG: f32 = 3.75;
-/// The rotor picture's side, in block units: its 16 texels a little larger than
-/// block pixels, so the blades reach just past the cell's sides and top.
-pub const ROTOR_SIZE: f32 = 1.25;
+pub const ROTOR_ALONG: f32 = 2.6;
 /// The front and back rotor quads' distance from the rotor plane (block units).
 const ROTOR_GAP: f32 = 0.004;
 
 /// The body, bottom to top: the foot, the mast in two tapering lengths, the
 /// nacelle and its nose (which pokes through the rotor's hub).
 pub const BODY: [Part; 5] = [
-    Part { across: [-3.0, 3.0], y: [0.0, 1.0], along: [-3.0, 3.0], window: DARK },
-    Part { across: [-1.5, 1.5], y: [1.0, 6.5], along: [-1.5, 1.5], window: LIGHT },
-    Part { across: [-1.0, 1.0], y: [6.5, 10.5], along: [-1.0, 1.0], window: LIGHT },
-    Part { across: [-1.25, 1.25], y: [10.25, 12.75], along: [-3.25, 3.25], window: MID },
-    Part { across: [-0.75, 0.75], y: [10.75, 12.25], along: [3.25, 4.5], window: WHITE },
+    Part { across: [-2.5, 2.5], y: [0.0, 1.0], along: [-2.5, 2.5], window: DARK },
+    Part { across: [-1.125, 1.125], y: [1.0, 7.0], along: [-1.125, 1.125], window: LIGHT },
+    Part { across: [-0.75, 0.75], y: [7.0, 13.25], along: [-0.75, 0.75], window: LIGHT },
+    Part { across: [-0.875, 0.875], y: [13.25, 15.25], along: [-2.5, 2.0], window: MID },
+    Part { across: [-0.625, 0.625], y: [13.625, 14.875], along: [2.0, 3.25], window: WHITE },
 ];
+
+/// The rotor's atlas layers for turbine block `id`: the turning picture's
+/// quarters for the turning twin, the still one's otherwise
+/// (`block::TEX_TURBINE_ROTOR*`, top left, top right, bottom left, bottom right).
+pub fn rotor_layers(id: crate::block::BlockId) -> [u32; 4] {
+    if id == crate::block::WINDMILL_TURNING {
+        crate::block::TEX_TURBINE_ROTOR_TURNING
+    } else {
+        crate::block::TEX_TURBINE_ROTOR
+    }
+}
 
 /// The way the rotor looks (`out`, toward the player who placed it) and the
 /// picture's right as a player in front of it sees it, both horizontal unit
@@ -118,46 +130,69 @@ pub fn body_window(index: usize) -> [f32; 4] {
 }
 
 /// One rotor quad: block-local corners wound counter-clockwise seen from the
-/// side its `normal` points to, and each corner's UV in the rotor picture.
+/// side its `normal` points to, each corner's UV in its layer, and which quarter
+/// of the picture it shows (an index into [`rotor_layers`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RotorQuad {
     pub corners: [[f32; 3]; 4],
     pub uvs: [[f32; 2]; 4],
     pub normal: [f32; 3],
+    pub quarter: usize,
 }
 
-/// The rotor's two quads: the front, facing the way the rotor looks, and the
-/// back a hair behind it. The back shows the same picture in the same place, so
-/// from behind a player sees the rotor's mirror image, as with a real one, and
-/// each side is shaded by its own normal.
-pub fn rotor_quads(facing: Facing) -> [RotorQuad; 2] {
+/// The rotor's eight quads: each quarter of the picture once facing the way the
+/// rotor looks (the first four) and once a hair behind it facing back. The back
+/// shows the same picture in the same place, so from behind a player sees the
+/// rotor's mirror image, as with a real one, and each side is shaded by its own
+/// normal. Each quad leaves out the picture's clear margin (`turbine_art::MARGIN`).
+pub fn rotor_quads(facing: Facing) -> [RotorQuad; 8] {
+    use crate::turbine_art::{HUB, MARGIN, TILE};
     let (out, right) = axes(facing);
-    let h = ROTOR_SIZE * 0.5;
-    // The picture's hub is half a texel left of and above its middle
-    // (`turbine_art::HUB`), so the quad's middle sits that far right and down.
-    let shift = (8.0 - (crate::turbine_art::HUB + 0.5)) * ROTOR_SIZE / 16.0;
     let hub = point(facing, 0.0, HUB_Y, ROTOR_ALONG);
-    let centre = [hub[0] + right[0] * shift, hub[1] - shift, hub[2] + right[2] * shift];
-    let at = |r: f32, u: f32, gap: f32| -> [f32; 3] {
-        [
-            centre[0] + right[0] * r + out[0] * gap,
-            centre[1] + u,
-            centre[2] + right[2] * r + out[2] * gap,
-        ]
+    let mid = HUB + 0.5;
+    // Picture texel `(tx, ty)` (y down, one texel a block pixel) on the plane
+    // `gap` in front of it.
+    let at = |tx: f32, ty: f32, gap: f32| -> [f32; 3] {
+        let (r, u) = ((tx - mid) * PX, (mid - ty) * PX);
+        [hub[0] + right[0] * r + out[0] * gap, hub[1] + u, hub[2] + right[2] * r + out[2] * gap]
     };
     let back = out.map(|c| -c);
-    [
-        RotorQuad {
-            corners: [at(-h, -h, ROTOR_GAP), at(h, -h, ROTOR_GAP), at(h, h, ROTOR_GAP), at(-h, h, ROTOR_GAP)],
-            uvs: [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
-            normal: out,
-        },
-        RotorQuad {
-            corners: [at(h, -h, -ROTOR_GAP), at(-h, -h, -ROTOR_GAP), at(-h, h, -ROTOR_GAP), at(h, h, -ROTOR_GAP)],
-            uvs: [[1.0, 1.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]],
-            normal: back,
-        },
-    ]
+    let t = TILE as f32;
+    let m = MARGIN as f32 / t;
+    std::array::from_fn(|i| {
+        let quarter = i % 4;
+        let (ox, oy) = ((quarter % 2) as f32 * t, (quarter / 2) as f32 * t);
+        // The quarter's drawn part, in its own UVs: the margin is on its outer sides.
+        let (u0, u1) = if quarter % 2 == 0 { (m, 1.0) } else { (0.0, 1.0 - m) };
+        let (v0, v1) = if quarter / 2 == 0 { (m, 1.0) } else { (0.0, 1.0 - m) };
+        let tx = |u: f32| ox + u * t;
+        let ty = |v: f32| oy + v * t;
+        if i < 4 {
+            RotorQuad {
+                corners: [
+                    at(tx(u0), ty(v1), ROTOR_GAP),
+                    at(tx(u1), ty(v1), ROTOR_GAP),
+                    at(tx(u1), ty(v0), ROTOR_GAP),
+                    at(tx(u0), ty(v0), ROTOR_GAP),
+                ],
+                uvs: [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
+                normal: out,
+                quarter,
+            }
+        } else {
+            RotorQuad {
+                corners: [
+                    at(tx(u1), ty(v1), -ROTOR_GAP),
+                    at(tx(u0), ty(v1), -ROTOR_GAP),
+                    at(tx(u0), ty(v0), -ROTOR_GAP),
+                    at(tx(u1), ty(v0), -ROTOR_GAP),
+                ],
+                uvs: [[u1, v1], [u0, v1], [u0, v0], [u1, v0]],
+                normal: back,
+                quarter,
+            }
+        }
+    })
 }
 
 #[cfg(test)]
@@ -188,85 +223,132 @@ mod tests {
                     assert!(b.min[k] >= 0.0 && b.max[k] <= 1.0 && b.min[k] < b.max[k], "{f:?} {b:?}");
                 }
             }
-            // The mast is slim (at most 3 pixels) and centred, from the foot to the nacelle.
-            for mast in &boxes[1..3] {
-                assert!(mast.max[0] - mast.min[0] <= 3.0 * PX + 1e-6, "{f:?} {mast:?}");
+            // The mast is slim (2.25 pixels, then 1.5) and centred, from the foot to the nacelle.
+            for (mast, w) in boxes[1..3].iter().zip([2.25, 1.5]) {
+                assert!((mast.max[0] - mast.min[0]).max(mast.max[2] - mast.min[2]) <= w * PX + 1e-6, "{f:?} {mast:?}");
                 assert!(((mast.max[0] + mast.min[0]) * 0.5 - 0.5).abs() < 1e-6);
                 assert!(((mast.max[2] + mast.min[2]) * 0.5 - 0.5).abs() < 1e-6);
             }
             assert_eq!(boxes[1].min[1], boxes[0].max[1], "the mast stands on its foot");
             assert!(boxes[3].min[1] <= boxes[2].max[1], "the nacelle sits on the mast");
+            assert!(boxes[2].max[1] - boxes[1].min[1] > 0.75, "a tall mast");
+            // A short, slim nacelle: 4.5 pixels long and 2 high.
+            let n = boxes[3];
+            let long = (n.max[0] - n.min[0]).max(n.max[2] - n.min[2]);
+            assert!((long - 4.5 * PX).abs() < 1e-5 && (n.max[1] - n.min[1] - 2.0 * PX).abs() < 1e-5, "{f:?} {n:?}");
             // The nose points the way the rotor looks.
             let nose = boxes[4];
             let middle = Vec3::new((nose.min[0] + nose.max[0]) * 0.5, 0.0, (nose.min[2] + nose.max[2]) * 0.5)
                 - Vec3::new(0.5, 0.0, 0.5);
-            assert!(middle.dot(Vec3::from(rotor_out(f))) > 0.2, "{f:?}");
+            assert!(middle.dot(Vec3::from(rotor_out(f))) > 0.15, "{f:?}");
         }
+    }
+
+    /// Where picture texel `(tx, ty)` lands on quad `q` (bilinear in its UVs).
+    fn texel_on(q: &RotorQuad, tx: f32, ty: f32) -> Option<Vec3> {
+        use crate::turbine_art::TILE;
+        let t = TILE as f32;
+        let (ox, oy) = ((q.quarter % 2) as f32 * t, (q.quarter / 2) as f32 * t);
+        let (u, v) = ((tx - ox) / t, (ty - oy) / t);
+        let (us, vs) = (q.uvs.map(|c| c[0]), q.uvs.map(|c| c[1]));
+        let (umin, umax) = (us.iter().copied().fold(1.0, f32::min), us.iter().copied().fold(0.0, f32::max));
+        let (vmin, vmax) = (vs.iter().copied().fold(1.0, f32::min), vs.iter().copied().fold(0.0, f32::max));
+        if !(umin..=umax).contains(&u) || !(vmin..=vmax).contains(&v) {
+            return None;
+        }
+        // Corners 3 and 0 hold the smaller u on the front, the larger on the back.
+        let c = q.corners.map(Vec3::from);
+        let (lu, ru) = (q.uvs[3][0], q.uvs[2][0]);
+        let s = (u - lu) / (ru - lu);
+        let top = c[3] + (c[2] - c[3]) * s;
+        let bottom = c[0] + (c[1] - c[0]) * s;
+        Some(top + (bottom - top) * ((v - q.uvs[3][1]) / (q.uvs[0][1] - q.uvs[3][1])))
     }
 
     #[test]
     fn the_rotor_is_upright_in_front_of_the_nacelle_and_round_its_nose() {
+        use crate::turbine_art::{HUB, SIZE};
         for f in SIDES {
             let out = Vec3::from(rotor_out(f));
-            let [front, back] = rotor_quads(f);
-            assert_eq!(Vec3::from(front.normal), out);
-            assert_eq!(Vec3::from(back.normal), -out);
-            for q in [front, back] {
-                // Counter-clockwise seen from its normal's side.
+            let quads = rotor_quads(f);
+            let nose = body(f)[4];
+            let nose_mid = (Vec3::from(nose.min) + Vec3::from(nose.max)) * 0.5;
+            for (i, q) in quads.iter().enumerate() {
+                assert_eq!(q.quarter, i % 4);
+                assert_eq!(Vec3::from(q.normal), if i < 4 { out } else { -out });
+                // Counter-clockwise seen from its normal's side, upright and flat.
                 let c = q.corners.map(Vec3::from);
-                assert!((c[1] - c[0]).cross(c[2] - c[0]).dot(Vec3::from(q.normal)) > 0.0, "{f:?}");
-                // A vertical square ROTOR_SIZE across, its picture's hub on the nose.
+                assert!((c[1] - c[0]).cross(c[2] - c[0]).dot(Vec3::from(q.normal)) > 0.0, "{f:?} {i}");
+                assert!(c[3].y > c[0].y && (c[3] - c[0]).dot(Vec3::X + Vec3::Z).abs() < 1e-6);
                 let centre = c.iter().copied().sum::<Vec3>() / 4.0;
-                let texel = ROTOR_SIZE / 16.0;
-                let uv_hub = (crate::turbine_art::HUB + 0.5) / 16.0;
-                // Bilinear position of `uv_hub` on the quad (corner 3 is uv (0,0) on the front).
-                let at = |u: f32, v: f32| {
-                    let top = c[3] + (c[2] - c[3]) * u;
-                    let bottom = c[0] + (c[1] - c[0]) * u;
-                    top + (bottom - top) * v
-                };
-                if q.normal == front.normal {
-                    let p = at(uv_hub, uv_hub);
-                    assert!((p.y - HUB_Y * PX).abs() < 1e-5, "{f:?} {p:?}");
-                    let nose = body(f)[4];
-                    let mid = (Vec3::from(nose.min) + Vec3::from(nose.max)) * 0.5;
-                    let off = (p - mid) - out * (p - mid).dot(out);
-                    assert!(off.length() < 1e-4, "the hub sits on the nose: {f:?} {off:?}");
-                }
-                assert!((centre.y - HUB_Y * PX + texel * 0.5).abs() < 1e-5);
-                assert!(((c[2] - c[0]).y - ROTOR_SIZE).abs() < 1e-5);
                 for p in c {
                     assert!((p - centre).dot(out).abs() < 0.01, "flat, facing out");
                 }
+                // A texel is a block pixel.
+                let tall = c[3].y - c[0].y;
+                let texels = (q.uvs[0][1] - q.uvs[3][1]) * 16.0;
+                assert!((tall - texels * PX).abs() < 1e-5, "{f:?} {i}");
+            }
+            // The picture's hub sits on the nose, at the hub's height, on every quarter
+            // that holds it, and each quarter meets the next without a gap.
+            let hub = HUB + 0.5;
+            for q in &quads[..4] {
+                if let Some(p) = texel_on(q, hub, hub) {
+                    assert!((p.y - HUB_Y * PX).abs() < 1e-5, "{f:?} {p:?}");
+                    let off = (p - nose_mid) - out * (p - nose_mid).dot(out);
+                    assert!(off.length() < 1e-4, "the hub sits on the nose: {f:?} {off:?}");
+                }
+            }
+            for (tx, ty) in [(4.0, 16.0), (16.0, 4.0), (16.0, 28.0), (28.0, 16.0), (16.0, 16.0)] {
+                let at: Vec<Vec3> = quads[..4].iter().filter_map(|q| texel_on(q, tx, ty)).collect();
+                assert!(!at.is_empty(), "texel ({tx}, {ty}) is drawn");
+                assert!(at.windows(2).all(|w| (w[0] - w[1]).length() < 1e-5), "the quarters meet at ({tx}, {ty})");
             }
             // The front and back show each texel at the same place.
-            for (i, j) in [(0, 1), (1, 0), (2, 3), (3, 2)] {
-                assert_eq!(front.uvs[i], back.uvs[j]);
-                let d = Vec3::from(front.corners[i]) - Vec3::from(back.corners[j]);
-                assert!((d.length() - 2.0 * ROTOR_GAP).abs() < 1e-5);
+            for (front, back) in quads[..4].iter().zip(&quads[4..]) {
+                for (tx, ty) in [(5.0, 5.0), (20.0, 9.0), (12.0, 25.0), (27.0, 27.0)] {
+                    if let (Some(a), Some(b)) = (texel_on(front, tx, ty), texel_on(back, tx, ty)) {
+                        assert!(((a - b).length() - 2.0 * ROTOR_GAP).abs() < 1e-5);
+                    }
+                }
             }
             // The plane is in front of the nacelle and the nose crosses it.
-            let nacelle = body(f)[3];
-            let nose = body(f)[4];
-            let plane = (Vec3::from(front.corners[0]) - Vec3::new(0.5, 0.0, 0.5)).dot(out);
-            let reach = |b: Aabb| {
-                [Vec3::from(b.min), Vec3::from(b.max)].map(|p| (p - Vec3::new(0.5, 0.0, 0.5)).dot(out))
-            };
-            let [n0, n1] = reach(nacelle);
+            let reach = |b: Aabb| [Vec3::from(b.min), Vec3::from(b.max)].map(|p| (p - Vec3::new(0.5, 0.0, 0.5)).dot(out));
+            let plane = (Vec3::from(quads[0].corners[0]) - Vec3::new(0.5, 0.0, 0.5)).dot(out);
+            let [n0, n1] = reach(body(f)[3]);
             assert!(n0.max(n1) < plane);
             let [s0, s1] = reach(nose);
             assert!(s0.min(s1) < plane && plane < s0.max(s1));
-            // The picture's top is up, and its left on a viewer's left.
-            assert_eq!(front.uvs[3], [0.0, 0.0]);
-            assert!(Vec3::from(front.corners[3]).y > Vec3::from(front.corners[0]).y);
+            // The picture's left is a viewer's left: texel x grows along `right`.
+            let a = texel_on(&quads[0], 8.0, 8.0).unwrap();
+            let b = texel_on(&quads[1], 24.0, 8.0).unwrap();
+            let right = out.cross(Vec3::Y) * -1.0;
+            assert!((b - a).dot(right) > 0.9, "{f:?}");
+            assert_eq!(SIZE, 32);
         }
     }
 
     #[test]
-    fn the_blades_reach_only_a_little_past_the_cell() {
-        let reach = ROTOR_SIZE * 0.5;
-        assert!(HUB_Y * PX - reach > 0.05, "the lowest tip clears the floor");
-        assert!(HUB_Y * PX + reach < 1.35, "the top tip barely leaves the cell");
-        assert!(reach - 0.5 < 0.15, "the sides only just");
+    fn the_rotor_stands_half_a_block_proud_and_clears_the_floor() {
+        use crate::turbine_art::{HUB, MARGIN, SIZE};
+        let mid = HUB + 0.5;
+        // The quads' extent round the hub, in block units.
+        let lo = (mid - MARGIN as f32) * PX;
+        let hi = (SIZE as f32 - MARGIN as f32 - mid) * PX;
+        assert!(HUB_Y * PX - hi > 0.03, "the lowest quad clears the floor");
+        assert!(HUB_Y * PX + lo < 1.7, "the rotor stands about half a block above the cell");
+        assert!(lo.max(hi) - 0.5 < 0.36, "past the sides only a little");
+        // The blades are 10.5 to 11.5 pixels long: the art fills the quads.
+        assert!((10.5..=12.5).contains(&(lo.min(hi) / PX)));
+    }
+
+    #[test]
+    fn each_turbine_shows_its_own_rotor() {
+        use crate::block;
+        assert_eq!(rotor_layers(block::WINDMILL), block::TEX_TURBINE_ROTOR);
+        assert_eq!(rotor_layers(block::WINDMILL_TURNING), block::TEX_TURBINE_ROTOR_TURNING);
+        let all: std::collections::BTreeSet<u32> =
+            block::TEX_TURBINE_ROTOR.iter().chain(&block::TEX_TURBINE_ROTOR_TURNING).copied().collect();
+        assert_eq!(all.len(), 8, "eight layers of their own");
     }
 }

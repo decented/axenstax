@@ -371,6 +371,9 @@ const TEXTURE_KEYS: &[&str] = &[
     "blocks/copper_ore",
     // Windmill idle/turning (509..=510, Wind, Copper & Electricity wave §2.2,
     // 2026-09-07), lock-step with generate_textures / `block::TEX_WINDMILL*`.
+    // Since 2026-12 the whole Wind Turbine as one front-on picture, still and
+    // turning (`turbine_art::item_sprite`): its dropped, framed and card look. Its
+    // rotor in the world has layers of its own (603..=610).
     "blocks/windmill", "blocks/windmill_turning",
     // Feast Table top (511, living world S3, 2026-11-08), lock-step with
     // generate_textures / `block::TEX_FEAST_TABLE`.
@@ -410,9 +413,15 @@ const TEXTURE_KEYS: &[&str] = &[
     "blocks/rubber_door_top", "blocks/rubber_door_bottom", "blocks/rubber_trapdoor",
     // 602 — the Great Works Ribbon (a cross plant; it drew the red banner before).
     "blocks/ribbon",
-    // 603..=639 — free, for the next new tile (a free slot is a grey filler).
-    "_free/603", "_free/604", "_free/605", "_free/606", "_free/607", "_free/608",
-    "_free/609", "_free/610", "_free/611", "_free/612", "_free/613", "_free/614", "_free/615",
+    // 603..=610 — the Wind Turbine's rotor in the world, a 32 x 32 picture in four
+    // quarters (top left, top right, bottom left, bottom right; `turbine_art`), still
+    // then turning. 2026-12.
+    "blocks/wind_turbine_rotor_0", "blocks/wind_turbine_rotor_1",
+    "blocks/wind_turbine_rotor_2", "blocks/wind_turbine_rotor_3",
+    "blocks/wind_turbine_rotor_turning_0", "blocks/wind_turbine_rotor_turning_1",
+    "blocks/wind_turbine_rotor_turning_2", "blocks/wind_turbine_rotor_turning_3",
+    // 611..=639 — free, for the next new tile (a free slot is a grey filler).
+    "_free/611", "_free/612", "_free/613", "_free/614", "_free/615",
     "_free/616", "_free/617", "_free/618", "_free/619", "_free/620", "_free/621", "_free/622",
     "_free/623", "_free/624", "_free/625", "_free/626", "_free/627", "_free/628", "_free/629",
     "_free/630", "_free/631", "_free/632", "_free/633", "_free/634", "_free/635", "_free/636",
