@@ -75,7 +75,7 @@ pub(crate) fn parse(steps: &str, touch: bool) -> Vec<Option<Line>> {
             if line.starts_with("Satoshi's tip:") || line.starts_with("Satoshi:") {
                 return Some(Line { kind: Kind::Satoshi, indent: false, text: line.to_owned() });
             }
-            // "Pick a way:" and a route's name: a short line ending in a colon.
+            // "Ways to finish:" and a route's name: a short line ending in a colon.
             if line.ends_with(':') && line.len() <= 60 {
                 return Some(Line { kind: Kind::Heading, indent, text: line.trim_end_matches(':').to_owned() });
             }
@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn the_steps_grammar_reads_as_rows() {
-        let text = "Satoshi: Welcome.\n\nPick a way:\nCook and eat:\n   \u{2713} 1. Catch a fish\n   \u{279C} 2. Cook it  (0/1)\n\u{2022} 3. Eat\n\nSatoshi's tip: Try the river.";
+        let text = "Satoshi: Welcome.\n\nWays to finish:\nCook and eat:\n   \u{2713} 1. Catch a fish\n   \u{279C} 2. Cook it  (0/1)\n\u{2022} 3. Eat\n\nSatoshi's tip: Try the river.";
         let kinds: Vec<_> = parse(text, false).into_iter().map(|l| l.map(|l| (l.kind, l.indent))).collect();
         assert_eq!(kinds, vec![
             Some((Kind::Satoshi, false)),

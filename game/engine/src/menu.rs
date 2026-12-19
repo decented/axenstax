@@ -1786,7 +1786,7 @@ pub(crate) fn draw_trial_info_modal(ctx: &egui::Context, info: &mut Option<Strin
                     ordered: false,
                     lines: vec![
                         format!("Run ~{dist} blocks to the bright finish beacon."),
-                        "Beat your best time — you race the ghost of your last run.".to_string(),
+                        "Beat your best time. You race your fastest ghost.".to_string(),
                     ],
                     routes: Vec::new(),
                 };
@@ -1846,10 +1846,10 @@ pub(crate) fn draw_trial_info_modal(ctx: &egui::Context, info: &mut Option<Strin
                 });
                 ui.add_space(8.0);
                 // Task list: numbered when the steps are ordered, bullets otherwise;
-                // a trial with several ways reads "Pick a way:" then each route.
+                // a trial with several ways reads "Ways to finish:" then each route.
                 let groups = tasks.groups();
                 if groups.iter().any(|g| g.name.is_some()) {
-                    ui.label(egui::RichText::new("Pick a way:").size(15.0).strong().color(TEXT_COLOR));
+                    ui.label(egui::RichText::new("Ways to finish:").size(15.0).strong().color(TEXT_COLOR));
                     ui.add_space(3.0);
                 }
                 for group in &groups {

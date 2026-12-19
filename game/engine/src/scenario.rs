@@ -544,7 +544,7 @@ pub enum PlaceMeasure {
 /// One way through an [`Objective::AnyOf`] trial.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Route {
-    /// Shown in the task list ("Pick a way:") and on the end card ("You did it
+    /// Shown in the task list ("Ways to finish:") and on the end card ("You did it
     /// by: <name>"), and remembered in `TrialBests::ways_done`.
     pub name: String,
     pub objective: Objective,
@@ -1468,7 +1468,7 @@ pub fn event_task_label(event: &ChallengeEvent, count: u32) -> String {
 /// `lines` is always one line per objective leaf (so `ScenarioState::step_status`
 /// and the authored labels index it 1:1). For an `AnyOf` trial `routes` groups
 /// those lines: each route takes the next `len` lines, in order, and the task
-/// list reads "Pick a way:" then each route by name with its own steps. Empty
+/// list reads "Ways to finish:" then each route by name with its own steps. Empty
 /// `routes` = a plain list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskList {
@@ -1619,7 +1619,7 @@ pub fn trial_task_labels(token: &str) -> &'static [&'static str] {
         "long-table" => &["Set down the Feast Table", "Share the bread with the village"],
         "bookbinder" => &["Bind a Book", "Make a Book and Quill"],
         "common-ground" => &["Set down the Commons Stone", "Build something on the common ground"],
-        "scavenger" => &["Grab as many DIFFERENT things as you can before time runs out"],
+        "scavenger" => &["Grab as many different things as you can before time runs out"],
         "lava-floor" => &["Place 10 blocks to make a path across the lava", "Stand on the purple block on the far island"],
         "funny-farm" => &["Tame an animal", "Breed a pair of animals", "Ride an animal", "Shear a sheep or milk a cow"],
         "champion" => &["Defeat the valley's fiercest raider"],
@@ -1773,7 +1773,7 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
             "Hold the hoe and right-click the brown dirt in front of you to till it into soil. Then hold wheat seeds and right-click the tilled soil to plant them. Sprinkle bone meal (right-click the little sprouts) to make them shoot up fast, and when the wheat turns tall and golden, left-click to harvest it. Grow and bring in 4 crops to finish.",
         ),
         "farmhand" => (
-            "Shear a sheep AND milk a cow — two chores, any order.",
+            "Shear sheep or milk cows. Finish two chores in any order.",
             "Walk up to the fuzzy sheep, hold the shears and right-click it — its wool pops right off. Then walk to the cow, hold the empty bucket and right-click it to fill the bucket with milk. Do both, in any order you like, and the chores are done.",
         ),
         "rancher" => (
@@ -1785,7 +1785,7 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
             "A wolf loves bones, a cat loves raw fish, a parrot loves seeds and a fox loves berries. Hold the right food, walk up to the animal and right-click to offer it. Keep offering — it may take a few — and watch for the moment hearts burst out. That's your new best friend, tamed and yours.",
         ),
         "fish" => (
-            "Cast your rod into the pond and reel in a fish.",
+            "Cast your line and land two fish.",
             "Stand on the stone dock facing the water, hold the fishing rod and right-click to cast your line out onto the pond. Now wait — when the bobber dips and you see splashes, right-click again FAST to yank the fish in. Land 2 fish to finish.",
         ),
         "ride" => (
@@ -1833,7 +1833,7 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
             "Time to play with colour! At the crafting table, put two dyes side by side to mix a new shade: red and yellow make orange, yellow and blue make green, and blue and red make purple. Make all three and your colour lab is open. (Then try white with any colour for a lighter shade, or dye a sheet of papyrus into bright wallpaper.)",
         ),
         "scavenger" => (
-            "Three minutes, survival, empty pockets — grab and craft as many DIFFERENT things as you can.",
+            "Three minutes, survival, empty pockets — grab and craft as many different things as you can.",
             "The clock starts at 3:00 and your pockets are empty. Punch trees, dig dirt, sand and stone, pick flowers, scoop up water — every NEW thing counts once. Even better, CRAFT: turn logs into planks, planks into sticks, build a crafting table and tools — each different item bumps your score. It's variety that counts, not how many: one of everything beats a hundred of one. Fill your bag with as many different things as you can before time runs out!",
         ),
         "lava-floor" => (

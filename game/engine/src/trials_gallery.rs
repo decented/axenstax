@@ -248,7 +248,7 @@ pub fn race_art(race_id: &str) -> CardArt {
 /// player sees the edge of the map, never its size.
 pub(crate) const HINTS_PER_ROW: usize = 2;
 
-/// One way (`AnyOf` route) of a trial, for the hero view's "Pick a way:" list.
+/// One way (`AnyOf` route) of a trial, for the hero view's "Ways to finish" list.
 pub(crate) struct RouteView {
     pub(crate) name: String,
     /// Whether this trial has been done by this way (a remembered mark, never a total).

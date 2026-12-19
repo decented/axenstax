@@ -185,8 +185,10 @@ pub fn draw(ctx: &egui::Context, st: &mut GalleryState, modal_open: bool) {
                     ui.add_space(14.0);
                     ui.horizontal(|ui| {
                         ui.add_space(inset);
+                        crate::trials_gallery_ui::emblem::show(ui, *kind, 22.0);
+                        ui.add_space(6.0);
                         ui.label(
-                            egui::RichText::new(format!("{}  {}", kind.glyph(), kind.title()))
+                            egui::RichText::new(kind.title())
                                 .size(20.0)
                                 .strong()
                                 .color(colour),

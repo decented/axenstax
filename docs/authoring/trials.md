@@ -330,7 +330,7 @@ where the objective is an `Action`, or a `Sequence`/`Checklist` of `Action`s
 ```
 
 Every route sees every event and keeps its own progress; the first route to
-finish completes the trial. The task list reads "Pick a way:" then each route
+finish completes the trial. The task list reads "Ways to finish:" then each route
 by name with its steps, the end card says "You did it by: <route name>", and the
 player's `TrialBests::ways_done` remembers each way done. **List routes
 most-specific first:** when one event finishes several routes at once (a mule

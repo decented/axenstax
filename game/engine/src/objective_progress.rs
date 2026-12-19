@@ -308,7 +308,7 @@ fn walk_places<'a>(
 
 /// The in-game "What to do" text for a task list: "✓ done / ➜ now / • next",
 /// numbered when the steps are ordered, with a `(done/total)` count on an
-/// unfinished multi-count step. An `AnyOf` list reads "Pick a way:" then each
+/// unfinished multi-count step. An `AnyOf` list reads "Ways to finish:" then each
 /// route by name with its own steps, numbered within the route.
 #[cfg(test)]
 pub fn task_text(tasks: &crate::scenario::TaskList, status: &[(u32, u32)], current: Option<usize>) -> String {
@@ -362,7 +362,7 @@ pub(crate) fn task_text_for_controls(
             out.push_str(&line(i, tasks.ordered.then_some(i + 1), ""));
         }
     } else {
-        out.push_str("Pick a way:\n");
+        out.push_str("Ways to finish:\n");
         let mut start = 0;
         for route in &tasks.routes {
             out.push_str(&format!("{}:\n", route.name));
@@ -392,7 +392,7 @@ mod tests {
         let mut p = vec![0; leaf_count(&def.objective)];
         advance(&def.objective, &mut p, &ChallengeEvent::CookAtCampfire);
         let text = task_text(&tasks, &step_status(&def.objective, &p), current_step(&def.objective, &p));
-        assert!(text.starts_with("Pick a way:\nCatch, cook and eat:\n"), "{text}");
+        assert!(text.starts_with("Ways to finish:\nCatch, cook and eat:\n"), "{text}");
         assert!(text.contains("Cook and eat:\n   \u{2713} 1. "), "{text}");
         assert!(text.contains("   \u{279C} 2. "), "the leading route's next step is marked: {text}");
         assert!(text.contains("Roast three:\n   \u{2022} "), "{text}");

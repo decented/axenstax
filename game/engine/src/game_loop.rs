@@ -24519,7 +24519,7 @@ impl super::GameState {
                     };
                     // Render a TaskList as a "✓ done / ➜ now / • next" checklist
                     // (pure, `objective_progress::task_text`; an AnyOf trial reads
-                    // "Pick a way:" then each route).
+                    // "Ways to finish:" then each route).
                     let touch = crate::touch_input::is_touch_device();
                     let pad = !touch && self.steps_with_pad && self.controls_pad().is_some();
                     let (title, mut how_to, progress) = if let Some(at) = self.active_trial.as_ref() {
