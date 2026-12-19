@@ -83,24 +83,44 @@
   "time_lock": "day",
   "mobs_enabled": false,
   "arena": {
+    "fills": [
+      { "from": [5, 0, -3], "to": [5, 0, 3], "block": "oak_planks" },
+      { "from": [6, 0, -4], "to": [6, 3, 4], "block": "limestone" }
+    ],
     "blocks": [
-      {
-        "at": [
-          3,
-          -1,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          4,
-          -1,
-          0
-        ],
-        "block": "stone"
-      }
-    ]
+      { "at": [3, -1, 0], "block": "stone" },
+      { "at": [4, -1, 0], "block": "stone" },
+      { "at": [6, 2, -3], "block": "wallpaper_red" },
+      { "at": [6, 1, -3], "block": "wallpaper_red" },
+      { "at": [6, 2, -2], "block": "wallpaper_red" },
+      { "at": [6, 1, -2], "block": "wallpaper_red" },
+      { "at": [6, 2, 0], "block": "wallpaper_yellow" },
+      { "at": [6, 1, 0], "block": "wallpaper_yellow" },
+      { "at": [6, 2, -1], "block": "wallpaper_yellow" },
+      { "at": [6, 1, -1], "block": "wallpaper_yellow" },
+      { "at": [6, 2, 1], "block": "wallpaper_yellow" },
+      { "at": [6, 1, 1], "block": "wallpaper_yellow" },
+      { "at": [6, 2, 2], "block": "wallpaper_blue" },
+      { "at": [6, 1, 2], "block": "wallpaper_blue" },
+      { "at": [6, 2, 3], "block": "wallpaper_blue" },
+      { "at": [6, 1, 3], "block": "wallpaper_blue" },
+      { "at": [6, 0, -4], "block": "dark_oak_log" },
+      { "at": [6, 1, -4], "block": "dark_oak_log" },
+      { "at": [6, 2, -4], "block": "dark_oak_log" },
+      { "at": [6, 3, -4], "block": "dark_oak_log" },
+      { "at": [6, 0, 4], "block": "dark_oak_log" },
+      { "at": [6, 1, 4], "block": "dark_oak_log" },
+      { "at": [6, 2, 4], "block": "dark_oak_log" },
+      { "at": [6, 3, 4], "block": "dark_oak_log" },
+      { "at": [6, 3, -1], "block": "dark_oak_planks" },
+      { "at": [6, 3, 1], "block": "dark_oak_planks" },
+      { "at": [4, -1, 2], "block": "water" },
+      { "at": [4, -1, 3], "block": "water" },
+      { "at": [5, 1, -3], "block": "paper_lantern_red" },
+      { "at": [5, 1, -1], "block": "paper_lantern_yellow" },
+      { "at": [5, 1, 3], "block": "paper_lantern_blue" }
+    ],
+    "look": [5, 1, 0]
   },
   "world_type": "flat"
 }
