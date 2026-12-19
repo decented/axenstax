@@ -120,17 +120,28 @@ returns a parse error. Fields with a default are optional.
   // "scoring": "None",
 
   // OPTIONAL (default: null). A fixed world seed for a fair repeatable map.
-  // Explorer Challenges never set this — omit it (each trial's arena is
-  // placed relative to wherever the player spawns, not a specific seed).
+  // Setting one selects the LEGACY world generator, so the trial shows the old
+  // terrain (Scavenger and the races do this on purpose). Explorer Challenges
+  // with an `arena` leave it out and name their ground with `world_type`
+  // instead (below): the arena is placed relative to wherever the player
+  // spawns, and it cannot clear or level what is there.
 
   // OPTIONAL (default: false). Hides "Switch to Creative" in the pause menu
   // during the run. Explorer Challenges leave this unset/false.
 
   // OPTIONAL (default: "Reuse"). World lifecycle across replays. Explorer
-  // Challenges leave this unset (they overlay on the player's CURRENT world,
-  // not a dedicated arena world — see `provision_all_players`'s fair_start
-  // logic: only a Timed Challenge, like Scavenger, wipes the inventory).
+  // Challenges leave this unset. From the gallery a trial launches a FRESH
+  // `exp-*` world (the arena, mobs and kit are laid once, on the first play
+  // tick). Only a `/scenario <token>` typed in your own world, or a kit-less
+  // start from the J board, overlays the player's CURRENT world instead —
+  // see `provision_all_players`'s fair_start logic: only a Timed Challenge,
+  // like Scavenger, wipes the inventory.
 
+  // GROUND RULE: a trial with an `arena` sets `"world_type": "flat"` (or a fixed
+  // `arena_seed`). The arena writes cells at offsets from the spawn cell and
+  // clears or levels nothing; on random terrain a campfire floated and
+  // brigands spawned in rock on four of five test worlds. The lint
+  // `every_arena_trial_names_its_ground` fails a bundled trial that does not.
   // OPTIONAL (default: null each). Fresh-arena world shape, applied only when
   // the Trials board LAUNCHES a fresh world for this challenge (not when a
   // player runs `/scenario <token>` in their own world). Every current
@@ -608,7 +619,7 @@ entry to `const REACHABILITY_MANUALLY_VERIFIED` in
 an entry for a trial that would actually pass the static check anyway (i.e.
 you don't need the bypass). Only reach for this when the static rule
 genuinely can't express your trial's reachability — most trials never need it
-(only 4 of the 34 current ones do: obsidian, rail-rider, craft, harvest).
+(only 4 of the 37 current ones do: obsidian, rail-rider, craft, harvest).
 
 ---
 

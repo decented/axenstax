@@ -67,6 +67,7 @@
   },
   "game_mode": "survival",
   "time_lock": "day",
+  "world_type": "flat",
   "mobs_enabled": false,
   "arena": {
     "blocks": [
