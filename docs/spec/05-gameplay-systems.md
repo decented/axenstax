@@ -3882,30 +3882,71 @@ doorways, launch and return), `trials_island_ui.rs` (the card).
   scenario runs there (the def is only the world's shape).
 - **Layout** (square distance `max(|x|, |z|)` from spawn at the origin, floor
   y 79; shape in `trials_island_shape.rs`, ground in `trials_island_ground.rs`):
-  plaza 0..=4 (marble, a signpost per district and one for the track,
-  lanterns), inner lawn 5..=8, running track 9..=11, four district wedges
+  plaza 0..=4 (marble, four lanterns, and a flush 5 x 5 compass let into
+  it: a marble heart where a visit starts, an arm in each district's colour
+  pointing down its avenue, Bloom's pink running on north to the isle, cream
+  and copper between, the clock corner's red at its corners), inner lawn 5..=8, running track 9..=11, four district wedges
   (Make north, Tend east, Tech south, Brave west). Each district's avenue
-  (5 wide) runs from the plaza through its rows to the shore, with a lamp each
-  side at the sand; plot rows start at 15 and step 8, plots either side of the
+  (5 wide) runs from the plaza through its rows to the beach, with a lamp each
+  side at the sand; its signpost stands beside it, 6 out and 3 off its line
+  (the Bloom signpost beside the Make avenue just past the track, with a
+  poppy; the track's at its inner edge beside the Make avenue), so the first
+  view from spawn runs clear down the avenue and over the bridge to the isle's
+  tree (`the_landing_looks_clear_down_the_avenue`); plot rows start at 15 and step 8, plots either side of the
   avenue, nearest first (per row 2, 4, 6, then 6 or more). **The island grows
   with the trials** (2026-12-19): every compass district takes as many rows as
   the fullest one needs (never fewer than 3; Make's 14 need 4), so a new trial
   always has a plot and an added row moves no plot (the Bloom isle moves out
-  with the shore as a whole); land ends 2 behind the last row, then sand 2,
-  water 4. The clock corner holds four doorways, one per side of the track; a
+  with the shore as a whole). **The coast** (2026-12-19,
+  `trials_island_coast.rs`): every plot the island has room for, its walkway,
+  the avenues and the track sit in a protected core that is always land
+  (square distance up to 2 behind the last row, less its four empty corners).
+  Past it the coast is a rectangle 8 further out with its corners rounded over
+  18, pushed out into headlands (up to 8) and drawn back into bays (up to 5,
+  leaving 3 of lawn) by seeded value noise, the beach 2 to 5 wide with
+  shingle stretches, low stone outcrops at the water's edge, low grass knolls
+  (1 to 2 high, never in the core or within 2 of the water) on the shore
+  lawn, and three rocks out at sea. Across an avenue's end the coast holds the
+  value on the avenue's line, so each avenue runs on to a straight beach
+  (`Shape::axis_end`); facing the isle the coast stays within 2 behind its
+  line and the beach stays 2, and at the bridge it holds its line, so the channel is 5 at the
+  bridge and the bridge's length is fixed. The isle's south shore draws back
+  in coves away from the bridge. The water is written down to the bottom row (y 77), which
+  washes away an older island's earth. `the_coast_never_reaches_a_plot_or_its_walkway`
+  and `the_coast_is_shaped_not_square` hold it for 3 to 7 rows. The clock corner holds four doorways, one per side of the track; a
   fifth clock trial fails `every_trial_has_a_doorway_when_all_are_open`. **The Bloom shelf has its own isle** north
   of the Make avenue, over a 5-wide channel: a plank bridge (built, with the
-  Bloom signpost on the plaza, once a Bloom trial shows), a path to a tree at
-  the isle's heart, in sight from spawn straight up the avenue, and rows of
-  pink plots either side of the path (3 a side per row, rows added as the
-  shelf grows; thick wild flowers). The land is two blocks of earth over the
+  Bloom signpost, once a Bloom trial shows; stone footings at the water's
+  edges, grass, flowers and stones on both banks), a path to a garden at the
+  isle's heart (a tree in sight from spawn straight up the avenue, a willow
+  over a little pond, drifts of flowers; the nearest plots stand 7 from the
+  path to make room for it), and rows of pink plots either side of the path
+  (3 a side per row, rows added as the shelf grows). The isle's outline is
+  rounded over 12 and lobed out by up to 6 on its east, west and north sides. The land is two blocks of earth over the
   sea floor. A district plot is 8 by 6: a flush coloured plinth (the engine
-  has no step-up, so a raised one would need a jump), a 5-wide, 6-tall marble
-  arch with a 3-wide, 4-tall opening and a shelf-coloured top with a lantern,
-  the card diorama (`card_art` data, or `RACE_ART` for races) built beside it
-  at full scale with its bottom layer set into the floor, and an oak sign
-  with the gallery title. The four clock-corner doorways straddle the track,
-  one per side, their dioramas on the inner lawn.
+  has no step-up, so a raised one would need a jump), an arch with a 3-wide,
+  4-tall opening and a lantern on top, built in its district's own manner
+  (`trials_island_arch.rs`): Make oak columns with copper capitals and a cream
+  lintel; Tend pale birch with leaves on its corners; Tech deep slate piers
+  banded in copper; Brave dark cobble with buttresses, violet banners and a
+  studded, crenellated top; Bloom pale pink stone with trailing leaves. The
+  card diorama (`card_art` data, or `RACE_ART` for races) is built beside it
+  at full scale with its bottom layer set into the floor, turned so its busier
+  end (more, and taller, non-ground blocks in its first two cells) faces the
+  walkway; then an oak sign with the gallery title and the shelf's banner on a
+  post beside it. The four clock-corner doorways straddle the track, one per
+  side, under a red and cream chequered beam with a red and a white flag,
+  their dioramas on the inner lawn. **Scenery** (`trials_island_scenery.rs`):
+  scenes about 7 x 5 on a jittered grid 10 apart over the open lawn, each in
+  its district's manner (Make apple trees, log stacks and a timber shelter;
+  Tend fenced crop beds, hay and a trough, birches; Tech a stone workshop, a
+  copper-lined channel, a little wired machine; Brave broken battlements, a
+  training yard, a ruined tower corner; Bloom flower drifts, a willow, a
+  pond), and at the track's outer corners a flag, a stone bench and course
+  markers. Scenery keeps off every plot the island has room for (open, hinted,
+  hidden or unused), its walkway and two round it, the avenues, the plaza and
+  the track, so it blocks no way and tells nothing of trials to come
+  (`scenery_dresses_the_lawn_the_same_whatever_is_unlocked`).
 - **Fixed plots.** Every trial has a fixed plot (its index within its
   district in `TRIAL_ORDER`), whatever is unlocked, so a doorway never moves.
   Open trials (the gallery's cards) get a doorway; `next_hints` trials get a
@@ -3936,7 +3977,8 @@ doorways, launch and return), `trials_island_ui.rs` (the card).
   look, select a slot or use an item, even if another finger walks out.
   A modal or world handover takes priority over the card.
 - **Launch and return.** Play stands the player on the doorway's return spot
-  (just in front of the arch, facing it), leaves the island with a save, and
+  (on the walkway, three in front of the arch, facing it, so the arch, its
+  diorama and sign are in view; for the clock corner four along the track), leaves the island with a save, and
   queues the trial's `PlayScenario` (not `launch_scenario_from_world`, which
   would overlay a kit-less trial in the island itself), then sets
   `GameState.island_return` (the token and the trial's folder). A trial's end

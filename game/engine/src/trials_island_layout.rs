@@ -7,20 +7,27 @@
 //! The shape, on the flat floor (surface y 79), round spawn at the origin
 //! (distance is the square distance, `max(|x|, |z|)`):
 //!
-//! - **Plaza** (0..=4): marble, a signpost to each district, four lanterns.
+//! - **Plaza** (0..=4): marble, four lanterns, a flush compass in the middle.
 //! - **Inner lawn** (5..=8) with the clock corner's dioramas, the **running
 //!   track** (9..=11) round it, with the clock corner's doorways straddling
 //!   it, one on each side, and an outer lawn edge (12).
 //! - **Four districts**, one per act-one shelf, each a wedge on the compass
 //!   (Make north, Tend east, Tech south, Brave west). An avenue runs through
-//!   each from the plaza to the shore, and its plots stand in rows either side
-//!   of it facing the plaza (rows 8 apart from 15 out).
+//!   each from the plaza to its beach, its signpost beside it, and its plots
+//!   stand in rows either side of it facing the plaza (rows 8 apart from 15
+//!   out), each doorway an arch in its district's manner
+//!   (`trials_island_arch`).
 //! - **The Bloom isle**, act two's shelf, across a short bridge at the end of
 //!   the Make avenue: in sight from the plaza, its rows either side of the
-//!   bridge's path, a tree at its heart.
-//! - **Shore**: sand then water round the main island and the isle. The island
-//!   world's flat floor is water (`"ground": "water"`), so beyond it is open
-//!   sea; the land is laid as two blocks of earth over the sea floor.
+//!   bridge's path, a garden at its heart.
+//! - **Coast**: every plot the island has room for stands in a protected core
+//!   that is always land; past it the coast is shaped (`trials_island_shape`,
+//!   `trials_island_coast`): rounded, with headlands, bays, beaches of sand
+//!   and shingle, knolls and rocks. The island world's flat floor is water
+//!   (`"ground": "water"`), so beyond it is open sea; the land is laid as two
+//!   blocks of earth over the sea floor.
+//! - **Scenery** (`trials_island_scenery`) on the open lawn, in each
+//!   district's manner, never on a plot (open or not), a walkway or a route.
 //!
 //! The island grows with the trials (`trials_island_shape`): every district
 //! takes as many rows as the fullest needs, so a new trial always has a plot.
@@ -38,7 +45,7 @@ pub const GROUND_Y: i32 = 79;
 /// Lowest and highest rows the layout writes (the land is two blocks of
 /// earth over the island world's sea floor).
 pub const MIN_Y: i32 = GROUND_Y - 2;
-pub const MAX_Y: i32 = GROUND_Y + 8;
+pub const MAX_Y: i32 = GROUND_Y + 10;
 /// A cell the layout leaves as it is (below the floor, away from the water).
 pub const KEEP: BlockId = BlockId::MAX;
 
@@ -94,6 +101,18 @@ impl District {
             District::Brave => block::PAPER_LANTERN_PURPLE,
             District::Bloom => block::PAPER_LANTERN_PINK,
             District::Clock => block::PAPER_LANTERN_RED,
+        }
+    }
+
+    /// The shelf's banner (its emblem beside each doorway's sign).
+    fn banner(self) -> BlockId {
+        match self {
+            District::Make => block::BANNER_ORANGE,
+            District::Tend => block::BANNER_GREEN,
+            District::Tech => block::BANNER_YELLOW,
+            District::Brave => block::BANNER_PURPLE,
+            District::Bloom => block::BANNER_PINK,
+            District::Clock => block::BANNER_RED,
         }
     }
 
@@ -256,6 +275,36 @@ impl IslandLayout {
     }
 }
 
+/// Blocks a diorama stands on rather than shows: they say little from the path.
+fn plain(b: BlockId) -> bool {
+    [
+        block::AIR, block::GRASS, block::DIRT, block::STONE, block::SAND, block::SANDSTONE, block::GRAVEL,
+        block::WATER, block::GLASS, block::TILLED_SOIL, block::COBBLESTONE, block::MARBLE,
+    ]
+    .contains(&b)
+}
+
+/// How many cells a diorama runs along its long axis (at most a plot's `DIO_LONG`).
+fn diorama_len(cells: &[([i32; 3], BlockId)]) -> i32 {
+    let xs = cells.iter().map(|(p, _)| p[0]);
+    match (xs.clone().min(), xs.max()) {
+        (Some(lo), Some(hi)) => (hi - lo + 1).clamp(1, DIO_LONG),
+        _ => 1,
+    }
+}
+
+/// Does the diorama's start (its first two long cells) show more than its far
+/// end? Its subject should face the walkway; taller things count for more.
+fn facing_front(cells: &[([i32; 3], BlockId)]) -> bool {
+    let Some(lo) = cells.iter().map(|(p, _)| p[0]).min() else { return true };
+    let ylo = cells.iter().map(|(p, _)| p[1]).min().unwrap_or(0);
+    let len = diorama_len(cells);
+    let weight = |pick: &dyn Fn(i32) -> bool| -> i32 {
+        cells.iter().filter(|(p, b)| pick(p[0] - lo) && !plain(*b)).map(|(p, _)| 1 + (p[1] - ylo)).sum()
+    };
+    weight(&|dx| dx < 2) >= weight(&|dx| dx >= len - 2 && dx < len)
+}
+
 /// One plot, its front row at distance `d`, left edge `x0` (north frame);
 /// its walkway is laid only where `walk` allows (its district's ground).
 fn district_slot(f: &mut Frame<'_>, district: District, slot: &SlotInput, d: i32, x0: i32, walk: &dyn Fn(i32, i32) -> bool) {
@@ -289,30 +338,22 @@ fn district_slot(f: &mut Frame<'_>, district: District, slot: &SlotInput, d: i32
         }
         SlotState::Open { title } => {
             walkway(f);
-            for u in 0..=4 {
-                for v in 1..=3 {
-                    let (x, z) = at(u, v);
-                    f.own(x, GROUND_Y, z, district.colour());
-                }
-                let (x, z) = at(u, 2);
-                if u == 0 || u == 4 {
-                    for y in GROUND_Y + 1..=GROUND_Y + 4 {
-                        f.own(x, y, z, block::MARBLE);
-                    }
-                }
-                f.own(x, GROUND_Y + 5, z, block::MARBLE);
-                f.own(x, GROUND_Y + 6, z, district.colour());
-            }
-            let (x, z) = at(2, 2);
-            f.own(x, GROUND_Y + 7, z, district.lantern());
-            // The diorama beside the arch: its long axis runs back (v), short along the row.
-            let (ox, oz) = at(6, 1);
-            f.diorama(&slot.diorama, (ox, oz), (0, -1), (1, 0));
+            arch::district_arch(f, district, &at);
+            // The diorama beside the arch: its long axis runs back (v), short
+            // along the row, its busier end towards the walkway.
+            let (start, long, short) = if facing_front(&slot.diorama) {
+                (at(6, 1), (0, -1), (1, 0))
+            } else {
+                (at(7, diorama_len(&slot.diorama)), (0, 1), (-1, 0))
+            };
+            f.diorama(&slot.diorama, start, long, short);
             let (x, z) = at(5, 1);
             f.sign(x, z, title.clone(), (0, 1));
+            let (x, z) = at(5, 2);
+            arch::emblem(f, district, x, z);
             let (open_min, open_max) = f.rect(at(1, 2), at(3, 2));
             let (zone_min, zone_max) = f.rect(at(0, 1), at(4, 3));
-            let (rx, rz) = at(2, 0);
+            let (rx, rz) = at(2, -2);
             let (ex, ez) = at(2, 1);
             let (ewx, ewz) = f.world(ex, ez);
             let (fx, fz) = rot(f.turns, 0, -1);
@@ -338,19 +379,10 @@ fn clock_slot(f: &mut Frame<'_>, slot: &SlotInput) {
     let SlotState::Open { title } = &slot.state else { return };
     const X: i32 = 6;
     let (outer, inner) = (-(TRACK.1 + 1), -(TRACK.0 - 1));
-    for z in outer..=inner {
-        if z == outer || z == inner {
-            for y in GROUND_Y + 1..=GROUND_Y + 4 {
-                f.own(X, y, z, block::MARBLE);
-            }
-            f.own(X, GROUND_Y, z, District::Clock.colour());
-        }
-        f.own(X, GROUND_Y + 5, z, block::MARBLE);
-        f.own(X, GROUND_Y + 6, z, District::Clock.colour());
-    }
-    f.own(X, GROUND_Y + 7, -(TRACK.0 + 1), District::Clock.lantern());
+    arch::clock_arch(f, &|k, _| (X, outer + k));
     f.diorama(&slot.diorama, (X - 3, inner + 1), (1, 0), (0, 1));
     f.sign(X + 2, inner + 1, title.clone(), (0, 1));
+    arch::emblem(f, District::Clock, X + 2, inner + 2);
     let (open_min, open_max) = f.rect((X, -TRACK.1), (X, -TRACK.0));
     let (zone_min, zone_max) = f.rect((X - 1, -TRACK.1), (X + 1, -TRACK.0));
     let (ex, ez) = f.world(X - 1, -(TRACK.0 + 1));
@@ -362,7 +394,7 @@ fn clock_slot(f: &mut Frame<'_>, slot: &SlotInput) {
         open_max,
         zone_min,
         zone_max,
-        return_pos: f.centre(X - 2, -(TRACK.0 + 1)),
+        return_pos: f.centre(X - 4, -(TRACK.0 + 1)),
         return_yaw: look_yaw(fx, fz),
         exhibit_at: [ex, GROUND_Y + 5, ez],
         exhibit_yaw: normal_yaw(nx, nz),
@@ -389,7 +421,8 @@ pub fn layout(slots: &[SlotInput]) -> IslandLayout {
             let lantern = if bridge_head { District::Bloom.lantern() } else { district.lantern() };
             ground::avenue(&mut f, district, lantern, &shape);
         }
-        f.sign(0, -(PLAZA_R - 1), district.signpost().to_string(), (0, 1));
+        // Beside the avenue, clear of the view down it.
+        f.sign(-3, -6, district.signpost().to_string(), (0, 1));
         f.finish(SHARED);
         let walk = |x: i32, z: i32| x.abs() < -z && ring(x, z) <= shape.land_r();
         let mine = slots.iter().filter(|s| s.district == district);
@@ -403,9 +436,10 @@ pub fn layout(slots: &[SlotInput]) -> IslandLayout {
         let mut f = g.frame(0);
         if bloom_open {
             ground::bridge(&mut f, &shape);
-            f.sign(PLAZA_R - 1, -(PLAZA_R - 1), District::Bloom.signpost().to_string(), (0, 1));
+            f.sign(-3, -(TRACK.1 + 1), District::Bloom.signpost().to_string(), (0, 1));
+            f.own(-4, GROUND_Y + 1, -(TRACK.1 + 1), block::FIELD_POPPY);
         }
-        ground::isle_tree(&mut f, &shape);
+        ground::isle_garden(&mut f, &shape);
         f.finish(SHARED);
         let walk = |x: i32, z: i32| shape.on_isle(x, z);
         let mine = slots.iter().filter(|s| s.district == District::Bloom);
@@ -420,11 +454,13 @@ pub fn layout(slots: &[SlotInput]) -> IslandLayout {
         clock_slot(&mut f, slot);
         f.finish(slot.token);
     }
+    // At the track's edge, where the avenue crosses it.
     let mut f = g.frame(0);
-    f.sign(-(PLAZA_R - 1), -(PLAZA_R - 1), District::Clock.signpost().to_string(), (0, 1));
+    f.sign(3, -(TRACK.0 - 1), District::Clock.signpost().to_string(), (0, 1));
     f.finish(SHARED);
-    ground::diagonal_trees(&mut g, &shape);
-    ground::flowers(&mut g, &shape);
+    let mask = scenery::Mask::new(&shape);
+    scenery::dress(&mut g, &shape, &mask);
+    ground::flowers(&mut g, &shape, &|x, z| mask.blocked(x, z));
     IslandLayout { cells: g.cells, shape, bounds, doorways: g.doorways, signs: g.signs, footprints: g.footprints }
 }
 
@@ -440,11 +476,25 @@ use frame::{look_yaw, normal_yaw, rot, Frame, Grid};
 
 #[path = "trials_island_shape.rs"]
 mod shape;
-pub use shape::{Bounds, Ground, Shape, PLAZA_R, SLOT_W, TRACK};
+pub use shape::{Bounds, Ground, Shape, SLOT_W, TRACK};
+#[cfg(test)]
+use shape::PLAZA_R;
 use shape::SLOT_D;
 
 #[path = "trials_island_ground.rs"]
 mod ground;
+
+#[path = "trials_island_coast.rs"]
+mod coast;
+
+#[path = "trials_island_arch.rs"]
+mod arch;
+
+#[path = "trials_island_scenery.rs"]
+mod scenery;
+
+#[path = "trials_island_scenes.rs"]
+mod scenes;
 
 #[cfg(test)]
 #[path = "trials_island_layout_tests.rs"]

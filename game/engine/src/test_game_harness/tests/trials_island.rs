@@ -305,14 +305,25 @@ fn game_harness_trials_island_picture_set() {
     // `aerial` frames the whole island from high in the south-east (at Ultra's
     // reach, so the far isle is not lost in the fog); `aerial-se` is the pose
     // the first picture set used; `bridge` looks up the Make avenue's far end.
-    let views = [
-        ("landing", v(0.5, eye_y, 0.5), v(0.5, eye_y - 1.5, -30.0), GraphicsPreset::High),
-        ("aerial", v(34.0, 190.0, 58.0), v(0.0, GROUND_Y as f32, isle / 4.0), GraphicsPreset::Ultra),
-        ("aerial-se", v(62.0, 150.0, 62.0), v(0.0, GROUND_Y as f32, -12.0), GraphicsPreset::Ultra),
-        ("bloom", bloom_eye, gq_at, GraphicsPreset::High),
-        ("bridge", v(0.5, eye_y + 3.0, isle + 18.0), v(0.5, eye_y, isle - 6.0), GraphicsPreset::High),
-        ("shore", v(24.0, eye_y + 6.0, shape.island_r() as f32 + 6.0), v(24.0, GROUND_Y as f32, shape.land_r() as f32 - 6.0), GraphicsPreset::High),
+    let mut views = vec![
+        ("landing".to_string(), v(0.5, eye_y, 0.5), v(0.5, eye_y - 1.5, -30.0), GraphicsPreset::High),
+        ("aerial".to_string(), v(34.0, 190.0, 58.0), v(0.0, GROUND_Y as f32, isle / 4.0), GraphicsPreset::Ultra),
+        ("aerial-se".to_string(), v(62.0, 150.0, 62.0), v(0.0, GROUND_Y as f32, -12.0), GraphicsPreset::Ultra),
+        ("bloom".to_string(), bloom_eye, gq_at, GraphicsPreset::High),
+        ("bridge".to_string(), v(0.5, eye_y + 3.0, isle + 18.0), v(0.5, eye_y, isle - 6.0), GraphicsPreset::High),
+        ("shore".to_string(), v(24.0, eye_y + 6.0, shape.island_r() as f32 + 6.0), v(24.0, GROUND_Y as f32, shape.land_r() as f32 - 6.0), GraphicsPreset::High),
+        ("compass".to_string(), v(0.5, GROUND_Y as f32 + 9.0, 5.5), v(0.5, GROUND_Y as f32, 0.5), GraphicsPreset::High),
+        ("coast-west".to_string(), v(-(shape.island_r() as f32) - 4.0, eye_y + 10.0, -30.0), v(-(shape.land_r() as f32) + 8.0, GROUND_Y as f32, -8.0), GraphicsPreset::High),
     ];
+    // Each district's doorway from along its walkway, so its arch, diorama and sign are in view.
+    for token in ["craft", "farmhand", "wind-turbine", "kill", "grey-quarry", "sprint"] {
+        let Some(dw) = hg.state.island.as_ref().unwrap().layout.doorway(token).cloned() else { continue };
+        let at = v((dw.open_min[0] + dw.open_max[0]) as f32 / 2.0 + 0.5, (GROUND_Y + 2) as f32, (dw.open_min[1] + dw.open_max[1]) as f32 / 2.0 + 0.5);
+        let f = v(-dw.return_yaw.sin(), 0.0, -dw.return_yaw.cos());
+        let side = v(-f.z, 0.0, f.x);
+        let eye = glam::Vec3::from(dw.return_pos) - f * 2.0 - side * 5.0 + v(0.0, 2.6, 0.0);
+        views.push((format!("door-{token}"), eye, at + side * 2.0, GraphicsPreset::High));
+    }
     for (name, eye, at, preset) in views {
         let mut g = GraphicsSettings::from_preset(preset);
         g.controls_card_seen = true;

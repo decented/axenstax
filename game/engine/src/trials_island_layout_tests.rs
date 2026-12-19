@@ -318,7 +318,7 @@ fn liquids_in_a_diorama_are_cased_so_nothing_flows_or_burns() {
 fn the_shore_is_sand_then_water_and_spawn_is_on_the_plaza() {
     let island = layout_for(&TrialBests::default());
     let s = island.shape;
-    assert_eq!(island.block_at(0, GROUND_Y, s.land_r() + 1), block::SAND);
+    assert_eq!(island.block_at(0, GROUND_Y, s.axis_end(2) + 1), block::SAND);
     assert_eq!(island.block_at(s.island_r(), GROUND_Y, 0), block::WATER);
     assert_eq!(island.block_at(s.island_r() + 1, GROUND_Y, 0), KEEP, "the world beyond is untouched");
     let (sx, sz) = (SPAWN[0].floor() as i32, SPAWN[2].floor() as i32);
@@ -327,7 +327,8 @@ fn the_shore_is_sand_then_water_and_spawn_is_on_the_plaza() {
     assert!(island.is_protected(s.island_r() + 1, 0) && !island.is_protected(s.island_r() + 2, 0));
     assert!(island.is_protected(0, -(s.isle_far() + 1)), "the isle is protected too");
     // A signpost to each district and one for the track; the Bloom isle's once its bridge is built.
-    let posts = |l: &IslandLayout| l.signs.iter().filter(|g| ring(g.pos[0], g.pos[2]) <= PLAZA_R).count();
+    let all = [District::Make, District::Tend, District::Tech, District::Brave, District::Bloom, District::Clock];
+    let posts = |l: &IslandLayout| l.signs.iter().filter(|g| all.iter().any(|d| d.signpost() == g.text)).count();
     let bloom_shows = inputs(&TrialBests::default()).iter().any(|t| t.district == District::Bloom && t.state != SlotState::Hidden);
     assert_eq!(posts(&island), if bloom_shows { 6 } else { 5 });
     assert_eq!(posts(&layout(&all_open())), 6);
@@ -352,4 +353,234 @@ fn no_sand_or_gravel_rests_on_water_air_or_the_sea_floor() {
             }
         }
     }
+}
+
+/// Shapes from the smallest island to one many rows past today's.
+fn shapes() -> Vec<Shape> {
+    (3..=7).flat_map(|rows| (0..=3).map(move |bloom_rows| Shape { rows, bloom_rows })).collect()
+}
+
+/// Every plot the shape has room for (used or not) and its walkway stand on
+/// land, with land all round them: the coast never eats into a plot.
+#[test]
+fn the_coast_never_reaches_a_plot_or_its_walkway() {
+    for shape in shapes() {
+        let mut cells = Vec::new();
+        for turns in 0..4 {
+            for (d, x0) in shape.district_plots() {
+                for u in -1..=SLOT_W {
+                    for v in -2..SLOT_D + 1 {
+                        cells.push(rot(turns, x0 + u, -(d + v)));
+                    }
+                }
+            }
+        }
+        for (d, x0) in shape.bloom_plots() {
+            for u in -1..=SLOT_W {
+                for v in -2..SLOT_D + 1 {
+                    cells.push((x0 + u, -(d + v)));
+                }
+            }
+        }
+        for (x, z) in cells {
+            for (dx, dz) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                assert_eq!(shape.ground(x + dx, z + dz), Some(Ground::Land), "{shape:?}: {},{} is not land", x + dx, z + dz);
+            }
+        }
+        // The avenues run on to a straight beach of their own, past the core;
+        // the bridge leaves from the coast's line.
+        for turns in 0..4 {
+            let end = shape.axis_end(turns);
+            assert!(end > shape.core_r(), "{shape:?}: avenue {turns} ends in the core");
+            for x in -3..=3 {
+                let at = |d: i32| {
+                    let (wx, wz) = rot(turns, x, -d);
+                    shape.ground(wx, wz)
+                };
+                assert_eq!(at(end), Some(Ground::Land), "{shape:?}: avenue {turns}'s end at {x}");
+                assert_eq!(at(end + 1), Some(Ground::Sand), "{shape:?}: avenue {turns}'s beach at {x}");
+            }
+        }
+        if shape.has_isle() {
+            assert_eq!(shape.axis_end(0), shape.land_r(), "{shape:?}: the bridge's end");
+        }
+        if shape.has_isle() {
+            for x in -4..=4 {
+                for d in shape.sand_r() + 1..=shape.sand_r() + shape::CHANNEL {
+                    assert_eq!(shape.ground(x, -d), Some(Ground::Water), "{shape:?}: the channel at {x},{d}");
+                }
+            }
+        }
+    }
+}
+
+/// The island is an island, not a slab: its corners are rounded, its coast
+/// comes and goes, its beach is two to five wide, and the isle is lobed.
+#[test]
+fn the_coast_is_shaped_not_square() {
+    for shape in shapes() {
+        let l = shape.land_r();
+        // Even a headland at a corner stays inside the square's corner.
+        for (sx, sz) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+            assert_ne!(shape.ground(sx * (l + 2), sz * (l + 2)), Some(Ground::Land), "{shape:?}: a square corner");
+        }
+        // Down the east coast, how far the land reaches on each row.
+        let reach: Vec<i32> = (-l + 12..=l - 12)
+            .map(|z| (0..=shape.island_r()).rev().find(|x| shape.ground(*x, z) == Some(Ground::Land)).unwrap())
+            .collect();
+        let (lo, hi) = (*reach.iter().min().unwrap(), *reach.iter().max().unwrap());
+        assert!(hi - lo >= 3, "{shape:?}: the east coast is straight ({lo}..{hi})");
+        let beach: Vec<i32> = (-l + 12..=l - 12)
+            .map(|z| (0..=shape.island_r()).filter(|x| shape.ground(*x, z) == Some(Ground::Sand)).count() as i32)
+            .collect();
+        let mut sorted = beach.clone();
+        sorted.sort_unstable();
+        assert!(sorted[0] >= 1 && sorted[sorted.len() / 2] <= 6, "{shape:?}: beach widths {beach:?}");
+        assert!(beach.iter().any(|b| *b >= 4), "{shape:?}: the beach never widens");
+        if shape.has_isle() {
+            let widths: Vec<i32> = (shape.isle_near()..shape.isle_far())
+                .map(|d| (-80..=80).filter(|x| shape.on_isle(*x, -d)).count() as i32)
+                .collect();
+            let distinct: std::collections::BTreeSet<_> = widths.iter().collect();
+            assert!(distinct.len() >= 4, "{shape:?}: the isle is a rectangle {widths:?}");
+        }
+    }
+}
+
+/// From spawn, facing north, the view runs clear down the avenue: no sign or
+/// anything else stands within three blocks of its line before the bridge.
+#[test]
+fn the_landing_looks_clear_down_the_avenue() {
+    for island in [layout(&all_open()), layout_for(&TrialBests::default())] {
+        let s = island.shape;
+        for z in -(s.land_r())..=-1 {
+            for x in -2..=2 {
+                for y in GROUND_Y + 1..=GROUND_Y + 3 {
+                    let b = island.block_at(x, y, z);
+                    assert!(b == block::AIR, "the avenue's line is crowded at {x},{y},{z} by {b}");
+                }
+            }
+        }
+        // Each district's signpost stands beside its own avenue, off its line.
+        for g in &island.signs {
+            if ring(g.pos[0], g.pos[2]) <= TRACK.1 + 1 {
+                assert!(g.pos[0].abs().min(g.pos[2].abs()) >= 3, "a sign on an avenue's line: {:?}", g.pos);
+            }
+        }
+    }
+}
+
+/// Each district builds its doorways its own way.
+#[test]
+fn every_district_has_its_own_arch() {
+    let island = layout(&all_open());
+    let mut seen = Vec::new();
+    for district in [District::Make, District::Tend, District::Tech, District::Brave, District::Bloom] {
+        let token = inputs(&TrialBests::default()).into_iter().find(|s| s.district == district).unwrap().token;
+        let d = island.doorway(token).unwrap();
+        // The arch's pillars: one cell either side of the opening.
+        let (x, z) = if d.open_min[0] == d.open_max[0] { (d.open_min[0], d.open_min[1] - 1) } else { (d.open_min[0] - 1, d.open_min[1]) };
+        let look: Vec<BlockId> = (GROUND_Y + 1..=GROUND_Y + 7).map(|y| island.block_at(x, y, z)).collect();
+        assert!(!seen.contains(&look), "{district:?} builds like another district: {look:?}");
+        seen.push(look);
+    }
+}
+
+/// A diorama's busier end goes to the walkway.
+#[test]
+fn a_diorama_shows_its_subject_to_the_walkway() {
+    let busy_far = vec![([0, 0, 0], block::GRASS), ([1, 0, 0], block::GRASS), ([4, 0, 0], block::GRASS), ([4, 1, 0], block::HAY_BALE), ([4, 2, 0], block::PUMPKIN)];
+    assert!(!facing_front(&busy_far));
+    let busy_near = vec![([0, 0, 0], block::HAY_BALE), ([0, 1, 0], block::PUMPKIN), ([4, 0, 0], block::GRASS)];
+    assert!(facing_front(&busy_near));
+    assert_eq!(diorama_len(&busy_far), 5);
+    // Placed on the island, the far end's pumpkin stands at the walkway end of the plot.
+    let island = layout(&[SlotInput { token: "t", district: District::Make, state: SlotState::Open { title: "T".into() }, diorama: busy_far }]);
+    let d = island.doorway("t").unwrap();
+    let front = -(d.zone_max[1] - d.zone_min[1]) / 2 + d.zone_max[1]; // the plinth's middle row
+    let pumpkin = (island.shape.bounds().min_x..=island.shape.bounds().max_x)
+        .flat_map(|x| (-60..0).map(move |z| (x, z)))
+        .find(|(x, z)| island.block_at(*x, GROUND_Y + 2, *z) == block::PUMPKIN)
+        .expect("the pumpkin is placed");
+    assert!(pumpkin.1 >= front, "the subject stands at the back of the plot: {pumpkin:?}, plinth middle {front}");
+}
+
+/// Every district's lawn carries scenes in its own manner, and none of it
+/// depends on what is unlocked (so it says nothing of trials still to come).
+#[test]
+fn scenery_dresses_the_lawn_the_same_whatever_is_unlocked() {
+    let full = layout(&all_open());
+    let fresh = layout_for(&TrialBests::default());
+    assert_eq!(full.shape, fresh.shape);
+    let mask = scenery::Mask::new(&full.shape);
+    let b = full.shape.bounds();
+    let mut dressed = std::collections::HashMap::<&str, usize>::new();
+    let flower = |b: BlockId| [block::CORNFLOWER, block::FIELD_POPPY, block::BUTTERCUP, block::TALL_GRASS].contains(&b);
+    for z in b.min_z..=b.max_z {
+        for x in b.min_x..=b.max_x {
+            if mask.blocked(x, z) {
+                continue;
+            }
+            for y in MIN_Y..=MAX_Y {
+                assert_eq!(full.block_at(x, y, z), fresh.block_at(x, y, z), "the lawn at {x},{y},{z} changes with what is unlocked");
+            }
+            let thing = (GROUND_Y + 1..=MAX_Y).any(|y| {
+                let b = full.block_at(x, y, z);
+                b != block::AIR && !flower(b) && b != block::GRASS && b != block::DIRT
+            });
+            if thing && full.ground(x, z) == Some(Ground::Land) {
+                let key = if full.shape.on_isle(x, z) {
+                    "bloom"
+                } else if -z >= x.abs() {
+                    "make"
+                } else if x >= z.abs() {
+                    "tend"
+                } else if z >= x.abs() {
+                    "tech"
+                } else {
+                    "brave"
+                };
+                *dressed.entry(key).or_default() += 1;
+            }
+        }
+    }
+    for key in ["make", "tend", "tech", "brave", "bloom"] {
+        assert!(dressed.get(key).copied().unwrap_or(0) >= 30, "{key} is bare: {dressed:?}");
+    }
+}
+
+/// A top-down map of the island, every trial open, for looking at the shape
+/// without a GPU: one line per column, `x z y block r g b` (the highest block
+/// the layout writes there), then the signs and doorways.
+/// Run: ISLAND_MAP_OUT=<file> cargo test --lib -- --ignored island_map_dump
+#[test]
+#[ignore = "writes a map file for a person to look at"]
+fn island_map_dump() {
+    let Ok(path) = std::env::var("ISLAND_MAP_OUT") else { return };
+    let reg = crate::block::BlockRegistry::new();
+    let mut out = String::new();
+    for (name, island) in [("all", layout(&all_open())), ("fresh", layout_for(&TrialBests::default()))] {
+        let b = island.shape.bounds();
+        out.push_str(&format!("map {name} {} {} {} {} rows {} bloom {}\n", b.min_x, b.max_x, b.min_z, b.max_z, island.shape.rows, island.shape.bloom_rows));
+        for z in b.min_z..=b.max_z {
+            for x in b.min_x..=b.max_x {
+                let top = (MIN_Y..=MAX_Y).rev().find(|y| {
+                    let id = island.block_at(x, *y, z);
+                    id != KEEP && id != block::AIR
+                });
+                if let Some(y) = top {
+                    let id = island.block_at(x, y, z);
+                    let c = reg.get(id).color;
+                    out.push_str(&format!("c {x} {z} {y} {} {:.3} {:.3} {:.3}\n", reg.get(id).name, c[0], c[1], c[2]));
+                }
+            }
+        }
+        for s in &island.signs {
+            out.push_str(&format!("s {} {} {:?}\n", s.pos[0], s.pos[2], s.text.replace('\n', " / ")));
+        }
+        for d in &island.doorways {
+            out.push_str(&format!("d {} {} {} {}\n", d.token, d.return_pos[0], d.return_pos[2], d.return_yaw));
+        }
+    }
+    std::fs::write(path, out).unwrap();
 }
