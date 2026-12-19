@@ -24859,7 +24859,11 @@ impl super::GameState {
                 // A Challenge that clears or fills the inventory goes to its
                 // own arena (the Trials menu path), never the current world.
                 let stays = match crate::scenario::named_builtin_def(&name) {
-                    Some(def) => self.launch_scenario_from_world(def),
+                    Some(def) => {
+                        // "Play again" remembers the J board's launches too.
+                        crate::graphics_settings::set_last_trial(&name);
+                        self.launch_scenario_from_world(def)
+                    }
                     None => true,
                 };
                 if stays {
