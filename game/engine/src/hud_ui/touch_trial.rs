@@ -112,11 +112,9 @@ mod tests {
         );
         assert!(!text.contains('\u{279C}'));
         run.on_event(ChallengeEvent::CraftItem { item: None });
+        let place_line = tasks.lines[2].clone();
         for count in 0..6 {
-            assert_eq!(
-                status(&run).unwrap(),
-                format!("{count}/6 · Place 6 blocks to build a shelter")
-            );
+            assert_eq!(status(&run).unwrap(), format!("{count}/6 · {place_line}"));
             run.on_event(ChallengeEvent::PlaceBlock {
                 block: Some(crate::block::DIRT),
             });
