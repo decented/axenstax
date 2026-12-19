@@ -60,11 +60,16 @@ pub(crate) fn status(run: &ScenarioState) -> Option<String> {
 /// Draw a measured, non-interactive badge. Use the same safe rectangle as
 /// the other touch hints, including when Android already cropped the window.
 pub(crate) fn draw(ctx: &egui::Context, viewport: &ViewportRect, label: String) -> egui::Rect {
+    draw_accent(ctx, viewport, label, brand::LANTERN)
+}
+
+/// [`draw`] on the gallery's card, with the trial's shelf colour down its leading edge.
+pub(crate) fn draw_accent(ctx: &egui::Context, viewport: &ViewportRect, label: String, accent: egui::Color32) -> egui::Rect {
     let (anchor, width) = super::touch_hint(ctx, super::ViewportPts::usable(ctx, viewport));
     let painter = ctx.layer_painter(egui::LayerId::background());
     let mut job = egui::text::LayoutJob::single_section(
         label,
-        egui::TextFormat::simple(egui::FontId::proportional(15.0), brand::LANTERN),
+        egui::TextFormat::simple(egui::FontId::proportional(15.0), brand::STONE),
     );
     job.wrap = egui::text::TextWrapping {
         max_width: width,
@@ -73,10 +78,13 @@ pub(crate) fn draw(ctx: &egui::Context, viewport: &ViewportRect, label: String) 
         overflow_character: Some('…'),
     };
     let text = painter.layout_job(job);
-    let pos = anchor + egui::vec2(-0.5 * text.size().x, 5.0);
+    let stripe = super::trial_top::STRIPE_W;
+    let pos = anchor + egui::vec2(-0.5 * text.size().x + 0.5 * stripe, 5.0);
     let rect = egui::Rect::from_min_size(pos, text.size()).expand2(egui::vec2(9.0, 5.0));
-    painter.rect_filled(rect, 6.0, brand::SURFACE);
-    painter.galley(pos, text, brand::LANTERN);
+    let rect = egui::Rect::from_min_max(rect.min - egui::vec2(stripe, 0.0), rect.max);
+    super::trial_top::paint_panel(&painter, rect, accent);
+    painter.galley(pos, text, brand::STONE);
+    super::trial_top::note(ctx, viewport, rect);
     rect
 }
 
