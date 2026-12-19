@@ -592,7 +592,12 @@ touches these files. Do them in this order.
 ### (1) The JSON file — REQUIRED
 **File:** `game/engine/assets/scenarios/explorer-<token>.json`
 Author the full `ScenarioDef` per §1. Set `card_art` (the gallery card's diorama:
-3-8 blocks that tell the trial at a glance). **Failure mode if skipped/wrong:** the
+3-8 blocks that tell the trial at a glance; the island's doorway builds it).
+Then add the card's picture to `game/engine/assets/trials/card_scenes.json` under
+the token: its blocks, its subject and any animal (`"mob"`), item (`"item"`) or
+mark it needs (Spec 05 "Card pictures"). `trials_diorama::scenes::tests` fails,
+naming the token, until the scene is there, resolves and shows its subject large
+enough. **Failure mode if skipped/wrong:** the
 file doesn't exist → step (2)'s `include_bytes!` is a **compile error**
 (missing file). If the JSON is malformed or missing a required field, every
 test that parses bundled defs panics with a clear serde error naming the file.

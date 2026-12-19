@@ -3514,6 +3514,29 @@ it. Race ghost actions stay with the race details. Headless tests in
 `trials_gallery_ui/layout_tests.rs` exercise touch, keyboard, safe areas,
 locked hints and the island doorway using disposable progress.
 
+#### Card pictures
+
+Every card's picture is a small scene drawn from the world's own tiles: the
+same Cider Hill textures the player sees outside. The scene for each trial
+(the 48 challenges and the three races) lives in
+`assets/trials/card_scenes.json`, keyed by token: up to eight blocks, each
+with an optional facing (`"south"`) and `"open"` state, and up to ten
+extras (`trials_diorama::scenes`). An extra is an animal or person drawn
+from its own model (`"mob"`, or `"mannequin"` for the painted-skin figure),
+an item's inventory picture (`"item"`, turned, mirrored and given a small
+shadow as asked) or a drawn mark (`glow`, `sparks`, `line`, `bobber`,
+`flag`, `speed`, `motion`, `ripple`, `fall`, `eyes`, `book`, `awning`,
+`stripe`). Shaped blocks (fences, doors, slabs, levers, gates) draw their
+real boxes, fences join their neighbours and a door stands two high. The
+scene names its subject, and tests hold that every subject is drawn and
+large enough to read on a 200 x 104 card, that the picture keeps a six-pixel
+margin and that every animal or tool trial shows its animal or tool. A
+trial with no scene falls back to its scenario's `card_art`; the island's
+doorway dioramas still build from `card_art`.
+
+A card never draws grey boxes: until the block pictures are uploaded
+`trials_diorama_ui::paint_diorama` draws nothing and returns false.
+
 ### 8b.2 Objectives
 
 `Action { event, count }`, `Sequence { steps }` (ordered), `Checklist { items }`

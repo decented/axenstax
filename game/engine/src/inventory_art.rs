@@ -91,12 +91,19 @@ fn id() -> egui::Id {
 }
 
 pub(crate) fn paint(painter: &Painter, rect: Rect, key: u32) -> bool {
-    let Some(tile) = tile(key) else { return false };
-    let Some(pages) = painter.ctx().data(|d| d.get_temp::<Pages>(id())) else {
-        return false;
-    };
+    let Some((texture, uv)) = tile_image(painter.ctx(), key) else { return false };
+    painter.image(texture, rect, uv, Color32::WHITE);
+    true
+}
+
+/// The uploaded page holding `key`'s picture and the picture's uv rect on it,
+/// for a painter that draws it in its own shape (a Trials card turns it).
+/// `None` before the pages are uploaded or for a key with no picture.
+pub(crate) fn tile_image(ctx: &egui::Context, key: u32) -> Option<(TextureId, Rect)> {
+    let tile = tile(key)?;
+    let pages = ctx.data(|d| d.get_temp::<Pages>(id()))?;
     let per_page = index::ACROSS * index::ACROSS;
-    let page = &pages[(tile / per_page) as usize];
+    let page = pages.get((tile / per_page) as usize)?;
     let col = tile % index::ACROSS;
     let row = (tile % per_page) / index::ACROSS;
     let uv = |inset| {
@@ -105,13 +112,7 @@ pub(crate) fn paint(painter: &Painter, rect: Rect, key: u32) -> bool {
             (row * index::CELL + inset) as f32 / page.size.y,
         )
     };
-    painter.image(
-        page.texture,
-        rect,
-        Rect::from_min_max(uv(4), uv(index::CELL - 4)),
-        Color32::WHITE,
-    );
-    true
+    Some((page.texture, Rect::from_min_max(uv(4), uv(index::CELL - 4))))
 }
 
 pub(crate) fn upload(

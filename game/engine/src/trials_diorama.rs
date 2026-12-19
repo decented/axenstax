@@ -6,6 +6,15 @@
 //!
 //! The view: x grows to the lower right, z to the lower left, y is up. A cube
 //! shows its top, its +z face (left on screen) and its +x face (right).
+//!
+//! Over the blocks a card may carry an illustration layer (UI only, never
+//! built on the island): figures (`figure`: an animal drawn from its own
+//! model), the game's item pictures and a few drawn marks (`extras`). Each
+//! trial's whole picture is authored in `scenes`.
+
+pub mod extras;
+pub mod figure;
+pub mod scenes;
 
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +56,15 @@ pub enum Shape {
     /// The Wind Turbine: its whole front-on picture (`side`, mast, foot and
     /// rotor; `turbine_art::item_sprite`), standing in its cell, the rotor above.
     Turbine,
+    /// A shaped block (a fence post, a gate, a door, a lever, a slab...) drawn
+    /// as the boxes the world draws it with (`block_shape::render_cuboids`).
+    Boxes { shape: crate::block_shape::BlockShape, meta: u8 },
+    /// An animal or person standing in the scene (`figure`).
+    Figure(figure::Figure),
+    /// An item's inventory picture (`extras::ItemArt`).
+    Item(extras::ItemArt),
+    /// A small drawn mark (`extras::Mark`).
+    Mark(extras::Mark),
 }
 
 /// A diorama block resolved to what the painter needs.
@@ -58,10 +76,11 @@ pub struct Cube {
     pub shape: Shape,
 }
 
-/// Face shading: top full, left (+z) 80%, right (+x) 62%.
+/// Face shading: top full, left (+z) 86%, right (+x) 74%. Light enough that
+/// the Cider Hill tiles keep their colour on every face.
 pub const SHADE_TOP: u8 = 255;
-pub const SHADE_LEFT: u8 = 204;
-pub const SHADE_RIGHT: u8 = 158;
+pub const SHADE_LEFT: u8 = 220;
+pub const SHADE_RIGHT: u8 = 188;
 
 /// Cube height against its half-width (the top diamond is `1.0` tall, `2.0` wide).
 pub const CUBE_H: f32 = 1.0;
@@ -72,10 +91,31 @@ pub fn project(x: f32, y: f32, z: f32) -> [f32; 2] {
     [x - z, (x + z) * 0.5 - y * CUBE_H]
 }
 
-/// Back-to-front painter's order: far cells first, then lower before higher.
+/// A block's or extra's paint-order key, in sixteenths: its centre's nearness
+/// to the viewer (`x + y + z`), then its height, then x. For whole blocks this
+/// is the old cell order (far cells first, lower before higher).
+pub fn depth_key(c: &Cube) -> (i32, i32, i32) {
+    let cell = |p: [i32; 3]| ((p[0] + p[1] + p[2]) * 16 + 24, p[1] * 16 + 8, p[0] * 16 + 8);
+    let point = |a: [i16; 3], order: i16| {
+        let [x, y, z] = a.map(i32::from);
+        (x + y + z + i32::from(order), y, x)
+    };
+    match c.shape {
+        // A figure stands on its foot: count from the middle of its body.
+        Shape::Figure(f) => {
+            let (d, y, x) = point(f.at, f.order);
+            (d + 8, y, x)
+        }
+        Shape::Item(i) => point(i.at, i.order),
+        Shape::Mark(m) => point(m.at, m.order),
+        _ => cell(c.pos),
+    }
+}
+
+/// Back-to-front painter's order: far first, then lower before higher.
 /// Cubes with equal depth never overlap on screen, so ties are harmless.
 pub fn sort_back_to_front(cubes: &mut [Cube]) {
-    cubes.sort_by_key(|c| (c.pos[0] + c.pos[1] + c.pos[2], c.pos[1], c.pos[0]));
+    cubes.sort_by_key(depth_key);
 }
 
 /// Width of a sprite on screen, in the same unit scale.
@@ -88,10 +128,45 @@ pub const FLAT_LIFT: f32 = 0.04;
 /// about 1.6 blocks tall, its rotor above the cell (`turbine_shape`).
 pub const TURBINE_SPRITE: f32 = 1.7;
 
-/// A block's screen bounds `[min_x, min_y, max_x, max_y]` (unit scale).
+/// A block's screen bounds `[min_x, min_y, max_x, max_y]` (unit scale), or
+/// `None` for a soft mark that may spill past the picture's edge (a glow).
+pub fn element_bounds(c: &Cube) -> Option<[f32; 4]> {
+    match c.shape {
+        Shape::Figure(f) => Some(figure::bounds(&f)),
+        Shape::Item(i) => Some(extras::item_bounds(&i)),
+        Shape::Mark(m) => extras::mark_bounds(&m),
+        _ => Some(cube_bounds(c)),
+    }
+}
+
+/// A block's screen bounds `[min_x, min_y, max_x, max_y]` (unit scale). A
+/// shaped block counts its whole cell; extras count their own reach.
 pub fn cube_bounds(c: &Cube) -> [f32; 4] {
     let (x, y, z) = (c.pos[0] as f32, c.pos[1] as f32, c.pos[2] as f32);
     match c.shape {
+        Shape::Figure(_) | Shape::Item(_) | Shape::Mark(_) => {
+            element_bounds(c).unwrap_or_else(|| {
+                let p = project(x + 0.5, y + 0.5, z + 0.5);
+                [p[0], p[1], p[0], p[1]]
+            })
+        }
+        // A shaped block reaches only as far as its own boxes (a slab is half
+        // a cube high, a plate hardly anything).
+        Shape::Boxes { shape, meta } => {
+            let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+            for aabb in crate::block_shape::render_cuboids(shape, meta) {
+                for face in box_faces(c.pos, aabb.min, aabb.max) {
+                    for p in face {
+                        b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+                    }
+                }
+            }
+            if b[0] > b[2] {
+                let p = project(x + 0.5, y, z + 0.5);
+                return [p[0], p[1], p[0], p[1]];
+            }
+            b
+        }
         Shape::Cube | Shape::Fluid => [
             x - z - 1.0,
             (x + z) * 0.5 - (y + 1.0) * CUBE_H,
@@ -117,7 +192,7 @@ pub fn cube_bounds(c: &Cube) -> [f32; 4] {
 
 /// The union of every block's screen bounds, or `None` for an empty diorama.
 pub fn scene_bounds(cubes: &[Cube]) -> Option<[f32; 4]> {
-    cubes.iter().map(cube_bounds).reduce(|a, b| {
+    cubes.iter().filter_map(element_bounds).reduce(|a, b| {
         [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
     })
 }
@@ -143,6 +218,20 @@ pub fn fit(bounds: [f32; 4], centre: [f32; 2], avail: [f32; 2], margin: f32, max
     Fit { scale, origin: [centre[0] - cx * scale, centre[1] - cy * scale] }
 }
 
+/// The clear border, in pixels, every picture keeps round its scene.
+pub const MARGIN_PX: f32 = 6.0;
+
+/// Fit a whole scene into the box at `min` of `size` pixels: centred, at
+/// least [`MARGIN_PX`] clear on every side, and never scaled past
+/// `max_scale_per_height` of the box's height per unit. `None` for an empty
+/// scene.
+pub fn fit_scene(cubes: &[Cube], min: [f32; 2], size: [f32; 2], max_scale_per_height: f32) -> Option<Fit> {
+    let bounds = scene_bounds(cubes)?;
+    let margin = (MARGIN_PX / size[0].min(size[1]).max(1.0)).max(0.05);
+    let centre = [min[0] + size[0] * 0.5, min[1] + size[1] * 0.5];
+    Some(fit(bounds, centre, size, margin, size[1] * max_scale_per_height))
+}
+
 impl Fit {
     /// A unit-scale point on screen.
     pub fn at(&self, p: [f32; 2]) -> [f32; 2] {
@@ -154,28 +243,37 @@ impl Fit {
 /// screen space, with the texture corner (u, v) each one takes. Order: top,
 /// left (+z), right (+x). Each face is `[(x, y, u, v); 4]`, wound the same way.
 pub fn cube_faces(pos: [i32; 3]) -> [[[f32; 4]; 4]; 3] {
+    box_faces(pos, [0.0; 3], [1.0; 3])
+}
+
+/// The visible faces of the box `min..max` (block-local, `[0, 1]` each way)
+/// in the cell at `pos`, as [`cube_faces`]. Each face shows the window of the
+/// tile under it, as the world's mesher textures a shaped block's boxes (a
+/// fence post shows the middle strip of the plank tile).
+pub fn box_faces(pos: [i32; 3], min: [f32; 3], max: [f32; 3]) -> [[[f32; 4]; 4]; 3] {
     let (x, y, z) = (pos[0] as f32, pos[1] as f32, pos[2] as f32);
-    let p = |px: f32, py: f32, pz: f32, u: f32, v: f32| {
-        let s = project(px, py, pz);
+    let p = |lx: f32, ly: f32, lz: f32, u: f32, v: f32| {
+        let s = project(x + lx, y + ly, z + lz);
         [s[0], s[1], u, v]
     };
+    let ([x0, y0, z0], [x1, y1, z1]) = (min, max);
     let top = [
-        p(x, y + 1.0, z, 0.0, 0.0),
-        p(x + 1.0, y + 1.0, z, 1.0, 0.0),
-        p(x + 1.0, y + 1.0, z + 1.0, 1.0, 1.0),
-        p(x, y + 1.0, z + 1.0, 0.0, 1.0),
+        p(x0, y1, z0, x0, z0),
+        p(x1, y1, z0, x1, z0),
+        p(x1, y1, z1, x1, z1),
+        p(x0, y1, z1, x0, z1),
     ];
     let left = [
-        p(x, y + 1.0, z + 1.0, 0.0, 0.0),
-        p(x + 1.0, y + 1.0, z + 1.0, 1.0, 0.0),
-        p(x + 1.0, y, z + 1.0, 1.0, 1.0),
-        p(x, y, z + 1.0, 0.0, 1.0),
+        p(x0, y1, z1, x0, 1.0 - y1),
+        p(x1, y1, z1, x1, 1.0 - y1),
+        p(x1, y0, z1, x1, 1.0 - y0),
+        p(x0, y0, z1, x0, 1.0 - y0),
     ];
     let right = [
-        p(x + 1.0, y + 1.0, z + 1.0, 0.0, 0.0),
-        p(x + 1.0, y + 1.0, z, 1.0, 0.0),
-        p(x + 1.0, y, z, 1.0, 1.0),
-        p(x + 1.0, y, z + 1.0, 0.0, 1.0),
+        p(x1, y1, z1, 1.0 - z1, 1.0 - y1),
+        p(x1, y1, z0, 1.0 - z0, 1.0 - y1),
+        p(x1, y0, z0, 1.0 - z0, 1.0 - y0),
+        p(x1, y0, z1, 1.0 - z1, 1.0 - y0),
     ];
     [top, left, right]
 }
