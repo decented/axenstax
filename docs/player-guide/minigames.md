@@ -59,9 +59,10 @@ You can also choose **Walk the island** and step into a doorway to read its
 card. Choose **Play** to start or step back out to keep exploring. Each
 shelf has its own part of the island: Make to the north, Tend to the east,
 Tech to the south and Brave to the west, each with a path from the middle
-to the shore. Races are on the running track round the middle. The Bloom
-Trials are on a little island of their own, across a bridge at the end of
-the Make path. You can see it from where you arrive.
+to the beach and doorways built in its own way. Races are on the running
+track round the middle. The Bloom Trials are on a little island of their
+own, round a garden, across a bridge at the end of the Make path. You can
+see it from where you arrive.
 
 When you finish a Trial, its card gives you a choice. **Next** starts the
 next Trial you have not done yet, and the card tells you if you have just
