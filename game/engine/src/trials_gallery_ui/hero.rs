@@ -16,7 +16,7 @@ pub(crate) fn draw_hero(
     lobby: bool,
 ) -> HeroResult {
     let compact = ui.available_height() < 540.0
-        || ui.available_width() < 480.0
+        || ui.available_width() < DESK_MIN_W
         || crate::touch_input::is_touch_device();
     let mut out = HeroResult::default();
     // The last card's scroll offset and a held finger cannot belong to a new card.
@@ -113,6 +113,11 @@ pub(crate) fn draw_hero(
 }
 
 const PLAY_HEIGHT: f32 = 48.0;
+/// The narrowest card that gets the desktop's one-row footer: Play, How it
+/// works and a race's two ghost links take about 620 points. A narrower window
+/// (a desktop browser) gets the compact card, whose ghost links wrap above its
+/// Play (review 2, N9).
+const DESK_MIN_W: f32 = 640.0;
 /// The desktop card's widest content, centred on a wide screen.
 const DESK_MAX_W: f32 = 920.0;
 /// Above this width the picture and the words sit side by side.

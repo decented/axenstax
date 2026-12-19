@@ -540,6 +540,26 @@ fn a_desktop_card_shows_picture_title_premise_and_play_without_scrolling() {
     }
 }
 
+/// A race's card in a narrow desktop window (a browser 480 to 640 points
+/// wide): Play, How it works and both ghost links are whole, never clipped off
+/// the footer's row (review 2, N9).
+#[test]
+fn a_narrow_desktop_window_keeps_a_races_ghost_links_whole() {
+    for w in [500.0, 560.0, 620.0, 700.0, 1280.0] {
+        let mut rig = every(desktop(w, 800.0), false);
+        // A best, so both ghost links show.
+        for card in rig.gallery.built.as_mut().unwrap().iter_mut().flat_map(|r| &mut r.cards) {
+            if card.race_id == Some("sprint") {
+                card.best_ticks = Some(1200);
+            }
+        }
+        rig.show("race:sprint");
+        for label in ["Play", "How it works", "Export ghost", "Import ghost"] {
+            rig.rect(label);
+        }
+    }
+}
+
 #[test]
 fn the_wide_desktop_card_is_two_columns_no_wider_than_920() {
     let mut rig = every(desktop(1920.0, 1080.0), false);
