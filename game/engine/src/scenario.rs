@@ -261,7 +261,10 @@ pub enum ChallengeEvent {
     /// arrival, never every tick while it stays, and only while the running
     /// trial has an open `StandOn` leaf (`scenario::stand_on`), so normal play
     /// pays nothing. The filter must name a block (`trials_lint`).
-    StandOn { block: Option<crate::block::BlockId> },
+    /// `mounted` (a riding trial): the arriving seat itself must be riding
+    /// that kind of mount at the moment it arrives; `None` (on foot or
+    /// riding, either counts). A fired event carries the seat's mount.
+    StandOn { block: Option<crate::block::BlockId>, mounted: Option<Mount> },
     /// A local seat's grappling hook took: its rope went from none to some on
     /// a fire. A missed shot fires nothing.
     GrappleHook,
@@ -318,6 +321,33 @@ pub enum TurningSource {
     Windmill,
 }
 
+/// What a seat is riding, for [`ChallengeEvent::StandOn`]'s `mounted` filter:
+/// a riding trial counts an arrival only from the seat that rode there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mount {
+    /// A rideable animal: a horse, donkey, mule or Nostrich.
+    Steed,
+    /// A cart.
+    Cart,
+    /// A blimp.
+    Blimp,
+}
+
+impl Mount {
+    /// The kind of `mount`, an entity a seat is riding; `None` for an entity
+    /// that is none of these.
+    pub fn of(ecs: &hecs::World, mount: hecs::Entity) -> Option<Self> {
+        if ecs.get::<&crate::cart::CartData>(mount).is_ok() {
+            return Some(Mount::Cart);
+        }
+        match ecs.get::<&crate::entity::MobKind>(mount).ok()?.0 {
+            crate::mob::MobType::Blimp => Some(Mount::Blimp),
+            kind if crate::mob::is_rideable(kind) => Some(Mount::Steed),
+            _ => None,
+        }
+    }
+}
+
 /// The serialised shape of [`ChallengeEvent`] — serde's remote mirror, so a
 /// variant added to the real enum without being added here is a compile error.
 #[derive(Serialize, Deserialize)]
@@ -355,7 +385,11 @@ enum ChallengeEventWire {
     ClaimCommons,
     PlanBuilt,
     WorksOutput { kind: WorksMachine },
-    StandOn { block: Option<crate::block::BlockId> },
+    StandOn {
+        block: Option<crate::block::BlockId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mounted: Option<Mount>,
+    },
     GrappleHook,
     FoundPlace,
     PlaceCamp,
@@ -397,7 +431,9 @@ impl ChallengeEvent {
             (SourceTurned { kind: a }, SourceTurned { kind: b }) => a == b,
             (WorksOutput { kind: a }, WorksOutput { kind: b }) => a == b,
             (CraftItem { item: pat }, CraftItem { item: got }) => pat.is_none() || pat == got,
-            (StandOn { block: pat }, StandOn { block: got }) => pat.is_none() || pat == got,
+            (StandOn { block: pat, mounted: on }, StandOn { block: got, mounted: riding }) => {
+                (pat.is_none() || pat == got) && (on.is_none() || on == riding)
+            }
             (CookAtCampfire, CookAtCampfire)
             | (TameMob, TameMob)
             | (VendorSale, VendorSale)
@@ -1411,7 +1447,8 @@ pub fn event_task_label(event: &ChallengeEvent, count: u32) -> String {
             }
             WorksMachine::Bloomery => "Let the Bloomery make an iron ingot".to_string(),
         },
-        ChallengeEvent::StandOn { .. } => "Get to the marked spot".to_string(),
+        ChallengeEvent::StandOn { mounted: None, .. } => "Get to the marked spot".to_string(),
+        ChallengeEvent::StandOn { mounted: Some(_), .. } => "Ride to the marked spot".to_string(),
         ChallengeEvent::GrappleHook => {
             if n == 1 { "Throw your hook and make it catch".to_string() } else { format!("Make your hook catch {n} times") }
         }

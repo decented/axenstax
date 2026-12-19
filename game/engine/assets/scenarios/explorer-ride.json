@@ -15,7 +15,7 @@
     "Sequence": {
       "steps": [
         { "Action": { "event": "RideEntity", "count": 1 } },
-        { "Action": { "event": { "StandOn": { "block": 73 } }, "count": 1 } }
+        { "Action": { "event": { "StandOn": { "block": 73, "mounted": "Steed" } }, "count": 1 } }
       ]
     }
   },
