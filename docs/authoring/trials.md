@@ -119,12 +119,12 @@ returns a parse error. Fields with a default are optional.
   // exception among Challenges).
   // "scoring": "None",
 
-  // OPTIONAL (default: null). A fixed world seed for a fair repeatable map.
-  // Setting one selects the LEGACY world generator, so the trial shows the old
-  // terrain (Scavenger and the races do this on purpose). Explorer Challenges
-  // with an `arena` leave it out and name their ground with `world_type`
-  // instead (below): the arena is placed relative to wherever the player
-  // spawns, and it cannot clear or level what is there.
+  // OPTIONAL (default: null). A fixed world seed for a fair repeatable map, on
+  // the CURRENT world generator (every new world's). The player spawns where
+  // that seed's spawn search puts them, so the same seed is the same spot every
+  // time. A dressed arena (see "Dressed arenas" below) pins one; so do
+  // Scavenger, Dig Dash and Satori Rush (and each race, in `trials::CATALOG`).
+  // "arena_seed": 1214218450,
 
   // OPTIONAL (default: false). Hides "Switch to Creative" in the pause menu
   // during the run. Explorer Challenges leave this unset/false.
@@ -137,10 +137,12 @@ returns a parse error. Fields with a default are optional.
   // see `provision_all_players`'s fair_start logic: only a Timed Challenge,
   // like Scavenger, wipes the inventory.
 
-  // GROUND RULE: a trial with an `arena` sets `"world_type": "flat"` (or a fixed
-  // `arena_seed`). The arena writes cells at offsets from the spawn cell and
-  // clears or levels nothing; on random terrain a campfire floated and
-  // brigands spawned in rock on four of five test worlds. The lint
+  // GROUND RULE: a trial with an `arena` names its ground. Either
+  // `"world_type": "flat"` (a plain floor: the lab, power, piston and machine
+  // trials, where scenery adds nothing), or a pinned `arena_seed` on a natural
+  // world AND an `arena.pad` (see "Dressed arenas" below) with every arena cell
+  // on the pad. On random terrain with no pad a campfire floated and brigands
+  // spawned in rock on four of five test worlds. The lint
   // `every_arena_trial_names_its_ground` fails a bundled trial that does not.
   // OPTIONAL (default: null each). Fresh-arena world shape, applied only when
   // the Trials board LAUNCHES a fresh world for this challenge (not when a
@@ -232,6 +234,25 @@ returns a parse error. Fields with a default are optional.
     "fills": [
       { "from": [6, -1, -12], "to": [13, -1, 11], "block": "stone" }
     ],
+
+    // OPTIONAL (default: null). DRESSED ARENAS: level ground inside real
+    // scenery. Laid FIRST, before fills, blocks and mobs. `from`/`to` are
+    // `[dx, dz]` corners (inclusive). The floor is the cell under the spawn's
+    // feet (dy -1): every footprint column gets `floor` there, `under` filling
+    // any gap below down to solid ground, and open air for `clear` cells above
+    // (higher where the ground stood higher, so nothing hangs over it). A ring
+    // `blend` cells wide is graded 1:1 to the land round it (a column d out is
+    // cut to floor+d or built to floor-d; a column with water on top is left
+    // as a shore). Tufts and flowers stay where the ground was already level,
+    // except where a mob stands. Every arena cell must be on the pad and below
+    // `clear` (lint). Caps: 4,096 columns, clear 2..48, blend 0..12.
+    "pad": { "from": [-3, -4], "to": [9, 5], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
+
+    // OPTIONAL (default: null). The start view: every seat faces this
+    // `[dx, dy, dz]` offset on the fresh launch (keep it within 32). Point it
+    // at the arena with the best scenery behind it. On touch, `touch_focus`
+    // (an authored block) still wins.
+    "look": [5, 0, 1],
 
     // OPTIONAL (default: []). Grey starts: the bloom level (0..1) the area
     // begins at, so a `Place` trial starts grey whatever the ground says.
@@ -713,6 +734,33 @@ cash, cashback, prize, prizes, sell, buy, lightning, wages, salary
 **Use instead:** "trade", "barter", "swap" (a Vendor trial is a fair barter,
 never a sale). "Trade your spare stone with the vendor" is fine; "Sell your
 spare stone to the vendor" is not.
+
+---
+
+## 7b. Dressed arenas: a trial in real scenery
+
+Outdoor trials (farming, fishing, riding, taming, fighting, the camp) stand on
+a natural world, not flat grass: a pinned `arena_seed` on the current
+generator, an `arena.pad` and an `arena.look`. Keep `"world_type": "flat"`
+where scenery adds nothing or gets in the way (the lab, power, piston, mill
+and turbine trials, and anything built in Creative).
+
+1. Write the arena as usual, then a pad that covers every cell it writes with
+   a margin of 2 (always including the spawn, `[0, 0]`), and a `look` at the
+   arena's middle.
+2. Find a seed: `SCAN_SEEDS=400 SCAN_TRIALS=<token> cargo test --lib --
+   --ignored --nocapture arena_seed_scan` ranks seeds whose spawn is nearly
+   level, dry and clear of trees and buildings under the pad, with water,
+   trees or hills in a cone round the look and no cliff close in front.
+3. Prove it: `cargo test --lib dressed_arenas` builds every dressed arena on
+   its pinned seed with no GPU and checks the pad is level and open to the sky,
+   every arena block has a floor, every mob stands in air on solid ground, and
+   the start view is not bare or all sea.
+4. Look at it: `TRIAL_SHOTS=<token> cargo test --lib -- --ignored
+   --test-threads=1 --nocapture game_harness_trial_start_views` launches the
+   trial through the real Play and saves its first view (it also checks the
+   real launch built where the proof did). If the view is empty or faces a
+   wall, change the seed or the `look`.
 
 ---
 

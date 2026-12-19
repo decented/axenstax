@@ -81,7 +81,7 @@ impl Rig {
         let mut water = WaterSystem::new();
         let mut lava = crate::lava::LavaSystem::new();
         if fresh_arena {
-            crate::arena_build::build_arena(&mut world, &mut water, &mut lava, &mut ecs, ORIGIN, &arena);
+            crate::arena_build::build_arena(&mut world, &mut water, &mut lava, &mut ecs, &crate::block::BlockRegistry::new(), ORIGIN, &arena);
         }
         let mut bloom = BloomField::new();
         let mut scn = ScenarioState::new(def.clone());

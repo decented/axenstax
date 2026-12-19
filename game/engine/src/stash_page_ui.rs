@@ -496,9 +496,9 @@ mod tests {
     #[test]
     fn both_official_games_are_cards_with_a_line_and_a_picture() {
         let all = games();
-        assert_eq!(all.len(), 2, "Hash Dash and Satori Rush");
+        assert_eq!(all.len(), 2, "Dig Dash and Satori Rush");
         let names: Vec<&str> = all.iter().map(|g| g.def.display_name.as_str()).collect();
-        assert_eq!(names, ["Hash Dash", "Satori Rush"]);
+        assert_eq!(names, ["Dig Dash", "Satori Rush"]);
         for g in &all {
             assert!(!g.line.is_empty());
             assert_eq!(cubes(g.picture).len(), g.picture.len(), "{}: a picture block does not resolve", g.def.display_name);

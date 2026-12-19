@@ -14,6 +14,9 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod course_tests;
+
 /// One recorded instant of the runner: position + look direction. ~20 bytes; at
 /// 20 TPS a 60-second run is ~1200 frames ≈ 24 KB — cheap to store and share.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -115,6 +118,32 @@ pub struct TrialBests {
     /// clears the quiet "new" mark (`trials_unlock::is_new`).
     #[serde(default)]
     pub cards_opened: std::collections::BTreeSet<String>,
+    /// The race course `bests` and `rivals` were run on ([`RACE_COURSE`]). A
+    /// store written before courses were tracked reads as course 1.
+    #[serde(default = "RaceCourse::legacy")]
+    pub race_course: RaceCourse,
+}
+
+/// The course a store's race records belong to. A new store is on the current
+/// course; one with no field is on course 1 (the legacy map).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RaceCourse(pub u32);
+
+impl RaceCourse {
+    fn legacy() -> Self {
+        RaceCourse(1)
+    }
+
+    fn is_current(self) -> bool {
+        self.0 == RACE_COURSE
+    }
+}
+
+impl Default for RaceCourse {
+    fn default() -> Self {
+        RaceCourse(RACE_COURSE)
+    }
 }
 
 impl TrialBests {
@@ -184,7 +213,9 @@ impl TrialBests {
     /// Fold in another store's progress — everything except the rival ghosts
     /// (`merge` adds those). Sets union; a race keeps the faster best.
     pub fn absorb_progress(&mut self, other: &TrialBests) {
-        for (id, incoming) in &other.bests {
+        // Race records from another course are never compared with these.
+        let other_bests = if other.race_course.is_current() { &other.bests } else { &Default::default() };
+        for (id, incoming) in other_bests {
             if self.bests.get(id).is_none_or(|mine| incoming.ticks < mine.ticks) {
                 self.bests.insert(id.clone(), incoming.clone());
             }
@@ -206,7 +237,23 @@ impl TrialBests {
     /// Parse a store; tolerant — malformed/empty JSON → empty (never panics), so
     /// a corrupt file just means "no bests yet", not a crash.
     pub fn from_json(json: &str) -> Self {
-        serde_json::from_str(json).unwrap_or_default()
+        let mut store: Self = serde_json::from_str(json).unwrap_or_default();
+        store.drop_old_courses();
+        store
+    }
+
+    /// Drop race bests and rival ghosts run on an older course ([`RACE_COURSE`]):
+    /// the races moved, so an old time or ghost would be a wrong comparison.
+    /// Challenge progress is untouched. Returns `true` if anything went.
+    pub fn drop_old_courses(&mut self) -> bool {
+        if self.race_course.is_current() {
+            return false;
+        }
+        let had = !self.bests.is_empty() || !self.rivals.is_empty();
+        self.bests.clear();
+        self.rivals.clear();
+        self.race_course = RaceCourse::default();
+        had
     }
 
     /// Fold another store into this one, keeping the better of each record.
@@ -226,6 +273,9 @@ impl TrialBests {
     /// Pure: no I/O, so the caller decides when to `save()`.
     pub fn merge(&mut self, other: &TrialBests) {
         self.absorb_progress(other);
+        if !other.race_course.is_current() {
+            return;
+        }
         for (id, incoming) in &other.rivals {
             let take = match self.rivals.get(id) {
                 Some(mine) => incoming.ticks < mine.ticks,
@@ -239,7 +289,9 @@ impl TrialBests {
 }
 
 /// Version written into (and accepted from) `.axeghost` share files.
-pub const GHOST_FILE_VERSION: u32 = 1;
+/// Version 2 is the first on the current race courses ([`RACE_COURSE`] 2); a
+/// version 1 file ran the legacy map and is refused.
+pub const GHOST_FILE_VERSION: u32 = 2;
 /// File extension for shared ghosts (native save dialog filter + web filename).
 pub const GHOST_FILE_EXT: &str = "axeghost";
 
@@ -286,6 +338,9 @@ impl GhostShareFile {
                 "This ghost file is from a newer version of the game — update to race it."
                     .to_string(),
             );
+        }
+        if f.version < GHOST_FILE_VERSION {
+            return Err("This ghost ran the old course, so it can't race the new one.".to_string());
         }
         if f.ghost.frames.is_empty() {
             return Err("This ghost file has no run in it.".to_string());
@@ -372,10 +427,12 @@ pub fn reached(pos: [f32; 3], finish: [f32; 3], radius: f32) -> bool {
     dx * dx + dz * dz <= radius * radius
 }
 
-/// A bundled ⚡ Race trial. The course is `start_xz → finish_xz`; Y snaps to the
-/// surface at launch, so the markers + teleport land on the ground in any world
-/// (feels best in a flat / Blank-Canvas world). Phase 1 launch set; expand the
-/// `CATALOG` freely — adding a row is a whole new trial.
+/// A bundled ⚡ Race trial. The course is `start_xz → finish_xz`, offsets from
+/// the world's spawn column ([`course_cells`]); Y snaps to the surface at
+/// launch, so the markers + teleport land on the ground in any world. From the
+/// Trials board a race runs on its own pinned `seed` on the current generator
+/// (course [`RACE_COURSE`]). Expand the `CATALOG` freely — adding a row is a
+/// whole new trial.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrialDef {
     pub id: &'static str,
@@ -387,6 +444,29 @@ pub struct TrialDef {
     pub start_xz: [i32; 2],
     pub finish_xz: [i32; 2],
     pub finish_radius: f32,
+    /// The world seed of the race's arena (current generator), picked so the
+    /// start, the line and the finish are dry, open land.
+    pub seed: u32,
+}
+
+/// Which courses the stored bests and ghosts were run on. Course 1 was the
+/// legacy-generator map every race shared (seed `0x5ACE5ACE`, laid from the
+/// origin); course 2 is each race's own seed on the current generator, laid
+/// from the spawn column. A store from an older course has its race bests and
+/// rival ghosts dropped on load (`TrialBests::from_json`), so a time or a
+/// ghost is never compared against a different course. Bump it whenever a
+/// race's seed or offsets change.
+pub const RACE_COURSE: u32 = 2;
+
+/// The race's start and finish columns, `[sx, sz, fx, fz]`, from the world's
+/// spawn column `anchor`.
+pub fn course_cells(def: &TrialDef, anchor: (i32, i32)) -> [i32; 4] {
+    [
+        anchor.0 + def.start_xz[0],
+        anchor.1 + def.start_xz[1],
+        anchor.0 + def.finish_xz[0],
+        anchor.1 + def.finish_xz[1],
+    ]
 }
 
 /// The bundled Race trials — an escalating roster, all surface-snapped so they
@@ -409,6 +489,7 @@ pub const CATALOG: &[TrialDef] = &[
         start_xz: [0, 0],
         finish_xz: [0, 60],
         finish_radius: 2.5,
+        seed: 3_668_317_961,
     },
     TrialDef {
         id: "cross-country",
@@ -424,6 +505,7 @@ pub const CATALOG: &[TrialDef] = &[
         start_xz: [0, 0],
         finish_xz: [200, 100],
         finish_radius: 3.5,
+        seed: 4_055_611_282,
     },
     TrialDef {
         id: "marathon",
@@ -438,6 +520,7 @@ pub const CATALOG: &[TrialDef] = &[
         start_xz: [0, 0],
         finish_xz: [700, 700],
         finish_radius: 5.0,
+        seed: 774_552_304,
     },
 ];
 
@@ -621,7 +704,7 @@ pub fn race_scenario_def(def: &TrialDef) -> crate::scenario::ScenarioDef {
         kit: Vec::new(),
         objective: crate::scenario::Objective::FreeRoam,
         scoring: crate::scenario::Scoring::None,
-        arena_seed: Some(0x5A_CE_5A_CE),
+        arena_seed: Some(def.seed),
         tuning: crate::scenario::ScenarioTuning::default(),
         lock_creative: false,
         arena_mode: crate::scenario::ArenaMode::Reuse,

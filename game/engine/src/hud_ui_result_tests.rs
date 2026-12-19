@@ -341,7 +341,7 @@ fn an_experience_result_has_only_the_menu_route() {
         assert!(s.visible("Back to Trials").is_none() && s.visible("Try again").is_none());
         assert!(s.visible("Keep playing").is_none());
         s.shown("Time's up!");
-        s.shown("0 work done");
+        s.shown("You mined 0 blocks!");
         let back = s.button("Back to Menu");
         assert_eq!(s.tap(back), ScenarioEndAction::BackToMenu);
     }

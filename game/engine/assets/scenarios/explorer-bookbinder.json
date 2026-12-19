@@ -28,9 +28,12 @@
   },
   "game_mode": "survival",
   "time_lock": "day",
-  "world_type": "flat",
+  "world_type": "normal",
+  "arena_seed": 2550888425,
   "mobs_enabled": false,
   "arena": {
+    "pad": { "from": [-2, -2], "to": [4, 2], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
+    "look": [2, 1, 0],
     "blocks": [
       { "at": [2, -1, 0], "block": "crafting_table" }
     ]

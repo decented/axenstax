@@ -26,7 +26,7 @@ fn arena_world(token: &str) -> World {
     }
     let (mut water, mut lava, mut ecs) =
         (crate::water::WaterSystem::new(), crate::lava::LavaSystem::new(), hecs::World::new());
-    crate::arena_build::build_arena(&mut world, &mut water, &mut lava, &mut ecs, ORIGIN, &arena);
+    crate::arena_build::build_arena(&mut world, &mut water, &mut lava, &mut ecs, &crate::block::BlockRegistry::new(), ORIGIN, &arena);
     world
 }
 

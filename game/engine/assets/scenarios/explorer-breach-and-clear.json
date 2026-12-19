@@ -106,9 +106,12 @@
   },
   "game_mode": "survival",
   "time_lock": "day",
-  "world_type": "flat",
+  "world_type": "normal",
+  "arena_seed": 4041533866,
   "mobs_enabled": false,
   "arena": {
+    "pad": { "from": [-2, -9], "to": [9, 8], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
+    "look": [5, 1, -3],
     "blocks": [
       {
         "at": [

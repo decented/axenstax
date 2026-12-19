@@ -256,7 +256,7 @@ mod tests {
             assert!(together.iter().any(|t| t == want), "no {want:?} on Play together: {together:?}");
         }
         let more = names(LobbyPage::Stash);
-        for want in ["More to play", "AxeNStax Official", "Hash Dash", "Satori Rush"] {
+        for want in ["More to play", "AxeNStax Official", "Dig Dash", "Satori Rush"] {
             assert!(more.iter().any(|t| t == want), "no {want:?} on More to play: {more:?}");
         }
         // Look up a creator is web only.

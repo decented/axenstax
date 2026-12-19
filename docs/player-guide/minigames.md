@@ -1,6 +1,6 @@
 # Minigames
 
-Axe'n'Stax has two built-in **Experiences** — **Hash Dash** and **Satori Rush** —
+Axe'n'Stax has two built-in **Experiences** — **Dig Dash** and **Satori Rush** —
 run by the **Scenario** system. There are two ways to start one: type the
 `/scenario` command in the in-game chat (**T** or **/**), or press **Play** on the
 **AxeNStax Official** cards on the lobby's **More to play** page (which launches each
@@ -8,19 +8,21 @@ into its own fresh arena, even with no network). Below them, on the desktop and 
 This page is the quick **rules** reference — for a full *how to win* walkthrough,
 follow the tutorial links.
 
-## Hash Dash
+## Dig Dash
 
-> **Start:** `/scenario hash-dash`
+> **Start:** `/scenario dig-dash` (the old name `/scenario hash-dash` still works)
 
 A **3-minute** (3600-tick) mining sprint. You begin with an **empty inventory** —
 completely bare-handed, same as Satori Rush — so the winning strategy is to
-speed-craft your way up the tool tree inside the timer. Every block you break adds **"work"** to your
-score, and **harder blocks are worth far more** (pure deepslate and stone are the
-the highest scorers; leaves, sand and dirt are nearly worthless; bare-fist/instant breaks
-score nothing). Highest total work when the clock hits zero **wins**. Hash Dash is
-**transient** — it runs on your current world and does **not** overwrite your save.
+speed-craft your way up the tool tree inside the timer. Every block you mine
+counts **one**: a block counts when it comes out for you (the right tool, and
+not a block someone placed; a torch or a flower does not count). When the clock
+hits zero you see how many blocks you mined. Better tools dig faster, so you
+mine more. From **More to play** it runs in its own fresh world (the same map
+every time); `/scenario dig-dash` runs on your current world and does **not**
+overwrite your save. Dig Dash used to be called Hash Dash.
 
-→ **[How to Win Hash Dash](https://learn.axenstax.com/docs/journey/learn-journey/win-hash-dash.md)**
+→ **[How to Win Dig Dash](https://learn.axenstax.com/docs/journey/learn-journey/win-hash-dash.md)**
 
 ## Satori Rush
 
@@ -74,8 +76,11 @@ lamp or bringing a stripped place back to life in **[The Grey Quarry](grey-quarr
 Three small Trials need no gear and no fuss: **The Long Table** (lay a
 Feast Table and share bread with the villagers), **The Bookbinder** (bind a
 Book and make a Book and Quill; nothing has to be written) and **Common
-Ground** (set a Commons Stone and build on it). Each one starts on a flat,
-plain world so the ground is the same every time.
+Ground** (set a Commons Stone and build on it).
+Outdoor Trials start in real countryside, with trees, water and hills round
+a level patch of ground. Each one uses the same map every time, so the ground
+is the same on every try. Trials about machines and building start on a flat
+world.
 Some Trials end when you reach the **purple block**: bridge the lava to it in
 **The Floor Is Lava**, ride out to it in **Saddle Up**, or lay a railway that
 ends on it in **Rail Rider**. Two more ask you to get up high. In **Hook and
@@ -104,7 +109,9 @@ Bloomery** come after it: cobblestone from bare rock, then iron from a little
 furnace fed with coal. **Catch the Wind** shows where the wind is: under the
 trees a wind turbine stays still, and above the treetops it turns. Then run
 cable down to light the lamp.
-Look in the clock corner for timed races. In a world, **J** opens the
+Look in the clock corner for timed races. The races moved to new courses
+in real countryside, so best times and ghosts from the old courses were
+cleared, and a ghost file from an old course will not load. In a world, **J** opens the
 **Trials** list, the same as the gallery. The **[Site Board](site-board.md)** is a separate block
 you can craft and place.
 
