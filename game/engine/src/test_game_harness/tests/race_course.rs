@@ -1,0 +1,26 @@
+//! Races in the real game: the finish beacon settles once, a race away from its
+//! own arena is practice, and a retry after a long course lands the runner on
+//! the regenerated start ground.
+use super::*;
+
+fn lanterns_at(hg: &HeadlessGame, x: i32, z: i32) -> usize {
+    (0..crate::world::WORLD_HEIGHT)
+        .filter(|&y| hg.state.world.get_block(x, y, z) == crate::block::PAPER_LANTERN_YELLOW)
+        .count()
+}
+
+/// The beacon is three lanterns, planted once: later ticks never stack more on top.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_the_finish_beacon_settles_once() {
+    isolate_saves();
+    let mut hg = HeadlessGame::boot_into_world("harness-race-beacon");
+    hg.frames(5);
+    hg.state.start_trial("sprint");
+    let finish = hg.state.active_trial.as_ref().expect("the race started").finish;
+    let (fx, fz) = (finish[0].floor() as i32, finish[2].floor() as i32);
+    hg.ticks(40);
+    assert!(hg.state.active_trial.as_ref().is_some_and(|at| at.beacon_base.is_some()), "the beacon is planted");
+    assert_eq!(lanterns_at(&hg, fx, fz), 3, "three lanterns, never more");
+}
+

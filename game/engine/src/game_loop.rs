@@ -3950,14 +3950,23 @@ impl super::GameState {
         if !self.finish_column_loaded(fx, fz) {
             return;
         }
-        let surf = self.surface_y(fx, fz);
-        if self.world.get_block(fx, surf + 1, fz) == crate::block::PAPER_LANTERN_YELLOW {
-            return; // already settled at the real surface
+        if at.beacon_base.is_some() {
+            return; // planted once; never re-read (its own lanterns are not ground)
         }
+        let surf = self.surface_y(fx, fz);
+        self.plant_trial_beacon(fx, surf, fz);
+    }
+
+    /// Plant the three finish lanterns on `surf` and record that base, so the
+    /// beacon settles once and never grows.
+    fn plant_trial_beacon(&mut self, fx: i32, surf: i32, fz: i32) {
         for dy in 1..=3 {
             self.world
                 .set_block(fx, surf + dy, fz, crate::block::PAPER_LANTERN_YELLOW);
             self.rebuild_chunk_at(fx, surf + dy, fz);
+        }
+        if let Some(at) = self.active_trial.as_mut() {
+            at.beacon_base = Some(surf);
         }
     }
 
@@ -4009,20 +4018,6 @@ impl super::GameState {
         // W2 — a trial start is a teleport, not a fall.
         self.players[0].player.reset_fall();
         self.players[0].let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
-        // Plant the finish beacon ONLY if its column has actually generated. For
-        // a far course (cross-country / marathon) the finish is well outside the
-        // loaded area at launch: surface_y would return the sea-level fallback
-        // (wrong Y), and `set_block` would CREATE a phantom chunk that
-        // `generate_column` later skips — a void gap at the finish. Instead,
-        // `settle_trial_beacon` plants it for real once that column streams in
-        // (which happens before the runner is close enough to see it anyway).
-        if self.finish_column_loaded(fx, fz) {
-            for dy in 1..=3 {
-                self.world
-                    .set_block(fx, f_surf + dy, fz, crate::block::PAPER_LANTERN_YELLOW);
-                self.rebuild_chunk_at(fx, f_surf + dy, fz);
-            }
-        }
         let chase = self.trial_bests.best(id).map(|b| b.ghost.clone());
         // Campaign G — arm the imported rival ghost (orange) alongside the PB.
         let rival = self.trial_bests.rivals.get(id).cloned();
@@ -4040,7 +4035,18 @@ impl super::GameState {
             run,
             chase,
             rival,
+            beacon_base: None,
         });
+        // Plant the finish beacon ONLY if its column has actually generated. For
+        // a far course (cross-country / marathon) the finish is well outside the
+        // loaded area at launch: surface_y would return the sea-level fallback
+        // (wrong Y), and `set_block` would CREATE a phantom chunk that
+        // `generate_column` later skips — a void gap at the finish. Instead,
+        // `settle_trial_beacon` plants it for real once that column streams in
+        // (which happens before the runner is close enough to see it anyway).
+        if self.finish_column_loaded(fx, fz) {
+            self.plant_trial_beacon(fx, f_surf, fz);
+        }
         // Auto-show the in-game objective panel at the start of a Race; H toggles.
         self.show_objective = true;
         self.steps_with_pad = self.p1_gamepad.is_some();

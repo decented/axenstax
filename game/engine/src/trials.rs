@@ -758,6 +758,9 @@ pub struct ActiveTrial {
     /// Campaign G — an imported friend's ghost racing alongside (orange to the
     /// PB's cyan). `None` when no rival is stored for this race.
     pub rival: Option<RivalGhost>,
+    /// The ground under the finish beacon once it is planted (the lanterns
+    /// stand on `base + 1 ..= base + 3`). Set once; the beacon never grows.
+    pub beacon_base: Option<i32>,
 }
 
 /// Format a tick count (20 TPS) as a runner-friendly time string.
