@@ -248,10 +248,14 @@ returns a parse error. Fields with a default are optional.
     // `clear` (lint). Caps: 4,096 columns, clear 2..48, blend 0..12.
     "pad": { "from": [-3, -4], "to": [9, 5], "floor": "grass", "under": "dirt", "clear": 24, "blend": 4 },
 
-    // OPTIONAL (default: null). The start view: every seat faces this
-    // `[dx, dy, dz]` offset on the fresh launch (keep it within 32). Point it
-    // at the arena with the best scenery behind it. On touch, `touch_focus`
-    // (an authored block) still wins.
+    // OPTIONAL in the parser, REQUIRED for a bundled trial (the test
+    // `every_trial_opens_facing_its_arena`). The start view: every seat faces
+    // this `[dx, dy, dz]` offset on the fresh launch (keep it within 32). Point
+    // it at the first activity with the best scenery behind it: at least half
+    // the arena's blocks and creatures must be in view, nothing the arena lays
+    // may stand in the player's face along it, and a night trial's lanterns
+    // must be in view. Creatures are turned to face the spawn when laid. On
+    // touch, `touch_focus` (an authored block) still wins.
     "look": [5, 0, 1],
 
     // OPTIONAL (default: []). Grey starts: the bloom level (0..1) the area
@@ -557,7 +561,8 @@ that catches it, so **only use names from these sources**:
   step, only needed for a genuinely new item, never for an existing one.
   Saplings (`oak_sapling`, `birch_sapling`, `spruce_sapling`, and the other
   species) and `lead` resolve since the Grey Quarry (a fence is `oak_fence_post`,
-  a gate `oak_fence_gate`).
+  a gate `oak_fence_gate`; a bare `gate` is the Electricity logic gate, which
+  Raiders at the Gate and Saddle Up laid by mistake until the art pass).
 - **`arena.mobs[].mob`** — resolved via `mob::MobType::from_name` in
   `src/mob.rs`. Valid snake_case ids (verified, ~30 total): `cow`, `chicken`,
   `pig`, `sheep`, `villager`, `peddler`, `wolf`, `horse`, `rabbit`, `goat`,

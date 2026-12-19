@@ -80,7 +80,9 @@ Ground** (set a Commons Stone and build on it).
 Outdoor Trials start in real countryside, with trees, water and hills round
 a level patch of ground. Each one uses the same map every time, so the ground
 is the same on every try. Trials about machines and building start on a flat
-world.
+world. Every Trial opens looking at its first job, with the land round it in
+view, and the animals in a Trial turn to face you as it starts. The
+night-time workshops are lit with lanterns, so you can see what to do.
 Some Trials end when you reach the **purple block**: bridge the lava to it in
 **The Floor Is Lava**, ride out to it in **Saddle Up**, or lay a railway that
 ends on it in **Rail Rider**. Two more ask you to get up high. In **Hook and
