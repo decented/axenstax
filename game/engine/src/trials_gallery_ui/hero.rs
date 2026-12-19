@@ -1,7 +1,7 @@
 //! The opened Trials card in the gallery and an island doorway.
 use super::{
-    Card, DONE_GREEN, HeroResult, MUTED, MenuAction, RIVAL_ORANGE, TEXT, brand, paint_art,
-    paint_done_mark, paint_pip, rgb,
+    Card, DONE_GREEN, HeroResult, MUTED, MenuAction, RIVAL_ORANGE, TEXT, brand, emblem, paint_art,
+    paint_done_mark, rgb, with_alpha,
 };
 use egui::{Color32, RichText, TextureId, Ui, vec2};
 
@@ -65,55 +65,100 @@ pub(crate) fn draw_hero(
                 }
             });
         } else {
-            scroll.show(ui, |ui| {
-                let w = ui.available_width().min(640.0);
-                let pad = ((ui.available_width() - w) / 2.0).max(0.0);
+            // A desktop: Play sits in a fixed footer and only the reading area
+            // above it scrolls, so the picture, title, premise and Play are all
+            // in sight when the card opens.
+            let sy = ui.spacing().item_spacing.y;
+            let full = ui.available_width();
+            let content = full.min(DESK_MAX_W);
+            let pad = ((full - content) / 2.0).max(0.0).floor();
+            let body = (ui.available_height() - FOOTER_H - sy).max(1.0);
+            scroll.max_height(body).show(ui, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 ui.horizontal_top(|ui| {
+                    let sx = ui.spacing().item_spacing.x;
+                    ui.spacing_mut().item_spacing.x = 0.0;
                     ui.add_space(pad);
-                    ui.vertical(|ui| {
-                        ui.set_width(w);
-                        let h = if postcard.is_some() {
-                            w * 9.0 / 16.0
-                        } else {
-                            (w * 0.5).clamp(160.0, 320.0)
-                        };
-                        picture(ui, card, icons, postcard, vec2(w, h));
-                        ui.add_space(12.0);
-                        heading(ui, card, 28.0);
-                        shelf_name(ui, card);
-                        premise(ui, card);
-                        satoshi(ui, card);
-                        objectives(ui, card);
-                        race_details(ui, card);
-                        ui.add_space(18.0);
-                        play(ui, card, fresh, vec2(w.min(280.0), 58.0), &mut out);
-                        ui.add_space(8.0);
-                        if lobby {
-                            ui.horizontal_wrapped(|ui| {
-                                out.how_it_works = ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("How it works")
-                                                .size(15.0)
-                                                .underline()
-                                                .color(MUTED),
-                                        )
-                                        .frame(false),
-                                    )
-                                    .clicked();
-                                ghost_links(ui, card, &mut out);
-                            });
-                        }
-                        ui.add_space(20.0);
-                    });
+                    if full > TWO_COLUMNS {
+                        let info = (content - ART_COL - 32.0).clamp(420.0, 460.0);
+                        let h = (ART_COL * 0.72).round();
+                        ui.vertical(|ui| {
+                            ui.set_width(ART_COL);
+                            picture(ui, card, icons, postcard, vec2(ART_COL, h));
+                        });
+                        ui.add_space((content - ART_COL - info).max(0.0));
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.x = sx;
+                            ui.set_width(info);
+                            reading(ui, card);
+                        });
+                    } else {
+                        let w = content.min(640.0);
+                        ui.add_space(((content - w) / 2.0).max(0.0));
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.x = sx;
+                            ui.set_width(w);
+                            let h = (w * 0.5).clamp(160.0, 320.0);
+                            picture(ui, card, icons, postcard, vec2(w, h));
+                            ui.add_space(12.0);
+                            reading(ui, card);
+                        });
+                    }
                 });
             });
+            footer(ui, card, fresh, lobby, pad, content, &mut out);
         }
     });
     out
 }
 
 const PLAY_HEIGHT: f32 = 48.0;
+/// The desktop card's widest content, centred on a wide screen.
+const DESK_MAX_W: f32 = 920.0;
+/// Above this width the picture and the words sit side by side.
+const TWO_COLUMNS: f32 = 900.0;
+/// The picture's column when they do.
+const ART_COL: f32 = 420.0;
+/// The desktop footer: Play and How it works, with room above and below.
+const FOOTER_H: f32 = 76.0;
+const FOOTER_BUTTON_H: f32 = 52.0;
+
+/// Everything a player reads on the desktop card, top to bottom.
+fn reading(ui: &mut Ui, card: &Card) {
+    heading(ui, card, 28.0);
+    shelf_name(ui, card);
+    premise(ui, card);
+    race_details(ui, card);
+    satoshi(ui, card);
+    objectives(ui, card);
+    ui.add_space(16.0);
+}
+
+/// The desktop's fixed footer: a hairline, then Play, How it works and (on a
+/// race) the ghost links, all on one row.
+fn footer(ui: &mut Ui, card: &Card, fresh: bool, lobby: bool, pad: f32, content: f32, out: &mut HeroResult) {
+    let top = ui.cursor().min.y;
+    let x0 = ui.max_rect().min.x + pad;
+    ui.painter().hline(x0..=x0 + content, top, egui::Stroke::new(1.0_f32, brand::BORDER));
+    ui.add_space((FOOTER_H - FOOTER_BUTTON_H) / 2.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        ui.add_space(pad);
+        play(ui, card, fresh, vec2(220.0, FOOTER_BUTTON_H), out);
+        if lobby {
+            out.how_it_works = ui
+                .add_sized(
+                    vec2(168.0, FOOTER_BUTTON_H),
+                    egui::Button::new(RichText::new("How it works").size(16.0).color(TEXT))
+                        .fill(brand::SURFACE)
+                        .stroke(egui::Stroke::new(1.0_f32, brand::BORDER))
+                        .corner_radius(10.0),
+                )
+                .clicked();
+            ghost_links(ui, card, out);
+        }
+    });
+}
 
 /// On a short display use the space beside the diorama for the first steps.
 /// In portrait the steps have the full width, below the picture and title.
@@ -126,7 +171,7 @@ fn compact_brief(
 ) {
     let w = ui.available_width();
     let wide = w >= 460.0;
-    let aspect = if postcard.is_some() { 9.0 / 16.0 } else { 0.83 };
+    let aspect = 0.83;
     let art = if wide {
         // Keep the whole picture and the shelf name above the fixed actions.
         (w * 0.30)
@@ -179,7 +224,7 @@ fn picture(
         [16.0; 4],
         &card.art,
         shelf,
-        card.row.glyph(),
+        card.row,
         icons,
         postcard,
     );
@@ -204,11 +249,15 @@ fn heading(ui: &mut Ui, card: &Card, size: f32) {
 }
 
 fn shelf_name(ui: &mut Ui, card: &Card) {
-    ui.label(
-        RichText::new(format!("{} {}", card.row.glyph(), card.row.title()))
-            .size(15.0)
-            .color(rgb(card.row.color_rgb())),
-    );
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        emblem::show(ui, card.row, 16.0);
+        ui.label(
+            RichText::new(card.row.title())
+                .size(15.0)
+                .color(rgb(card.row.color_rgb())),
+        );
+    });
 }
 
 fn premise(ui: &mut Ui, card: &Card) {
@@ -304,26 +353,32 @@ fn satoshi(ui: &mut Ui, card: &Card) {
     }
 }
 
+/// The heading over an `AnyOf` trial's ways. The choice is made by playing,
+/// so nothing here looks like a button to pick.
+pub(crate) const WAYS_HEADING: &str = "Ways to finish";
+
 fn objectives(ui: &mut Ui, card: &Card) {
     let shelf = rgb(card.row.color_rgb());
     // The ways (an `AnyOf` trial), each with its own steps; a way
     // already done wears a tick. Never a count.
     if !card.routes.is_empty() {
-        ui.add_space(7.0);
+        ui.add_space(10.0);
         ui.label(
-            egui::RichText::new("Pick a way:")
+            egui::RichText::new(WAYS_HEADING)
                 .size(16.0)
                 .strong()
                 .color(TEXT),
         );
-        for route in &card.routes {
-            ui.add_space(8.0);
+        for (n, route) in card.routes.iter().enumerate() {
+            ui.add_space(if n == 0 { 6.0 } else { 12.0 });
             ui.horizontal(|ui| {
-                let (pip, resp) =
+                let (mark, resp) =
                     ui.allocate_exact_size(egui::vec2(24.0, 20.0), egui::Sense::hover());
-                paint_pip(ui.painter(), pip.center(), route.done);
                 if route.done {
+                    paint_tick(ui.painter(), mark.center());
                     resp.on_hover_text("You have done it this way.");
+                } else {
+                    paint_way(ui.painter(), mark, shelf);
                 }
                 ui.label(
                     egui::RichText::new(&route.name)
@@ -351,23 +406,54 @@ fn objectives(ui: &mut Ui, card: &Card) {
             }
         }
     } else if !card.steps.is_empty() {
-        // The steps.
+        // The steps: numbered when the order matters, else the shelf's emblem.
         ui.add_space(7.0);
         for (i, line) in card.steps.iter().enumerate() {
             ui.horizontal_top(|ui| {
-                let mark = if card.ordered {
-                    format!("{}", i + 1)
+                if card.ordered {
+                    ui.add_sized(
+                        [24.0, 20.0],
+                        egui::Label::new(egui::RichText::new(format!("{}", i + 1)).size(15.0).strong().color(shelf)),
+                    );
                 } else {
-                    card.row.glyph().to_string()
-                };
-                ui.add_sized(
-                    [24.0, 20.0],
-                    egui::Label::new(egui::RichText::new(mark).size(15.0).strong().color(shelf)),
-                );
+                    let (mark, _) = ui.allocate_exact_size(egui::vec2(24.0, 20.0), egui::Sense::hover());
+                    let r = egui::Rect::from_center_size(mark.center(), egui::Vec2::splat(16.0));
+                    emblem::paint(ui.painter(), r, emblem::for_row(card.row), 1.0);
+                }
                 ui.add(egui::Label::new(egui::RichText::new(line).size(15.0).color(TEXT)).wrap());
             });
         }
     }
+}
+
+/// A way done: a white tick on a green disc.
+fn paint_tick(painter: &egui::Painter, centre: egui::Pos2) {
+    painter.circle_filled(centre, 9.0, DONE_GREEN);
+    painter.add(egui::Shape::line(
+        vec![
+            centre + egui::vec2(-4.0, 0.2),
+            centre + egui::vec2(-1.2, 3.2),
+            centre + egui::vec2(4.2, -3.0),
+        ],
+        egui::Stroke::new(2.2_f32, egui::Color32::WHITE),
+    ));
+}
+
+/// A way not done yet: a little path that forks, in the shelf's colour.
+fn paint_way(painter: &egui::Painter, rect: egui::Rect, shelf: egui::Color32) {
+    let c = rect.center();
+    let stroke = egui::Stroke::new(2.0_f32, with_alpha(shelf, 220));
+    let fork = c + egui::vec2(0.0, 1.0);
+    let base = c + egui::vec2(0.0, 8.0);
+    let left = c + egui::vec2(-6.0, -6.0);
+    let right = c + egui::vec2(6.0, -6.0);
+    painter.line_segment([base, fork], stroke);
+    painter.line_segment([fork, left], stroke);
+    painter.line_segment([fork, right], stroke);
+    for end in [left, right] {
+        painter.circle_filled(end, 2.4, shelf);
+    }
+    painter.circle_filled(base, 1.6, with_alpha(shelf, 200));
 }
 
 fn race_details(ui: &mut Ui, card: &Card) {
