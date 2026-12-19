@@ -580,7 +580,13 @@ The style bible (palettes, drawing rules) is kept with the art sources in the pr
   (`blocks/ribbon`, a cut-out cross tile; it drew the red banner), then 603 to 610 for the
   Wind Turbine's rotor quarters (drawn by `turbine_art` in both looks, so not in
   `CLASSIC`) and 611 to 613 for the Sawmill's top and side and the Bloomery's top; 614 to
-  639 are free (`_free/<n>`, grey fillers). Cut-out art (clear pixels) belongs only on cut-out,
+  639 are free (`_free/<n>`, grey fillers). A player's pack made before these layers keeps
+  its pictures meaning what they meant (`texture_registry::with_legacy_aliases`, native and
+  web, never the built-in look): unless it names the new key, the Sawmill takes its
+  `oak_log_top` and `oak_log_side`, the Bloomery's top its `furnace_top`, and its
+  `blocks/windmill` and `windmill_turning` (the old rotor, a 16-unit picture on a 1.25-block
+  quad, hub at unit 7.5) are laid into the 32-unit rotor at the same size round the same hub
+  and split into its quarters; the same pictures still show the turbine as an item. Cut-out art (clear pixels) belongs only on cut-out,
   transparent and plant paths: on an opaque cube, shaped piece or mob box a clear pixel
   shows black, and `no_opaque_surface_draws_a_built_in_tile_with_clear_pixels` names any
   block or mob that would. New `TEX_*` constants are taken by key at compile time

@@ -646,7 +646,85 @@ pub fn collect_pack_animations(
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn apply_pack_overrides(layers: &mut [Vec<u8>], pack_dir: &Path) -> usize {
-    apply_pack_layers(layers, &decode_pack_dir(pack_dir))
+    apply_pack_layers(layers, &with_legacy_aliases(decode_pack_dir(pack_dir)))
+}
+
+/// Pictures that moved to layers of their own in 2026-12, `(new key, the key a
+/// pack drew it under before)`: the Sawmill drew the oak log, the Bloomery's top
+/// the furnace top.
+const MOVED: [(&str, &str); 3] = [
+    ("blocks/sawmill_top", "blocks/oak_log_top"),
+    ("blocks/sawmill_side", "blocks/oak_log_side"),
+    ("blocks/bloomery_top", "blocks/furnace_top"),
+];
+
+/// A pack made before the 2026-12 layers keeps its pictures meaning what they
+/// meant (review 2, N5). A pack that names a new layer's key wins; one that
+/// does not, but drew the picture under its old key, has it copied across:
+///
+/// - the Sawmill and the Bloomery's top keep showing the pack's oak log and
+///   furnace top ([`MOVED`]);
+/// - the Wind Turbine's rotor: `blocks/windmill` (and `windmill_turning`) was
+///   the rotor, a 16-unit picture on a 1.25-block quad with its hub at unit
+///   7.5. It is laid into the new 32 x 32 rotor at the same size and round the
+///   same hub, and split into its four quarters
+///   (`blocks/wind_turbine_rotor_*`). The pack's picture still shows the whole
+///   turbine as an item too.
+///
+/// Applied to a player's pack only, never the built-in look.
+pub fn with_legacy_aliases(mut decoded: Vec<DecodedTexture>) -> Vec<DecodedTexture> {
+    let has = |decoded: &[DecodedTexture], key: &str| decoded.iter().any(|t| t.key == key);
+    let mut extra = Vec::new();
+    for (new, old) in MOVED {
+        if !has(&decoded, new)
+            && let Some(t) = decoded.iter().find(|t| t.key == old)
+        {
+            extra.push(DecodedTexture { key: new.to_string(), ..t.clone() });
+        }
+    }
+    for (old, prefix) in [("blocks/windmill", "blocks/wind_turbine_rotor_"), ("blocks/windmill_turning", "blocks/wind_turbine_rotor_turning_")] {
+        let quarters: Vec<String> = (0..4).map(|q| format!("{prefix}{q}")).collect();
+        if quarters.iter().any(|k| has(&decoded, k)) {
+            continue;
+        }
+        let Some(t) = decoded.iter().find(|t| t.key == old && t.width == t.height && t.width > 0) else { continue };
+        for (q, key) in quarters.into_iter().enumerate() {
+            extra.push(DecodedTexture { key, rgba: legacy_rotor_quarter(&t.rgba, t.width, q), width: t.width, height: t.width });
+        }
+    }
+    decoded.extend(extra);
+    decoded
+}
+
+/// Quarter `q` (top left, top right, bottom left, bottom right) of the 32-unit
+/// rotor picture, at `w` pixels a quarter, from an old `w`-pixel rotor picture:
+/// the old picture's 16 units become 20 (1.25 blocks at a unit a block pixel),
+/// its hub (unit 7.5) on the new hub (`turbine_art::HUB` + 0.5). Outside the old
+/// picture is clear.
+fn legacy_rotor_quarter(old: &[u8], w: u32, q: usize) -> Vec<u8> {
+    const OLD_UNITS: f32 = 16.0;
+    const SCALE: f32 = 1.25;
+    const OLD_HUB: f32 = 7.5;
+    let tile = crate::turbine_art::TILE as f32;
+    let offset = crate::turbine_art::HUB + 0.5 - OLD_HUB * SCALE;
+    let (ox, oy) = ((q % 2) as f32 * tile, (q / 2) as f32 * tile);
+    let per = w as f32 / tile; // pixels a unit, here and in the old picture
+    let mut out = vec![0u8; (w * w * 4) as usize];
+    for py in 0..w {
+        for px in 0..w {
+            let ux = (ox + (px as f32 + 0.5) / per - offset) / SCALE;
+            let uy = (oy + (py as f32 + 0.5) / per - offset) / SCALE;
+            if !(0.0..OLD_UNITS).contains(&ux) || !(0.0..OLD_UNITS).contains(&uy) {
+                continue;
+            }
+            let (sx, sy) = ((ux * per) as u32, (uy * per) as u32);
+            let (src, dst) = (((sy * w + sx) * 4) as usize, ((py * w + px) * 4) as usize);
+            if let Some(pixel) = old.get(src..src + 4) {
+                out[dst..dst + 4].copy_from_slice(pixel);
+            }
+        }
+    }
+    out
 }
 
 /// Discover installed packs: sub-directories of `packs_root` that contain a
@@ -805,7 +883,7 @@ pub fn base_textures() -> Vec<Vec<u8>> {
                     *layer = scale_layer(layer, 16, res);
                 }
             }
-            let n = apply_pack_layers(&mut layers, textures);
+            let n = apply_pack_layers(&mut layers, &with_legacy_aliases(textures.clone()));
             log::info!("texture pack (web): applied {n} override(s) at {res}×{res}");
         });
         layers
@@ -986,6 +1064,62 @@ mod tests {
             layers[block::TEX_DIRT as usize], dirt_before,
             "an un-overridden key stays procedural"
         );
+    }
+
+    fn tex(key: &str, side: u32, rgba: [u8; 4]) -> DecodedTexture {
+        DecodedTexture { key: key.to_string(), rgba: solid(side, rgba), width: side, height: side }
+    }
+
+    /// A pack made before the Sawmill and Bloomery had tiles of their own still
+    /// dresses them in its oak log and furnace top; a pack that names the new
+    /// tiles wins (review 2, N5).
+    #[test]
+    fn an_older_pack_keeps_dressing_the_sawmill_and_the_bloomery() {
+        let red = [200, 10, 10, 255];
+        let blue = [10, 10, 200, 255];
+        let mut layers = crate::texture_gen::generate_textures();
+        let old_pack = vec![tex("blocks/oak_log_top", 16, red), tex("blocks/oak_log_side", 16, red), tex("blocks/furnace_top", 16, blue)];
+        apply_pack_layers(&mut layers, &with_legacy_aliases(old_pack));
+        let all = |layer: u32, c: [u8; 4]| layers[layer as usize].chunks_exact(4).all(|p| p == c);
+        assert!(all(block::TEX_SAWMILL_TOP, red) && all(block::TEX_SAWMILL_SIDE, red));
+        assert!(all(block::TEX_BLOOMERY_TOP, blue));
+        let mut layers = crate::texture_gen::generate_textures();
+        let new_pack = vec![tex("blocks/oak_log_top", 16, red), tex("blocks/sawmill_top", 16, blue)];
+        apply_pack_layers(&mut layers, &with_legacy_aliases(new_pack));
+        assert!(layers[block::TEX_SAWMILL_TOP as usize].chunks_exact(4).all(|p| p == blue), "the new key wins");
+    }
+
+    /// An older pack's rotor (`blocks/windmill`) still reaches the turbine's
+    /// rotor in the world, at its old size round the hub; a pack that draws the
+    /// rotor's quarters keeps them (review 2, N5).
+    #[test]
+    fn an_older_packs_windmill_picture_is_still_the_rotor() {
+        let green = [20, 200, 20, 255];
+        for side in [16, 32] {
+            let mut layers = crate::texture_gen::generate_textures();
+            if side != 16 {
+                for layer in layers.iter_mut() {
+                    *layer = scale_layer(layer, 16, side);
+                }
+            }
+            apply_pack_layers(&mut layers, &with_legacy_aliases(vec![tex("blocks/windmill", side, green)]));
+            let at = |q: usize, x: u32, y: u32| {
+                let layer = &layers[block::TEX_TURBINE_ROTOR[q] as usize];
+                let i = ((y * side + x) * 4) as usize;
+                [layer[i], layer[i + 1], layer[i + 2], layer[i + 3]]
+            };
+            // The hub is the bottom right corner of the top left quarter (unit 15.5).
+            let last = side - 1;
+            assert_eq!(at(0, last, last), green, "the hub is the pack's picture");
+            assert_eq!(at(3, 0, 0), green);
+            // The old picture spans 1.25 blocks: the quarters' far corners are clear.
+            assert_eq!(at(0, 0, 0)[3], 0, "clear outside the old picture");
+            assert_eq!(at(3, last, last)[3], 0);
+            assert!(layers[block::TEX_TURBINE_ROTOR_TURNING[0] as usize].chunks_exact(4).all(|p| p != green), "the turning rotor keeps its own");
+        }
+        // A pack that draws a quarter of the new rotor keeps its own quarters.
+        let aliased = with_legacy_aliases(vec![tex("blocks/windmill", 16, green), tex("blocks/wind_turbine_rotor_2", 16, green)]);
+        assert_eq!(aliased.len(), 2);
     }
 
     #[test]
