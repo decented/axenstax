@@ -1,0 +1,34 @@
+{
+  "kind": "Challenge",
+  "display_name": "Common Ground \u2014 set a stone and open a patch of the world to everyone",
+  "card_art": [
+    { "block": "grass", "at": [0, 0, 0] },
+    { "block": "grass", "at": [1, 0, 0] },
+    { "block": "grass", "at": [0, 0, 1] },
+    { "block": "grass", "at": [1, 0, 1] },
+    { "block": "commons_stone", "at": [0, 1, 0] },
+    { "block": "oak_planks", "at": [1, 1, 0] },
+    { "block": "oak_planks", "at": [1, 1, 1] }
+  ],
+  "unlock": {
+    "on": ["ClaimCommons"],
+    "after": ["claim-plot"],
+    "hint": "Something about land that belongs to everybody\u2026"
+  },
+  "kit": [
+    { "name": "commons_stone", "count": 1 },
+    { "name": "oak_planks", "count": 16 }
+  ],
+  "objective": {
+    "Sequence": {
+      "steps": [
+        { "Action": { "event": "ClaimCommons", "count": 1 } },
+        { "Action": { "event": { "PlaceBlock": { "block": null } }, "count": 8 } }
+      ]
+    }
+  },
+  "game_mode": "survival",
+  "time_lock": "day",
+  "world_type": "flat",
+  "mobs_enabled": false
+}

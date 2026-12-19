@@ -330,6 +330,12 @@ mod tests {
     #[path = "trials_island.rs"]
     mod trials_island;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "trials_content_ground.rs"]
+    mod trials_content_ground;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "trials_content_new.rs"]
+    mod trials_content_new;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "torch_diag.rs"]
     mod torch_diag;
     #[cfg(not(target_arch = "wasm32"))]

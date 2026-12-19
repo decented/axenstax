@@ -357,7 +357,7 @@ impl crate::GameState {
             return;
         }
         let display = scn.display_name().to_string();
-        let (_intro, hint) = crate::scenario::trial_satoshi_for_display(&display);
+        let hint = crate::scenario::trial_satoshi_halfway_for_display(&display);
         if !hint.is_empty() {
             let title = display.split_once(" \u{2014} ").map(|(t, _)| t).unwrap_or(&display).to_string();
             self.satoshi_brief =

@@ -58,6 +58,11 @@ card. Choose **Play** to start or step back out to keep exploring.
 
 Most Trials let you take your time. Try farming, taming a wolf, wiring a
 lamp or bringing a stripped place back to life in **[The Grey Quarry](grey-quarry.md)**.
+Three small Trials need no gear and no fuss: **The Long Table** (lay a
+Feast Table and share bread with the villagers), **The Bookbinder** (bind a
+Book and make a Book and Quill; nothing has to be written) and **Common
+Ground** (set a Commons Stone and build on it). Each one starts on a flat,
+plain world so the ground is the same every time.
 Look in the clock corner for timed races. In a world, **J** opens the
 **Trials** list, the same as the gallery. The **[Site Board](site-board.md)** is a separate block
 you can craft and place.

@@ -1546,3 +1546,45 @@ fn check_unlocks_bites_on_an_unknown_token_a_cycle_and_a_missing_hint() {
     check_unlocks(&[("front", front), ("a", unlocked_after(&["front"])), ("b", unlocked_after(&["a"]))])
         .expect("a chain from the front shelf is reachable");
 }
+
+// ─────────────────────────────────────────────────────────────────────────
+// An arena needs ground it can trust
+// ─────────────────────────────────────────────────────────────────────────
+
+/// An arena writes its cells at offsets from the spawn cell and clears or
+/// levels nothing, so on random natural terrain its blocks can be buried or
+/// float, and a mob can spawn in rock or over a drop (First Light's campfire
+/// and the Raiders' brigands did, on four of five test worlds). A bundled
+/// Challenge with an `arena` must therefore name its ground: a `world_type`
+/// (`"flat"` for a plain floor) or a fixed `arena_seed`.
+fn check_every_arena_trial_names_its_ground(defs: &[(&str, ScenarioDef)]) -> Result<(), String> {
+    for (token, def) in defs {
+        if def.arena.is_some() && def.world_type.is_none() && def.arena_seed.is_none() {
+            return Err(format!(
+                "{token}: has an `arena` but sets neither `world_type` nor `arena_seed`, so it is laid on \
+                 random terrain where its blocks can be buried or float and its mobs can spawn in rock. \
+                 Fix: add `\"world_type\": \"flat\"` to explorer-{token}.json (docs/authoring/trials.md §1)."
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_arena_trial_names_its_ground() {
+    check_every_arena_trial_names_its_ground(&all_bundled_defs()).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn check_every_arena_trial_names_its_ground_bites_on_an_arena_with_no_ground() {
+    let mut def = fixture_def(Objective::Action { event: ChallengeEvent::KillMob, count: 1 });
+    def.arena = Some(ArenaSetup::default());
+    let err = check_every_arena_trial_names_its_ground(&[("floating", def.clone())])
+        .expect_err("an arena on random terrain must be rejected");
+    assert!(err.contains("floating") && err.contains("world_type"), "{err}");
+    def.world_type = Some("flat".to_string());
+    check_every_arena_trial_names_its_ground(&[("grounded", def.clone())]).expect("a flat arena passes");
+    def.world_type = None;
+    def.arena_seed = Some(180);
+    check_every_arena_trial_names_its_ground(&[("seeded", def)]).expect("a fixed seed names its ground");
+}

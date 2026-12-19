@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 use crate::item::MaterialId;
 
 mod touch;
+#[cfg(test)]
+mod content_tests;
 pub(crate) use touch::{face_touch_focus, trial_satoshi_touch, trial_satoshi_touch_for_display};
 
 /// Which built-in challenge a def describes. Defs are *data*, but the kind tags
@@ -1106,8 +1108,9 @@ pub fn trials_island_def() -> ScenarioDef {
 // (name, bytes) pair is resolvable via `named_builtin_def` + listed by
 // `challenge_pack` for the (Phase 6) challenge board.
 
-/// The onboarding arc — an ORDERED first-session sequence (break → craft → place
-/// → cook → mine coal). Fun-first; coverage is a side effect.
+/// The onboarding arc (First Light) — an ORDERED first-session sequence (break 4
+/// blocks → craft → place 6 blocks into a shelter → cook a meal at the campfire).
+/// Fun-first; coverage is a side effect.
 pub const ONBOARDING_JSON: &[u8] = include_bytes!("../assets/scenarios/onboarding.json");
 
 /// Explorer set — unordered single-feature cards, each mapped to a shipped
@@ -1142,6 +1145,9 @@ pub const EXPLORER_CHALLENGES: &[(&str, &[u8])] = &[
     ("ride", include_bytes!("../assets/scenarios/explorer-ride.json")),
     ("vendor-sale", include_bytes!("../assets/scenarios/explorer-vendor-sale.json")),
     ("claim-plot", include_bytes!("../assets/scenarios/explorer-claim-plot.json")),
+    ("long-table", include_bytes!("../assets/scenarios/explorer-long-table.json")),
+    ("bookbinder", include_bytes!("../assets/scenarios/explorer-bookbinder.json")),
+    ("common-ground", include_bytes!("../assets/scenarios/explorer-common-ground.json")),
     ("scavenger", include_bytes!("../assets/scenarios/explorer-scavenger.json")),
     ("lava-floor", include_bytes!("../assets/scenarios/explorer-lava-floor.json")),
     ("funny-farm", include_bytes!("../assets/scenarios/explorer-funny-farm.json")),
@@ -1398,6 +1404,9 @@ pub fn trial_task_labels(token: &str) -> &'static [&'static str] {
         "ride" => &["Climb aboard a horse or a Nostrich and ride"],
         "vendor-sale" => &["Trade your spare stone with the vendor"],
         "claim-plot" => &["Plant a claim marker", "Place a block on your new land"],
+        "long-table" => &["Set down the Feast Table", "Share the bread with the village"],
+        "bookbinder" => &["Bind a Book", "Make a Book and Quill"],
+        "common-ground" => &["Set down the Commons Stone", "Build something on the common ground"],
         "scavenger" => &["Grab as many DIFFERENT things as you can before time runs out"],
         "lava-floor" => &["Place 20 blocks to bridge across the lava sea"],
         "funny-farm" => &["Tame an animal", "Breed a pair of animals", "Ride an animal", "Shear a sheep or milk a cow"],
@@ -1516,7 +1525,7 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
             "There's a stone wall blocking the passage with one gap for a piston. Place the sticky piston so it pushes a wall block, then run cable from a lever to the piston. RIGHT-CLICK the lever — the piston shoves the block aside and the wall opens like a hidden door. Flip it back and it closes. Secret-base technology!",
         ),
         "rail-rider" => (
-            "Lay down rail, set a minecart on the line, hop in, and ride the railway you just built.",
+            "Lay down rail, set a cart on the line, hop in, and ride the railway you just built.",
             "Build a railway! RIGHT-CLICK to lay rail blocks in a line along the ground — make it as long as you like. Then place a cart on the track and RIGHT-CLICK it to climb aboard. Give yourself a push and roll down the line you laid. You're the engineer AND the driver.",
         ),
         "bucket" => (
@@ -1563,13 +1572,25 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
             "Trade your stone for warm bread at the village stall — a fair barter.",
             "You've got a stack of stone to spare. Walk up to the wooden vendor stall and RIGHT-CLICK it to open the swap window, then trade your stone across for a fresh loaf of bread. A fair barter — your stone for their baking!",
         ),
+        "long-table" => (
+            "Lay a Feast Table and share a feast with the villagers.",
+            "Place the Feast Table on the ground (right-click). Then hold the bread, face the table and right-click it: a feast needs at least four things to eat and someone nearby to share them with. The villagers close by are your guests. Watch the bread go round and the table turn into a feast.",
+        ),
+        "bookbinder" => (
+            "Bind a Book, then make a Book and Quill to go with it.",
+            "Open the crafting table (right-click it). For the Book, lay three papyrus sheets in a row across the top and the leather in the middle of the row below. Then for the quill, put the Book, the feather and the black dye side by side in one row. You'll finish with a Book and Quill in your hand, ready for pages whenever you like.",
+        ),
+        "common-ground" => (
+            "Set a Commons Stone and open a patch of ground to everyone.",
+            "Place the Commons Stone on open ground (right-click). That patch is now common ground, open to anyone who comes by. Then build on it: place eight blocks of planks beside the stone and watch the ground fill up.",
+        ),
         "claim-plot" => (
             "Plant a corner post, then put a sign on your new plot.",
             "Walk to the flat patch fenced off in front of you. Hold the plot marker and right-click the ground to plant it — that whole patch is now YOUR plot. To make it truly yours, right-click to place the sign post by the corner so everyone knows whose land it is. A home base, claimed!",
         ),
         "onboarding" => (
             "Your first day: dig, craft, build a wall, cook supper.",
-            "Left-click and hold to MINE 4 blocks of the little hill in front of you. Open your inventory (E) and at the crafting table make a wooden pickaxe. Then right-click to PLACE 6 blocks into a low wall. Finally, drop a raw porkchop on the campfire and right-click to take the cooked food off it. Press H any time to see what's left to do.",
+            "Left-click and hold to MINE 4 blocks of the little hill in front of you. Open your inventory (E) and at the crafting table make a wooden pickaxe. Then right-click to PLACE 6 blocks and start a shelter: a low wall will do. Finally, cook supper. The campfire needs FUEL before it will burn: right-click it holding planks or sticks to add some, then right-click it holding the flint and steel to LIGHT it. Now right-click it holding a raw porkchop, wait for it to brown, and right-click with an empty hand to take it off. Press H any time to see what's left to do.",
         ),
         "champion" => (
             "One-on-one with a berserker boss — gear up, heal smart, and bring the giant down.",
@@ -1641,43 +1662,43 @@ pub fn challenge_help_for_display(display: &str) -> (&'static str, &'static str)
 pub fn trial_satoshi(name: &str) -> (&'static str, &'static str) {
     match name {
         "mine" => (
-            "Every fortune under the ground starts with one swing of a pickaxe. Here's yours — point it at that stone and dig in. Twenty blocks and you've got the start of a real mine.",
+            "See that stone? Let's find out where a tunnel takes you.",
             "Hold left-click on a block until it breaks — a pickaxe is much faster on stone than your bare hands.",
         ),
         "craft" => (
-            "Everything you'll ever build starts with one log and a good idea. Chop that oak, lay down a workbench, and let's turn raw wood into your very first tools.",
+            "That oak has all the wood you need for your very first workbench.",
             "Stuck? Logs become planks, planks become sticks, and a stick plus planks makes a pickaxe on the crafting table grid.",
         ),
         "smelt" => (
-            "Stone tools chip and break, but iron lasts. Light the furnace, let the heat do its work, and you'll pull a gleaming ingot from the ash — then make something tough with it.",
+            "Let's turn that raw iron into something useful. The furnace does the hot work.",
             "No flames? The furnace needs coal in the lower slot AND raw iron in the upper slot before it'll start smelting.",
         ),
         "cook-three" => (
-            "A warm fire and a hot meal — that's the heart of any camp. Roast a few good pieces, cook one and tuck in, or catch your own fish from the pond and cook that. Every way ends with a full belly.",
+            "What's for supper? Cook a few meals at the fire, or see what's biting in the pond.",
             "Light the campfire with the flint & steel first (it needs the sticks as fuel). You can only eat when you're a little hungry.",
         ),
         "build" => (
-            "A blank floor is the best kind of invitation. Hang a door, cut a window so the light comes in, stack up the walls — this is YOUR place. Build it however you dream it.",
+            "A floor, a pile of blocks and a free afternoon. Where will the window go for the best view?",
             "A window is just a gap filled with glass, and the door snaps into a one-block gap. Then keep placing blocks to raise the walls.",
         ),
         "power" => (
-            "Electricity is just a path you build for power to travel. Drop a line of cable from this lever all the way to that lamp, flip the switch, and watch the whole lab light up. You're the engineer now.",
+            "A lamp on the far wall and a lever by your feet. Can you light the room?",
             "The lamp only lights if the cable makes an unbroken line from the lever to the lamp — fill any gaps, then flip the lever.",
         ),
         "logic-gate" => (
-            "Switches are fun, but a machine that notices YOU is something else. Set a motion sensor by the door, route it through a logic gate, and watch the lamp light the instant you step in. Build a circuit that thinks a little.",
+            "Imagine a lamp that lights the moment you walk in. Let's build one.",
             "Connect sensor to logic gate to lamp all with cable, then walk into the space in front of the motion sensor to trip it.",
         ),
         "piston" => (
-            "Every great hideout needs a door nobody can spot. Set a piston in this wall, wire it to a lever, and flip it — the wall slides open just for you. Let's build something sneaky.",
+            "A doorway hidden in the wall! Let's give it a moving part.",
             "Connect the lever to the piston with cable, make sure the piston faces a block to push, then flip the lever to fire it.",
         ),
         "rail-rider" => (
-            "There's a special joy in laying your own track and then riding it. Run a line of rail across the ground, set a cart on top, and hop in — the railway is all yours. Let's get rolling.",
+            "You're the engineer and the driver. Lay the railway, then take its first ride.",
             "Lay several rail blocks in a connected line first, then place the cart ON the rail and right-click it to ride.",
         ),
         "bucket" => (
-            "A bucket is the simplest little wonder there is — it lets you pick up a whole pond and carry it somewhere new. Fill the dry trough, or build a glass pool of your own and make a splash.",
+            "A dry trough is waiting for water. Or build a pool of your own!",
             "Right-click the water with the bucket to fill it, then right-click where you want it to pour it back out.",
         ),
         "kill" => (
@@ -1685,111 +1706,138 @@ pub fn trial_satoshi(name: &str) -> (&'static str, &'static str) {
             "Hold your sword with key 1 and left-click again and again on ONE raider until it drops, then turn to the next.",
         ),
         "armour-up" => (
-            "A real warrior makes their own gear before the fight. Smelt the iron, hammer out a helmet, a chestplate, leggings and boots at the bench, then show those two raiders what fresh iron can do.",
+            "A warrior makes their own gear. Smelt the iron, forge the armour, then face the raiders.",
             "Take the iron ingots OUT of the furnace, craft the four iron armour pieces at the table, and swing your sword at the raiders — the order's up to you.",
         ),
         "breach-and-clear" => (
-            "Some walls won't open with a key, friend — they open with a bang. Breach the raider's wall, rig a sneaky trap, or flatten the old tower. Mind your eyebrows!",
+            "Some walls open with a bang, not a key. Breach the wall, rig a trap, or flatten the tower.",
             "Place the blasting keg first, then light it with the flint and steel and step well back before it blows.",
         ),
         "harvest" => (
-            "Every great farm starts with one patch of dirt and a little patience. Here is your hoe and a pocket of seeds — let's coax some breakfast out of the ground together.",
+            "Every great farm starts with one patch of dirt and a little patience. Let's coax some breakfast out of it.",
             "Till the dirt with the hoe FIRST, then the seeds will take. A pinch of bone meal grows them in a blink.",
         ),
         "farmhand" => (
-            "A homestead needs tending every morning. The sheep is woolly and the cow is full of milk — here are your shears and a bucket. Go give them their chores!",
+            "A homestead needs tending every morning. The sheep is woolly and the cow is full of milk.",
             "Shears on the sheep, empty bucket on the cow — right-click each animal up close.",
         ),
         "rancher" => (
-            "Animals grow a herd when they're well fed and happy. Offer wheat to the cows for a calf — or try the horse and the donkey together and see what kind of foal turns up.",
+            "Well-fed animals grow a herd. Try the cows, or a horse and a donkey, and see what turns up.",
             "Feed BOTH animals of a pair — each needs hearts before a baby can appear.",
         ),
         "tame-wolf" => (
-            "Every animal here is wild and wary, but kindness and the right snack change everything. A bone for the wolf, fish for the cat, seeds for the parrot, berries for the fox — pick your friend and keep offering until it trusts you.",
+            "Every animal here is wary, but the right snack changes everything. Pick your friend.",
             "Each animal wants its own food. Keep offering — the burst of hearts means it's yours.",
         ),
         "fish" => (
-            "There's a quiet patience to fishing that I've always loved. Cast your line onto the pond, watch the bobber, and the moment it dips — snap it back and reel in your catch.",
+            "There's a quiet patience to fishing. Cast your line, watch the bobber, and snap it back when it dips.",
             "Cast with right-click, then right-click again the instant the bobber dips and splashes.",
         ),
         "ride" => (
-            "Nothing covers ground quite like a good mount. The horse is steady, the Nostrich is quick — step up beside either one and right-click to swing aboard. Off you go!",
+            "Nothing covers ground like a good mount. The horse is steady, the Nostrich is quick. Pick one.",
             "Get right next to the horse or the Nostrich and right-click it to mount up.",
         ),
         "vendor-sale" => (
-            "Market day! A trade is just two people each handing over something the other wants more. You've got strong stone; the stall has warm bread. Swap it across — everyone walks away happier.",
+            "A trade is two people each handing over what the other wants more. Your stone for their bread!",
             "Right-click the wooden vendor stall to open the swap window, then move your stone in to trade it for bread.",
         ),
+        "long-table" => (
+            "Lay a table, hold up the bread, and see who turns up hungry. The whole village is invited.",
+            "Put the table down, stand beside it holding the bread, and use the table. The villagers nearby will share it.",
+        ),
+        "bookbinder" => (
+            "Paper, leather, a feather and a splash of ink: that's all a book is. Bind one, then make a quill.",
+            "Make the Book first, at the crafting table. Then put the Book, the feather and the black dye in one row for the quill.",
+        ),
+        "common-ground" => (
+            "Some ground belongs to everybody. Set a Commons Stone and open a patch of the world to all.",
+            "Put the stone down on open ground, then build something beside it with the planks.",
+        ),
         "claim-plot" => (
-            "Every great build starts with a single post in the ground that says 'this spot is mine'. Plant your plot marker on the open ground ahead, then set your sign by the corner. From here on, this little patch of the world answers to you.",
+            "Every great build starts with one post in the ground that says 'this spot is mine'.",
             "Hold the plot marker and right-click the flat open ground to plant your claim, then place the sign next to it.",
         ),
         "onboarding" => (
-            "Welcome, friend. Everything here starts with your two hands and a little curiosity. Break a few blocks, make a tool, raise a wall, and cook your first meal — that's a whole day's adventuring, right there.",
-            "Stuck? Hold left-click on a block until it pops, then open your inventory with E to craft. Right-click puts blocks back down.",
+            "Welcome, friend. Break a few blocks, make a tool, raise a shelter and cook your first meal.",
+            "Stuck? Hold left-click on a block until it pops, E to craft. At the fire: planks for fuel, flint and steel to light it, then raw food.",
         ),
         "sprint" => (
-            "Welcome to the starting line, runner. Sixty blocks of open ground, one bright beacon, and a ghost made of your own best run. Don't think too hard — just go the instant you're ready, and don't slow until the beacon's behind you.",
+            "Sixty blocks of open ground, one bright beacon and a ghost of your best run. Go when you're ready.",
             "Stop steering and start sprinting — pick the straightest line to the beacon and never ease off; the ghost won't.",
         ),
         "cross-country" => (
-            "Now the ground fights back a little. About 225 blocks of hills and hollows stand between you and the beacon (more, the way the hills make you walk it), and brute speed alone won't win it — the runner who reads the land and flows around the hills beats the one who charges over them. Find your line.",
+            "Hills and hollows stand between you and the beacon. Read the land and find your line.",
             "Don't fight the hills — go around the steep ones and save your straight-line sprints for the flat stretches.",
         ),
         "marathon" => (
-            "This is the long road, runner — about a thousand blocks to the beacon. Forget the sprinter's burst; out here the win goes to whoever holds the steadiest line and never stops moving. Pace yourself, trust your route, and let the ghost show you where you lost time last run.",
+            "A thousand blocks to the beacon. Pick a steady line and never stop moving.",
             "Smooth beats fast over this distance — keep one steady line to the beacon instead of zig-zagging, and momentum does the work.",
         ),
         "champion" => (
-            "They say no one's beaten the berserker one-on-one. You've got a blade, a bow, and bread for the wounds — everything you need but the nerve. Soften him from afar, strike when he's close, and heal often. Make them tell a new story.",
+            "No one has beaten the berserker one-on-one. You've got a blade, a bow and bread. Write a new story.",
             "Fire arrows with the bow (key 2) while he's far off, swap to the sword up close, and eat bread the moment your health dips.",
         ),
         "generator" => (
-            "A switch just borrows power that's already there. A generator MAKES it. Catch the falling water with a wheel, catch the storm with a windmill, or crank one by hand — then wire it to a lamp and bring your own light into the world.",
+            "A switch borrows power. A generator makes it. Wheel, windmill or crank: bring your own light.",
             "Run cable from your power source all the way to a lamp — it lights when power reaches it. The storm keeps the windmill turning.",
         ),
         "obsidian" => (
-            "Here's a bit of earth-craft, friend: fire and water don't cancel out — together they make something new. Pour your lava onto the pad, splash water against it, and watch obsidian form, tough enough to outlast everything. Give it a moment to freeze solid, then dig it up to finish. Mind your toes around the lava.",
+            "Fire and water don't cancel out. Together they make obsidian. Mind your toes around the lava.",
             "Pour the lava bucket first, then pour the water bucket right beside it — wait for the black obsidian to form, then mine it out.",
         ),
         "dye" => (
-            "Every world needs colour, and colour is something you MIX. Orange, green and purple are all hiding in your red, yellow and blue — put two dyes together and find them.",
+            "Orange, green and purple are hiding in your red, yellow and blue. Put two dyes together and find them.",
             "On the crafting table, two dyes side by side make a new colour. Mix orange, green and purple to finish.",
         ),
         "scavenger" => (
-            "Empty pockets, three minutes on the clock, and a whole world to rummage through! It's not how MUCH you grab — it's how many DIFFERENT things. Punch some wood, dig the ground, pick a flower, then craft something brand-new from what you found. Ready? Go, go, go!",
+            "Empty pockets, three minutes and a whole world to rummage through! Variety beats quantity. Go, go, go!",
             "Variety beats quantity — one of each new thing scores, a stack of the same doesn't. Crafting planks, sticks and tools makes whole new items, so keep crafting as you go!",
         ),
         "lava-floor" => (
-            "Everybody knows the rules: the floor is LAVA! I've turned this whole room into a bubbling orange sea, and the only way across is the path YOU build. Drop blocks, hop along them, make your islands. Don't touch the floor... or do, you're in creative — but where's the fun in that?",
+            "The floor is LAVA! The only way across is the path you build. Drop blocks and hop along them.",
             "Right-click to lay a block at your feet, step onto it, and keep going — a chain of islands all the way across the lava.",
         ),
         "funny-farm" => (
-            "Every great adventurer needs a sidekick or twelve! I've gathered a wonderfully silly bunch of critters for you — a wolf, some cows, a horse, a fluffy sheep. Tame, breed, ride and shear your way to the wackiest little zoo in the world. Off you go, farmer!",
+            "A wolf, some cows, a horse and a fluffy sheep. Tame, breed, ride and shear your way to the wackiest zoo ever.",
             "One job per critter: a bone for the wolf, wheat for BOTH cows, an empty hand on the horse, shears on the sheep — any order you like.",
         ),
         "copper-rush" => (
-            "Everything electric in this world starts as a dull orange streak in the rock. Chip three lumps of copper ore out of that face, cook them in the furnace until they run bright, and roll the metal out into cable. Do that once and you can wire up anything you can imagine.",
+            "Everything electric starts as a dull orange streak in the rock. Chip it out, cook it, roll it into cable.",
             "Stone pickaxe or better for copper — wood just crumbles it. Coal in the bottom furnace slot, ore in the top. Then Rubber / Copper Ingot / Rubber in a row on the crafting table.",
         ),
         "follow-the-plan" => (
-            "A plan is a builder's memory: lay it down and it shows you, ghost block by ghost block, exactly what to put where. Set this one down, pick BUILD ALONG, and put every block in yourself. There's a real satisfaction in the last ghost going solid.",
+            "A plan is a builder's memory. Set it down and put every glowing block in yourself, one by one.",
             "When it asks how to build, choose build-along — not 'build it for me', or nothing gets counted. Then fill every glowing ghost block.",
         ),
         "fresh-coat" => (
-            "That's you standing there. Blow yourself up big with the bellows and you can paint every last pixel — freckles, stripes, armour, whatever you fancy. Nobody else gets a say in what you look like. Paint it, pin it, wear it.",
+            "That's you standing there. Blow yourself up big with the bellows and paint every last pixel.",
             "Bellows on the mannequin to blow it up, TAB for the paint panel, R to swing the limbs apart, then PIN to save it and put it on.",
         ),
         "bouncer" => (
-            "Time to make something alive. Rig Studio takes plain blocks and hangs them on a skeleton, and then it MOVES — so pick a shape, hand it some blocks, set it to Bounce, and let it loose. The daftest creature wins.",
+            "Time to make something alive. Hang blocks on a skeleton and watch it move. The daftest creature wins.",
             "Y opens Rig Studio. Hold a block, click a body part to build that part from it, set the clip to Bounce, then Spawn.",
         ),
         "grey-quarry" => (
             "Somebody took everything this place had and walked away. It's still here, though. Let's see if it remembers how to be alive.",
-            "Hear that? Something moved in.",
+            "Plant trees and crops, bring water and animals, and share a meal. Keep going: it wakes up a little at a time.",
         ),
         _ => ("", ""),
     }
+}
+
+/// The line Satoshi says once, at the halfway mark of a Place trial (the first
+/// time the place has stirred). Kept apart from the Steps tip (`trial_satoshi`'s
+/// second line), which is on screen from the first second. Empty for any other trial.
+pub fn trial_satoshi_halfway(token: &str) -> &'static str {
+    match token {
+        "grey-quarry" => "Hear that? Something moved in.",
+        _ => "",
+    }
+}
+
+/// [`trial_satoshi_halfway`] for a running scenario carrying only its `display_name`.
+pub fn trial_satoshi_halfway_for_display(display: &str) -> &'static str {
+    challenge_text(display).map_or("", |entry| trial_satoshi_halfway(entry.token))
 }
 
 /// Satoshi's last word on a trial, said under the end card (only the Place
@@ -3279,7 +3327,8 @@ mod tests {
         );
         let (intro, hint) = trial_satoshi("grey-quarry");
         assert!(intro.starts_with("Somebody took everything this place had"));
-        assert_eq!(hint, "Hear that? Something moved in.");
+        assert_eq!(hint, "Plant trees and crops, bring water and animals, and share a meal. Keep going: it wakes up a little at a time.");
+        assert_eq!(trial_satoshi_halfway("grey-quarry"), "Hear that? Something moved in.");
         assert!(trial_satoshi_end("grey-quarry").starts_with("Look at it. Nobody owns that colour."));
         let (i2, h2, e2) = trial_satoshi_lines_for_display(&d.display_name);
         assert_eq!((i2, h2, e2), (intro, hint, trial_satoshi_end("grey-quarry")));

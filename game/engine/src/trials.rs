@@ -566,12 +566,15 @@ pub const TRIAL_ORDER: &[(TrialType, TrialRef)] = &[
     (TrialType::Make, TrialRef::Challenge("follow-the-plan")),
     (TrialType::Make, TrialRef::Challenge("fresh-coat")),
     (TrialType::Make, TrialRef::Challenge("bouncer")),
+    (TrialType::Make, TrialRef::Challenge("bookbinder")),
     (TrialType::Tend, TrialRef::Challenge("fish")),
     (TrialType::Tend, TrialRef::Challenge("farmhand")),
     (TrialType::Tend, TrialRef::Challenge("rancher")),
     (TrialType::Tend, TrialRef::Challenge("funny-farm")),
     (TrialType::Tend, TrialRef::Challenge("claim-plot")),
     (TrialType::Tend, TrialRef::Challenge("vendor-sale")),
+    (TrialType::Tend, TrialRef::Challenge("long-table")),
+    (TrialType::Tend, TrialRef::Challenge("common-ground")),
     (TrialType::Tech, TrialRef::Challenge("power")),
     (TrialType::Tech, TrialRef::Challenge("logic-gate")),
     (TrialType::Tech, TrialRef::Challenge("piston")),
@@ -1073,10 +1076,10 @@ mod tests {
                 assert!(def.unlock.is_some(), "{token} must appear by doing (give it an unlock)");
             }
         }
-        // 34 trials in the list: the front shelf, the 23 that appear by doing,
+        // 37 trials in the list: the front shelf, the 26 that appear by doing,
         // and Scavenger.
         let challenges = TRIAL_ORDER.iter().filter(|(_, r)| matches!(r, TrialRef::Challenge(_))).count();
-        assert_eq!(challenges, 34);
+        assert_eq!(challenges, 37);
     }
 
     #[test]
