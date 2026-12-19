@@ -3419,9 +3419,18 @@ craft filter), `trials_unlock.rs` (unlock by doing), `trials.rs` (`TRIAL_ORDER`,
 - **The J board** is titled "Trials", grouped by shelf with short titles, and lists exactly the
   challenge trials the gallery lists (`challenge_board_ui::board_rows`), the switch included.
   "Challenge" is not player-facing text there (the key's name in Controls is still "Challenges").
+  A trial picked there or with `/scenario` starts in place only when it needs nothing of its own
+  (`world_exit::needs_fresh_world`: no `arena`, no kit, no cleared bag); every bundled trial needs
+  one, so it leaves (saving) for its fresh arena. In a networked session (hosting for others, or
+  joined) such a trial is refused with `ARENA_ONLINE_REFUSAL`, before any hop. **Fix (review
+  2026-12-19, #1):** the old rule asked only whether the kit touched the bag, so Saddle Up, Up and
+  Away and Craft started in place with no horse, blimp or table, and on a joined client.
 - **One press to play.** A second click within 0.6 s of opening a card plays it (hero skipped). The
   device remembers the last trial started (`last_trial` in the same settings; `graphics_settings::last_trial()`),
-  and the home Trials tile shows "Play again: <title>" for it.
+  and the home Trials tile shows "Play again: <title>" for it. It is written once, when a launched
+  trial is installed on its world's first play tick (`GameState::note_trial_started`, token from
+  `trials_loop::play_again_token`), so every path counts (gallery, island, J board, Next, Try again,
+  Home) and a refused or failed launch writes nothing; an in-place overlay is never remembered.
 - **The Grey Quarry** arena has five villagers on the first terrace, so a lone player can hold a
   Feast (`feast::gather` needs five guests to carry the trial by people alone). The end-card flower
   draws only the life and people petals; the shelf keeps the name "Bloom".
@@ -3542,7 +3551,9 @@ It is looked for once a tick (`GameState::observe_stand_on`, after carts move
 and before a parked cart lets its rider off) and only while the running trial
 has an open `StandOn` leaf (the current `Sequence` step, an unfinished
 `Checklist` item, any `AnyOf` route), so normal play never reads the world for
-it. `trials_lint` requires a named block that the arena lays (blocks or fills)
+it. A joined client never looks (its body is a prediction of the server's), and
+nor does it fire `GrappleHook`, `FoundPlace`, `PlaceCamp` or `SpawnRig` from its
+own state (review 2026-12-19, #6). `trials_lint` requires a named block that the arena lays (blocks or fills)
 and refuses it as an unlock `on` event. Every bundled marker is amethyst (73),
 "the purple block". The Floor Is Lava is `Sequence [PlaceBlock any x10, StandOn
 amethyst]` (the amethyst stands on a stone island in a 15 x 13 lava sea); Saddle
@@ -3920,20 +3931,30 @@ below the edge of a phone once a postcard or the recovery flower appeared.
 - **The loop round a Trial** (`trials_loop.rs`, 2026-12-18). The card names the trial by its
   short title (`trial_title`: the display name before the dash) over "Trial complete!".
   - **Try again** is one function, `GameState::scenario_try_again`, for the end card and
-    the pause menu (`pause_try_again`; a Race re-arms in place there). A run in its fresh
-    arena (`scenario_fresh_arena`) is relaunched through the gallery's Play path
+    the pause menu (`pause_try_again`; a Race re-arms in place there), routed by
+    `world_exit::retry_mode`. A run in its fresh arena, or one that needs a world of its own,
+    is relaunched through the gallery's Play path
     (`world_exit::relaunch_in_fresh_arena`: leave with a save, queue `PlayScenario`), so
     the world is remade (`ArenaMode::Reuse`), the arena and its mobs are laid and the kit
     is handed out once. Before, it restarted the steps in the used world: dead raiders stayed
     dead (four fighting trials could not be won again) and the pause menu's restart dropped
-    the Grey Quarry's tempo, so it could never finish. An overlay run (`/scenario` in the
-    player's own world), or an arena opened to the network, restarts in place; a Place trial
-    there re-lays its terrain (`place_trial::rewind_place_arena`). A trial launched from the
-    island keeps `island_return` across the hop.
+    the Grey Quarry's tempo, so it could never finish. Only an overlay that needs nothing of
+    its own restarts in place. In a networked session an arena trial's Try again is refused
+    with `ARENA_ONLINE_REFUSAL` (review 2026-12-19, #3: the in-place restart there handed the
+    kit out again over dead raiders and a founded Place); the Place-trial rewind that served
+    it is gone. A trial launched from the island keeps `island_return` across the hop. An
+    automatic relaunch (Try again, Next, a J board or `/scenario` hop) carries Player 1's
+    controller and the local seat count (`local_join::RelaunchSeats`, set by `hop_to_arena`,
+    read by the lobby frame that fires the launch instead of a fresh press, then by the new
+    world's first play tick, which sits the couch again before the kit goes round; review #9).
+  - **The launch** (`MenuAction::PlayScenario`): a fresh arena's old folder is deleted and its
+    meta written through `world_exit::prepare_fresh_arena`; if either fails nothing is armed,
+    `pending_scenario_launch` is cleared and the lobby shows `ARENA_SETUP_FAILED` (review #8).
   - **Keep playing** sets `GameState.trial_end.closed`: the card closes, the cursor is
     captured again and the finished run stays in place (still ended, so nothing fires
     again). Every end-card gate reads `GameState::scenario_end_card_up`, not the scenario
-    alone. The badge reads "<title> · Done"; the pause menu's Leave is the way out. The
+    alone. The badge reads "<title> · Done", timed trials included (`hud_ui::scenario_badge_label`,
+    review #18); the pause menu's Leave is the way out. The
     postcard is taken when the card first shows, as before.
   - **Next** is `trials_unlock::next_trial(token, bests, show_all, fresh)`: a trial the
     gallery shows this player (`gallery_shows`: the front shelf, unlocked by doing, or every
@@ -3943,6 +3964,8 @@ below the edge of a phone once a postcard or the recovery flower appeared.
     once, on the card's first frame after the run is marked done, and launched through the
     same relaunch; an island launch's way back follows it to the new trial's doorway. When
     the run made trials appear the card says so in one line ("New trial: <title>").
+    In a networked session the card offers no Next (`trials_loop::offered`) and
+    `play_next_trial` refuses with `ARENA_ONLINE_REFUSAL` (review 2026-12-19, #2).
     `show_all` is passed `false` until the gallery's "Show every trial" switch is wired
     (`trials_loop::SHOW_EVERY_TRIAL`, a bridge).
 - **Short names in the HUD.** The top-centre badge, the start toast ("🎯 Trial: <title> —
