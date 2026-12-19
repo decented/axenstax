@@ -24,8 +24,8 @@
 //!   that is always land; past it the coast is shaped (`trials_island_shape`,
 //!   `trials_island_coast`): rounded, with headlands, bays, beaches of sand
 //!   and shingle, knolls and rocks. The island world's flat floor is water
-//!   (`"ground": "water"`), so beyond it is open sea; the land is laid as two
-//!   blocks of earth over the sea floor.
+//!   (`"ground": "water"`), so beyond it is open sea; the land is laid as
+//!   earth from the sea floor up, beaches as sandstone under their sand.
 //! - **Scenery** (`trials_island_scenery`) on the open lawn, in each
 //!   district's manner, never on a plot (open or not), a walkway or a route.
 //!
@@ -42,9 +42,13 @@ use crate::meta::Facing;
 
 /// The flat floor's surface (`World::generate_flat_column`).
 pub const GROUND_Y: i32 = 79;
-/// Lowest and highest rows the layout writes (the land is two blocks of
-/// earth over the island world's sea floor).
-pub const MIN_Y: i32 = GROUND_Y - 2;
+/// How deep the island world's sea is (`trials-island.json`'s `water_depth`):
+/// water from `GROUND_Y - SEA_DEPTH + 1` up to the floor, over a sand sea floor.
+pub const SEA_DEPTH: i32 = 8;
+/// Lowest and highest rows the layout writes. The lowest is the sea's lowest
+/// water row, so the land, its beaches, rocks and bridge footings stand on the
+/// sea floor and nothing hangs over open water (review 2, N12).
+pub const MIN_Y: i32 = GROUND_Y - SEA_DEPTH + 1;
 pub const MAX_Y: i32 = GROUND_Y + 10;
 /// A cell the layout leaves as it is (below the floor, away from the water).
 pub const KEEP: BlockId = BlockId::MAX;

@@ -61,8 +61,10 @@ pub(super) fn base(g: &mut Grid, shape: &Shape) {
                     continue;
                 }
                 Ground::Sand => {
-                    // Sand over the sea floor would fall: it rests on a sandstone course.
-                    g.set(x, MIN_Y, z, block::SANDSTONE);
+                    // Sand over the water would fall: it rests on sandstone from the sea floor up.
+                    for y in MIN_Y..GROUND_Y - 1 {
+                        g.set(x, y, z, block::SANDSTONE);
+                    }
                     g.set(x, GROUND_Y - 1, z, block::SAND);
                     g.set(x, GROUND_Y, z, if shingle(shape, x, z) { block::GRAVEL } else { block::SAND });
                     continue;

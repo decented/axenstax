@@ -3998,8 +3998,9 @@ doorways, launch and return), `trials_island_ui.rs` (the card).
   over a little pond, drifts of flowers; the nearest plots stand 7 from the
   path to make room for it), and rows of pink plots either side of the path
   (3 a side per row, rows added as the shelf grows). The isle's outline is
-  rounded over 12 and lobed out by up to 6 on its east, west and north sides. The land is two blocks of earth over the
-  sea floor. A district plot is 8 by 6: a flush coloured plinth (the engine
+  rounded over 12 and lobed out by up to 6 on its east, west and north sides. The land is earth from the sea floor up
+  (the island world's sea is 8 deep, `trials_island_layout::SEA_DEPTH`), and a beach
+  is sand on sandstone from the sea floor up, so nothing hangs over open water. A district plot is 8 by 6: a flush coloured plinth (the engine
   has no step-up, so a raised one would need a jump), an arch with a 3-wide,
   4-tall opening and a lantern on top, built in its district's own manner
   (`trials_island_arch.rs`): Make oak columns with copper capitals and a cream

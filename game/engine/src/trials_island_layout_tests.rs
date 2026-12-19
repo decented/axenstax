@@ -377,6 +377,32 @@ fn no_sand_or_gravel_rests_on_water_air_or_the_sea_floor() {
     }
 }
 
+/// The island stands on the sea floor: under every land or beach column there
+/// is no water, down to the sea's lowest row, so nothing
+/// hangs over open sea (review 2, N12).
+#[test]
+fn the_island_stands_on_the_sea_floor() {
+    let def = crate::scenario::trials_island_def();
+    assert_eq!(def.water_depth.map(i32::from), Some(SEA_DEPTH), "the island world's sea is SEA_DEPTH deep");
+    for (name, island) in islands() {
+        let b = island.shape.bounds();
+        for x in b.min_x..=b.max_x {
+            for z in b.min_z..=b.max_z {
+                // The land and its beaches (a bridge's deck spans open water).
+                let top = island.block_at(x, GROUND_Y, z);
+                if !matches!(island.ground(x, z), Some(Ground::Land | Ground::Sand)) || top == block::WATER {
+                    continue;
+                }
+                // Down to the sea's lowest water row, over its sand floor.
+                for y in GROUND_Y - SEA_DEPTH + 1..GROUND_Y {
+                    let b = island.block_at(x, y, z);
+                    assert!(b != KEEP && b != block::WATER && b != block::AIR, "{name}: {x},{z} hangs over {b} at {y}");
+                }
+            }
+        }
+    }
+}
+
 /// Shapes from the smallest island to one many rows past today's.
 fn shapes() -> Vec<Shape> {
     (3..=7).flat_map(|rows| (0..=3).map(move |bloom_rows| Shape { rows, bloom_rows })).collect()
