@@ -53,21 +53,24 @@
       { "from": [6, -3, -12], "to": [29, -1, 11], "block": "water" },
       { "from": [10, -3, -8], "to": [25, -1, 7], "block": "sand" },
       { "from": [12, -1, -6], "to": [23, -1, 5], "block": "dirt" },
-      { "from": [6, -1, 0], "to": [9, -1, 0], "block": "oak_planks" }
+      { "from": [6, -1, 0], "to": [9, -1, 0], "block": "oak_planks" },
+      { "from": [5, -1, -1], "to": [9, -1, 1], "block": "oak_planks" }
     ],
     "blocks": [
-      { "at": [1, 0, 1], "block": "chest" }
+      { "at": [1, 0, 1], "block": "chest" },
+      { "at": [5, 0, -2], "block": "oak_fence_post" },
+      { "at": [5, 1, -2], "block": "lantern" },
+      { "at": [5, 0, 2], "block": "oak_fence_post" },
+      { "at": [5, 1, 2], "block": "lantern" }
     ],
     "mobs": [
-      { "at": [-4, 0, -3], "mob": "sheep", "count": 2 },
-      { "at": [-4, 0, 3], "mob": "chicken", "count": 2 },
-      { "at": [-6, 0, 0], "mob": "rabbit", "count": 2 }
+      { "at": [4, 0, -4], "mob": "sheep", "count": 2 },
+      { "at": [3, 0, 3], "mob": "chicken", "count": 2 },
+      { "at": [2, 0, -2], "mob": "rabbit", "count": 2 }
     ],
+    "look": [15, 0, 0],
     "drained": [
-      {
-        "area": { "from": [10, -1, -8], "to": [25, 6, 7] },
-        "level": 0.05
-      }
+      { "area": {"from": [10, -1, -8], "to": [25, 6, 7]}, "level": 0.05 }
     ]
   }
 }

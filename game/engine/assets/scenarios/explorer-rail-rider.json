@@ -38,8 +38,28 @@
     "blocks": [
       { "at": [12, -1, 0], "block": "amethyst" },
       { "at": [13, 0, 0], "block": "fence_post" },
-      { "at": [13, 1, 0], "block": "lantern" }
-    ]
+      { "at": [13, 1, 0], "block": "lantern" },
+      { "at": [2, -1, -1], "block": "spruce_planks" },
+      { "at": [2, -1, 1], "block": "spruce_planks" },
+      { "at": [4, -1, -1], "block": "spruce_planks" },
+      { "at": [4, -1, 1], "block": "spruce_planks" },
+      { "at": [6, -1, -1], "block": "spruce_planks" },
+      { "at": [6, -1, 1], "block": "spruce_planks" },
+      { "at": [8, -1, -1], "block": "spruce_planks" },
+      { "at": [8, -1, 1], "block": "spruce_planks" },
+      { "at": [10, -1, -1], "block": "spruce_planks" },
+      { "at": [10, -1, 1], "block": "spruce_planks" },
+      { "at": [13, 0, -1], "block": "oak_fence_post" },
+      { "at": [13, 1, -1], "block": "oak_fence_post" },
+      { "at": [13, 2, -1], "block": "oak_fence_post" },
+      { "at": [13, 3, -1], "block": "paper_lantern_yellow" },
+      { "at": [13, 0, 1], "block": "oak_fence_post" },
+      { "at": [13, 1, 1], "block": "oak_fence_post" },
+      { "at": [13, 2, 1], "block": "oak_fence_post" },
+      { "at": [13, 3, 1], "block": "paper_lantern_yellow" },
+      { "at": [13, 3, 0], "block": "oak_planks" }
+    ],
+    "look": [7, 0, 0]
   },
   "world_type": "flat"
 }

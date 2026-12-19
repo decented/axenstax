@@ -74,16 +74,27 @@
       { "at": [7, 0, 2], "block": "oak_log" },
       { "at": [20, 0, -11], "block": "oak_log" },
       { "at": [28, 0, 8], "block": "oak_log" },
-      { "at": [1, 0, 1], "block": "chest" }
+      { "at": [1, 0, 1], "block": "chest" },
+      { "at": [4, 0, -2], "block": "cobblestone" },
+      { "at": [4, 1, -2], "block": "cobblestone" },
+      { "at": [4, 2, -2], "block": "cobblestone" },
+      { "at": [4, 0, 2], "block": "cobblestone" },
+      { "at": [4, 1, 2], "block": "cobblestone" },
+      { "at": [4, 3, -2], "block": "oak_planks" },
+      { "at": [4, 3, -1], "block": "oak_planks" },
+      { "at": [1, 0, -4], "block": "dark_oak_planks" },
+      { "at": [2, 0, -4], "block": "dark_oak_planks" },
+      { "at": [3, 0, -4], "block": "dark_oak_planks" },
+      { "at": [5, 0, 3], "block": "dark_oak_planks" },
+      { "at": [5, 0, 4], "block": "dark_oak_planks" },
+      { "at": [5, 0, 5], "block": "dark_oak_planks" }
     ],
     "mobs": [
       { "at": [19, 0, 4], "mob": "villager", "count": 5 }
     ],
+    "look": [14, 1, 0],
     "drained": [
-      {
-        "area": { "from": [6, -1, -12], "to": [29, 6, 11] },
-        "level": 0.05
-      }
+      { "area": {"from": [6, -1, -12], "to": [29, 6, 11]}, "level": 0.05 }
     ]
   }
 }

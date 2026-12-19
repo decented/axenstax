@@ -56,13 +56,17 @@
       { "from": [6, 0, 0], "to": [25, 0, 9], "block": "wheat_stage_0" }
     ],
     "blocks": [
-      { "at": [1, 0, 1], "block": "chest" }
+      { "at": [1, 0, 1], "block": "chest" },
+      { "at": [5, 0, -4], "block": "oak_fence_post" },
+      { "at": [5, 0, -3], "block": "oak_fence_post" },
+      { "at": [5, 0, -2], "block": "oak_fence_post" },
+      { "at": [5, 0, 2], "block": "oak_fence_post" },
+      { "at": [5, 0, 4], "block": "oak_fence_post" },
+      { "at": [4, 0, 3], "block": "hay_bale" }
     ],
+    "look": [13, 0, -1],
     "drained": [
-      {
-        "area": { "from": [4, -1, -12], "to": [27, 6, 11] },
-        "level": 0.05
-      }
+      { "area": {"from": [4, -1, -12], "to": [27, 6, 11]}, "level": 0.05 }
     ]
   }
 }

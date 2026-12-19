@@ -76,79 +76,28 @@
   "mobs_enabled": false,
   "arena": {
     "blocks": [
-      {
-        "at": [
-          3,
-          -1,
-          -1
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          3,
-          -1,
-          1
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          3,
-          0,
-          -1
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          3,
-          1,
-          -1
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          3,
-          0,
-          1
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          3,
-          1,
-          1
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          3,
-          0,
-          0
-        ],
-        "block": "stone"
-      },
-      {
-        "at": [
-          3,
-          1,
-          0
-        ],
-        "block": "stone"
-      }
-    ]
+      { "at": [5, -1, -1], "block": "stone" },
+      { "at": [5, -1, 0], "block": "stone" },
+      { "at": [5, -1, 1], "block": "stone" },
+      { "at": [5, 0, -1], "block": "stone" },
+      { "at": [5, 1, -1], "block": "stone" },
+      { "at": [5, 0, 1], "block": "stone" },
+      { "at": [5, 1, 1], "block": "stone" },
+      { "at": [5, 0, 0], "block": "stone" },
+      { "at": [5, 1, 0], "block": "stone" },
+      { "at": [5, -1, -2], "block": "stone" },
+      { "at": [5, -1, 2], "block": "stone" },
+      { "at": [5, 0, -2], "block": "stone" },
+      { "at": [5, 0, 2], "block": "stone" },
+      { "at": [5, 1, -2], "block": "stone" },
+      { "at": [5, 1, 2], "block": "stone" },
+      { "at": [5, 2, -2], "block": "stone" },
+      { "at": [5, 2, 2], "block": "stone" },
+      { "at": [5, 2, -1], "block": "dark_oak_planks" },
+      { "at": [5, 2, 0], "block": "dark_oak_planks" },
+      { "at": [5, 2, 1], "block": "dark_oak_planks" }
+    ],
+    "look": [5, 1, 0]
   },
   "world_type": "flat"
 }

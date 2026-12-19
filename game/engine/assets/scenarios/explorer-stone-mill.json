@@ -126,19 +126,19 @@
   "mobs_enabled": false,
   "arena": {
     "fills": [
-      {
-        "from": [
-          2,
-          -1,
-          -2
-        ],
-        "to": [
-          6,
-          -1,
-          2
-        ],
-        "block": "stone"
-      }
-    ]
+      { "from": [1, -1, -3], "to": [7, -1, -3], "block": "cobbled_deepslate" },
+      { "from": [1, -1, 3], "to": [7, -1, 3], "block": "cobbled_deepslate" },
+      { "from": [1, -1, -2], "to": [1, -1, 2], "block": "cobbled_deepslate" },
+      { "from": [7, -1, -2], "to": [7, -1, 2], "block": "cobbled_deepslate" },
+      { "from": [2, -1, -2], "to": [6, -1, 2], "block": "stone" }
+    ],
+    "blocks": [
+      { "at": [8, 0, -3], "block": "cobblestone" },
+      { "at": [8, 1, -3], "block": "cobblestone" },
+      { "at": [8, 0, -2], "block": "cobblestone" },
+      { "at": [8, 0, 3], "block": "cobblestone" },
+      { "at": [9, 0, 3], "block": "cobblestone" }
+    ],
+    "look": [4, -1, 0]
   }
 }
