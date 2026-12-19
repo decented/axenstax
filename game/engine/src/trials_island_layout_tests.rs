@@ -15,6 +15,26 @@ fn all_open() -> Vec<SlotInput> {
     slots
 }
 
+/// Every trial open, and many more on every shelf, as if the shelves kept
+/// filling: the island grown well past today's.
+fn grown() -> Vec<SlotInput> {
+    let mut slots = all_open();
+    for (i, district) in [District::Make, District::Tend, District::Tech, District::Brave, District::Bloom].into_iter().enumerate() {
+        for n in 0..(12 + 3 * i) {
+            let token: &'static str = Box::leak(format!("more-{district:?}-{n}").into_boxed_str());
+            let diorama = vec![([0, 0, 0], block::STONE), ([4, 3, 1], block::OAK_PLANKS)];
+            slots.push(SlotInput { token, district, state: SlotState::Open { title: token.to_string() }, diorama });
+        }
+    }
+    slots
+}
+
+/// The islands every walk and doorway check runs on: all open, a fresh
+/// player's, and the grown one (review 2, N3).
+fn islands() -> Vec<(&'static str, IslandLayout)> {
+    vec![("all open", layout(&all_open())), ("fresh", layout_for(&TrialBests::default())), ("grown", layout(&grown()))]
+}
+
 fn token_of(tref: &TrialRef) -> &'static str {
     match tref {
         TrialRef::Race(id) | TrialRef::Challenge(id) => id,
@@ -59,15 +79,7 @@ fn every_trial_has_a_doorway_when_all_are_open() {
 #[test]
 fn the_island_grows_for_new_trials_and_no_plot_moves() {
     let before = layout(&all_open());
-    let mut slots = all_open();
-    // Many more trials on every shelf, as if the shelves kept filling.
-    for (i, district) in [District::Make, District::Tend, District::Tech, District::Brave, District::Bloom].into_iter().enumerate() {
-        for n in 0..(12 + 3 * i) {
-            let token: &'static str = Box::leak(format!("more-{district:?}-{n}").into_boxed_str());
-            let diorama = vec![([0, 0, 0], block::STONE), ([4, 3, 1], block::OAK_PLANKS)];
-            slots.push(SlotInput { token, district, state: SlotState::Open { title: token.to_string() }, diorama });
-        }
-    }
+    let slots = grown();
     let after = layout(&slots);
     assert!(after.shape.rows > before.shape.rows && after.shape.bloom_rows > before.shape.bloom_rows, "it grew");
     assert_eq!(after.doorways.len(), slots.len(), "every new trial has a doorway too");
@@ -151,11 +163,12 @@ fn everything_fits_within_the_island() {
     }
 }
 
-/// Can a player walk from spawn to every doorway's return spot? (Floor under
-/// the feet, room for the body; flowers are walked through.)
+/// Can a player walk from spawn to every doorway's return spot and into every
+/// cell of its opening, on today's island and a grown one? (Floor under the
+/// feet, room for the body; flowers are walked through.)
 #[test]
 fn every_doorway_can_be_walked_to_from_the_plaza() {
-    for island in [layout(&all_open()), layout_for(&TrialBests::default())] {
+    for (name, island) in islands() {
         let open = |b: BlockId| b == block::AIR || [block::CORNFLOWER, block::FIELD_POPPY, block::BUTTERCUP].contains(&b);
         let stand = |x: i32, z: i32| {
             let floor = island.block_at(x, GROUND_Y, z);
@@ -174,7 +187,12 @@ fn every_doorway_can_be_walked_to_from_the_plaza() {
         }
         for d in &island.doorways {
             let at = (d.return_pos[0].floor() as i32, d.return_pos[2].floor() as i32);
-            assert!(seen.contains(&at), "{}'s doorway cannot be walked to", d.token);
+            assert!(seen.contains(&at), "{name}: {}'s doorway cannot be walked to", d.token);
+            for x in d.open_min[0]..=d.open_max[0] {
+                for z in d.open_min[1]..=d.open_max[1] {
+                    assert!(seen.contains(&(x, z)), "{name}: {}'s opening at {x},{z} cannot be walked into", d.token);
+                }
+            }
         }
     }
 }
@@ -266,23 +284,26 @@ fn signs_carry_names_and_hints_only_never_counts_or_money_words() {
 
 #[test]
 fn a_doorway_opens_in_its_arch_and_holds_on_its_plinth_only() {
-    let island = layout_for(&TrialBests::default());
-    for d in &island.doorways {
-        let mid = |a: [i32; 2], b: [i32; 2]| [(a[0] + b[0]) as f32 / 2.0 + 0.5, (GROUND_Y + 1) as f32, (a[1] + b[1]) as f32 / 2.0 + 0.5];
-        let inside = mid(d.open_min, d.open_max);
-        assert!(d.opens_at(inside) && d.holds(inside), "{}", d.token);
-        assert_eq!(island.doorway_opening_at(inside).map(|o| o.token), Some(d.token));
-        assert!(!d.holds(d.return_pos), "{} returns the player outside the doorway", d.token);
-        assert!(!d.opens_at([inside[0], inside[1] + 4.0, inside[2]]), "standing on the arch is not walking in");
-        // The opening is open air, the return spot is clear ground.
-        for (x, z) in [(d.open_min[0], d.open_min[1]), (d.open_max[0], d.open_max[1])] {
-            for y in GROUND_Y + 1..=GROUND_Y + 4 {
-                assert_eq!(island.block_at(x, y, z), block::AIR, "{} opening blocked at {x},{y},{z}", d.token);
+    // Every district's arch (all open), a fresh player's and a grown island.
+    for (_, island) in islands() {
+        for d in &island.doorways {
+            let mid = |a: [i32; 2], b: [i32; 2]| [(a[0] + b[0]) as f32 / 2.0 + 0.5, (GROUND_Y + 1) as f32, (a[1] + b[1]) as f32 / 2.0 + 0.5];
+            let inside = mid(d.open_min, d.open_max);
+            assert!(d.opens_at(inside) && d.holds(inside), "{}", d.token);
+            assert_eq!(island.doorway_opening_at(inside).map(|o| o.token), Some(d.token));
+            assert!(!d.holds(d.return_pos), "{} returns the player outside the doorway", d.token);
+            assert!(!d.opens_at([inside[0], inside[1] + 4.0, inside[2]]), "standing on the arch is not walking in");
+            // The opening is open air, the return spot is clear ground.
+            let cells = (d.open_min[0]..=d.open_max[0]).flat_map(|x| (d.open_min[1]..=d.open_max[1]).map(move |z| (x, z)));
+            for (x, z) in cells {
+                for y in GROUND_Y + 1..=GROUND_Y + 4 {
+                    assert_eq!(island.block_at(x, y, z), block::AIR, "{} opening blocked at {x},{y},{z}", d.token);
+                }
             }
+            let (rx, rz) = (d.return_pos[0].floor() as i32, d.return_pos[2].floor() as i32);
+            assert_eq!(island.block_at(rx, GROUND_Y + 1, rz), block::AIR, "{} return spot blocked", d.token);
+            assert!(island.block_at(rx, GROUND_Y, rz) != block::WATER);
         }
-        let (rx, rz) = (d.return_pos[0].floor() as i32, d.return_pos[2].floor() as i32);
-        assert_eq!(island.block_at(rx, GROUND_Y + 1, rz), block::AIR, "{} return spot blocked", d.token);
-        assert!(island.block_at(rx, GROUND_Y, rz) != block::WATER);
     }
 }
 
@@ -473,16 +494,26 @@ fn the_landing_looks_clear_down_the_avenue() {
 /// Each district builds its doorways its own way.
 #[test]
 fn every_district_has_its_own_arch() {
-    let island = layout(&all_open());
-    let mut seen = Vec::new();
-    for district in [District::Make, District::Tend, District::Tech, District::Brave, District::Bloom] {
-        let token = inputs(&TrialBests::default()).into_iter().find(|s| s.district == district).unwrap().token;
-        let d = island.doorway(token).unwrap();
-        // The arch's pillars: one cell either side of the opening.
-        let (x, z) = if d.open_min[0] == d.open_max[0] { (d.open_min[0], d.open_min[1] - 1) } else { (d.open_min[0] - 1, d.open_min[1]) };
-        let look: Vec<BlockId> = (GROUND_Y + 1..=GROUND_Y + 7).map(|y| island.block_at(x, y, z)).collect();
-        assert!(!seen.contains(&look), "{district:?} builds like another district: {look:?}");
-        seen.push(look);
+    for (name, slots) in [("all open", all_open()), ("grown", grown())] {
+        let island = layout(&slots);
+        let mut seen = Vec::new();
+        for district in [District::Make, District::Tend, District::Tech, District::Brave, District::Bloom] {
+            // The arch's pillar: one cell to the side of the opening. Every
+            // doorway of a district builds the same arch.
+            let looks: Vec<Vec<BlockId>> = slots
+                .iter()
+                .filter(|s| s.district == district)
+                .map(|s| {
+                    let d = island.doorway(s.token).unwrap_or_else(|| panic!("{name}: {} has no doorway", s.token));
+                    let (x, z) = if d.open_min[0] == d.open_max[0] { (d.open_min[0], d.open_min[1] - 1) } else { (d.open_min[0] - 1, d.open_min[1]) };
+                    (GROUND_Y + 1..=GROUND_Y + 7).map(|y| island.block_at(x, y, z)).collect()
+                })
+                .collect();
+            let look = looks.first().cloned().unwrap_or_else(|| panic!("{name}: {district:?} has no doorway"));
+            assert!(looks.iter().all(|l| *l == look), "{name}: {district:?} builds its arches two ways: {looks:?}");
+            assert!(!seen.contains(&look), "{name}: {district:?} builds like another district: {look:?}");
+            seen.push(look);
+        }
     }
 }
 
