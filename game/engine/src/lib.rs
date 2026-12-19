@@ -55,6 +55,7 @@ mod controls;
 // Settings → Controls: the one table of what every key and mouse button does,
 // and its Settings list (Spec 05 §1.9).
 mod keybindings;
+mod trial_keys; // Trial how-to prose follows the player's key bindings.
 mod keybindings_ui;
 mod biome;
 mod bloom;

@@ -24465,6 +24465,8 @@ impl super::GameState {
                         if hint.is_empty() {
                             steps
                         } else {
+                            // The tip names keys: show the ones the player has now.
+                            let hint = crate::trial_keys::follow_bindings(hint, self.input.bindings());
                             format!("{steps}\n\nSatoshi's tip: {hint}")
                         }
                     };
