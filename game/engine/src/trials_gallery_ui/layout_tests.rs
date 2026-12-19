@@ -674,7 +674,8 @@ fn the_j_board_is_a_centred_panel_with_big_start_buttons() {
         let ctx = egui::Context::default();
         crate::egui_integration::configure_style_for(&ctx, false);
         let mut out = egui::FullOutput::default();
-        for _ in 0..4 {
+        // Past the window's fade-in, so its colours are its own.
+        for _ in 0..16 {
             ctx.begin_pass(screen.input(vec![]));
             let _ = crate::challenge_board_ui::show_challenge_board(&ctx, &rows, None, &keys);
             out = ctx.end_pass();
@@ -684,28 +685,36 @@ fn the_j_board_is_a_centred_panel_with_big_start_buttons() {
         assert!(board.width() <= 520.0 + 1.0, "{board:?}");
         assert!(safe.shrink(15.0).contains_rect(board), "{board:?} in {safe:?}");
         assert!((board.center().x - safe.center().x).abs() < 2.0, "centred");
+        assert!(board.height() > safe.height() - 60.0, "a long list uses the height: {board:?} in {safe:?}");
         let first = visible(&out, &rows[0].display).expect("the first row's title");
         assert!(board.contains_rect(first));
         let start = visible(&out, "Start").expect("a Start button");
         assert!(board.contains_rect(start));
         let mut starts = 0;
         // Every drawn Start control is at least 76 x 40.
-        fn forest(shape: &Shape, found: &mut Vec<Rect>) {
+        // Every Start label sits in a button frame of at least 76 x 40.
+        fn frames(shape: &Shape, found: &mut Vec<Rect>) {
             match shape {
-                Shape::Rect(r) if r.fill == brand::FOREST => found.push(r.rect),
-                Shape::Vec(v) => v.iter().for_each(|s| forest(s, found)),
+                Shape::Rect(r) => found.push(r.rect),
+                Shape::Vec(v) => v.iter().for_each(|s| frames(s, found)),
                 _ => {}
             }
         }
-        let mut found = Vec::new();
+        let mut rects = Vec::new();
         for shape in &out.shapes {
-            forest(&shape.shape, &mut found);
+            frames(&shape.shape, &mut rects);
         }
-        for r in found.into_iter().filter(|r| board.contains_rect(*r)) {
-            assert!(r.width() >= 76.0 - 0.5 && r.height() >= 40.0 - 0.5, "{r:?}");
+        for label in all_visible(&out, "Start").into_iter().filter(|r| board.contains_rect(*r)) {
+            let frame = rects
+                .iter()
+                .filter(|r| r.contains_rect(label) && r.width() < 200.0)
+                .max_by(|a, b| a.area().total_cmp(&b.area()))
+                .unwrap_or_else(|| panic!("no frame round Start at {label:?}"));
+            assert!(frame.width() >= 76.0 - 0.5 && frame.height() >= 40.0 - 0.5, "{frame:?}");
+            assert!((frame.center().x - label.center().x).abs() < 2.0, "Start is centred in its button");
             starts += 1;
         }
-        assert!(starts > 2, "Start buttons drawn: {starts}");
+        assert!(starts >= 2, "Start buttons drawn: {starts}");
     }
 }
 

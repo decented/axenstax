@@ -183,7 +183,12 @@ pub fn show_challenge_board(
             let active_display = active.map(|(n, _, _)| n.split_once(" \u{2014} ").map_or(n, |(h, _)| h));
             let mut last_shelf = None;
             // The list is longer than a small screen: it scrolls, and the banner above stays.
-            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+            let list_h = (max_h - 2.0 * (PAD + 1.0) - ui.min_rect().height() - 8.0).max(80.0);
+            egui::ScrollArea::vertical()
+                .max_height(list_h)
+                .min_scrolled_height(list_h)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
                 window_pad::scroll(ui);
                 ui.spacing_mut().item_spacing.y = 4.0;
                 for row in rows {
@@ -268,7 +273,12 @@ fn draw_row(
         .corner_radius(10.0)
         .min_size(button.size());
     let pressed = ui
-        .scope_builder(egui::UiBuilder::new().max_rect(button), |ui| window_pad::button(ui, row.name, (), true, start))
+        .scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(button)
+                .layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)),
+            |ui| window_pad::button(ui, row.name, (), true, start),
+        )
         .inner;
     if pressed {
         result.start = Some(row.name.to_string());

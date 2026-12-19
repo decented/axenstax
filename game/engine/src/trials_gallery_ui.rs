@@ -529,6 +529,7 @@ pub fn draw(
                         line_and_switch(ui);
                     } else {
                         ui.horizontal(|ui| {
+                            ui.set_min_height(crate::ui_safe_area::HIT);
                             line_and_switch(ui);
                         });
                     }
