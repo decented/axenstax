@@ -1,0 +1,38 @@
+{
+  "kind": "Challenge",
+  "display_name": "The Bookbinder \u2014 bind a book and make a quill to go with it",
+  "card_art": [
+    { "block": "oak_planks", "at": [0, 0, 0] },
+    { "block": "oak_planks", "at": [1, 0, 0] },
+    { "block": "crafting_table", "at": [0, 1, 0] },
+    { "block": "oak_log", "at": [1, 1, 0] },
+    { "block": "lamp", "at": [1, 1, 1] }
+  ],
+  "unlock": {
+    "after": ["craft"],
+    "hint": "Something about paper and a feather\u2026"
+  },
+  "kit": [
+    { "name": "papyrus_sheet", "count": 3 },
+    { "name": "leather", "count": 1 },
+    { "name": "feather", "count": 1 },
+    { "name": "black_dye", "count": 1 }
+  ],
+  "objective": {
+    "Sequence": {
+      "steps": [
+        { "Action": { "event": { "CraftItem": { "item": { "Material": "Book" } } }, "count": 1 } },
+        { "Action": { "event": { "CraftItem": { "item": "book_and_quill" } }, "count": 1 } }
+      ]
+    }
+  },
+  "game_mode": "survival",
+  "time_lock": "day",
+  "world_type": "flat",
+  "mobs_enabled": false,
+  "arena": {
+    "blocks": [
+      { "at": [2, -1, 0], "block": "crafting_table" }
+    ]
+  }
+}

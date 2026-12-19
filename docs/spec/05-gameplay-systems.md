@@ -3409,13 +3409,13 @@ craft filter), `trials_unlock.rs` (unlock by doing), `trials.rs` (`TRIAL_ORDER`,
 
 ### 8b.1 The list
 
-34 challenges (onboarding + 33 `explorer-*.json`), plus the three ghost Races.
+37 challenges (onboarding + 36 `explorer-*.json`), plus the three ghost Races.
 `TRIAL_ORDER` is the single order:
 
 1. **Front shelf** — the first `FRONT_SHELF_LEN` (10) entries, visible from the
    start, one per core verb: onboarding (First Light), mine, craft, build,
    smelt, harvest, cook-three, tame-wolf, ride, kill.
-2. **Unlocked by doing** (23), grouped Make → Tend → Tech → Brave → Bloom; within a
+2. **Unlocked by doing** (26), grouped Make → Tend → Tech → Brave → Bloom; within a
    shelf a trial comes after the ones that unlock it. Each has an `unlock`:
 
    | Token | Appears when |
@@ -3437,6 +3437,9 @@ craft filter), `trials_unlock.rs` (unlock by doing), `trials.rs` (`TRIAL_ORDER`,
    | breach-and-clear | after kill |
    | armour-up | after smelt AND kill |
    | champion | after armour-up |
+   | bookbinder | after craft |
+   | long-table (Tend shelf) | on `HoldFeast`, or after cook-three |
+   | common-ground (Tend shelf) | on `ClaimCommons`, or after claim-plot |
    | grey-quarry (Bloom shelf) | on `PlaceWentGrey`, or after generator |
 3. **Clock corner** — Scavenger (typed Make; the gallery files it with the
    races), sprint, cross-country, marathon. Always visible, never unlocked.

@@ -98,6 +98,12 @@ impl<'de> Deserialize<'de> for ItemKind {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let v = serde_json::Value::deserialize(d)?;
         if let serde_json::Value::String(name) = &v {
+            // `ItemKind::Book` serialises as the bare string "Book", but the NAME "book" is
+            // the plain Book material (`/give book`). Read the exact serialised spelling back
+            // as the variant, so a def round-trips through its own JSON (The Bookbinder).
+            if name == "Book" {
+                return Ok(ItemKind::Book);
+            }
             return ItemKind::from_name(name).ok_or_else(|| {
                 serde::de::Error::custom(format!(
                     "unknown item name '{name}' (use a /give name such as iron_pickaxe, or an \
@@ -132,6 +138,17 @@ mod tests {
         assert_eq!(back, k);
         let err = serde_json::from_str::<ItemKind>("\"no_such_thing\"").unwrap_err().to_string();
         assert!(err.contains("no_such_thing"), "{err}");
+    }
+
+    #[test]
+    fn a_book_and_quill_kind_round_trips_through_its_own_json() {
+        let json = serde_json::to_string(&ItemKind::Book).unwrap();
+        assert_eq!(serde_json::from_str::<ItemKind>(&json).unwrap(), ItemKind::Book);
+        // The plain Book material is a different kind, with its own typed form.
+        let material = ItemKind::Material(MaterialId::Book);
+        let json = serde_json::to_string(&material).unwrap();
+        assert_eq!(serde_json::from_str::<ItemKind>(&json).unwrap(), material);
+        assert_eq!(serde_json::from_str::<ItemKind>("\"book_and_quill\"").unwrap(), ItemKind::Book);
     }
 
     #[test]
