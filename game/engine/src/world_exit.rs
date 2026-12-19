@@ -905,6 +905,7 @@ impl crate::GameState {
         self.play_timing.route = Default::default();
         self.scenario = None;
         self.scenario_fresh_arena = false;
+        self.trial_end = Default::default();
         self.active_trial = None;
         self.trial_outcome = None;
         self.challenge_board_open = false;
@@ -1009,19 +1010,7 @@ impl crate::GameState {
                 self.start_scenario(def);
                 true
             }
-            LaunchMode::Arena => {
-                // Leave first (saving; it cancels anything already queued),
-                // then queue the launch: the lobby's first frame fires it
-                // exactly as if the Trials menu's Play had been clicked. A save
-                // that failed keeps the player here, told why — no hop.
-                !self.leave_then(SaveChoice::Save, ExitTo::Lobby, move |game| {
-                    game.pending_menu_action = Some((
-                        crate::menu::MenuAction::PlayScenario { def: Box::new(def) },
-                        web_time::Instant::now(),
-                    ));
-                    game.release_cursor();
-                })
-            }
+            LaunchMode::Arena => !self.hop_to_arena(def, None),
             LaunchMode::Refused => {
                 self.toast = Some((
                     ARENA_ONLINE_REFUSAL.to_string(),
@@ -1030,6 +1019,43 @@ impl crate::GameState {
                 true
             }
         }
+    }
+
+    /// Leave this arena for a fresh run of `def` (a Trial's "Try again", or
+    /// its end card's "Next" with the next trial's `token`), launched exactly
+    /// as the gallery's Play launches it. A trial launched from the island
+    /// keeps its way back across the hop: "Back to Trials" from the new run
+    /// still lands at the island, at the new trial's doorway. Returns false if
+    /// the player stayed (a save that failed, told why).
+    pub(crate) fn relaunch_in_fresh_arena(&mut self, def: ScenarioDef, token: Option<&str>) -> bool {
+        let ret = self
+            .island_return
+            .clone()
+            .filter(|r| self.world_name.starts_with(&r.trial_folder))
+            .map(|r| match token {
+                Some(t) => crate::trials_island_flow::IslandReturn {
+                    token: t.to_string(),
+                    trial_folder: crate::trials_island_flow::trial_folder(&def),
+                },
+                None => r,
+            });
+        self.hop_to_arena(def, ret)
+    }
+
+    /// Leave first (saving; it cancels anything already queued), then queue
+    /// the launch: the lobby's first frame fires it exactly as if the Trials
+    /// gallery's Play had been clicked. A save that failed keeps the player
+    /// here, told why: no hop, and `false`.
+    fn hop_to_arena(&mut self, def: ScenarioDef, island_return: Option<crate::trials_island_flow::IslandReturn>) -> bool {
+        self.leave_then(SaveChoice::Save, ExitTo::Lobby, move |game| {
+            game.pending_menu_action = Some((
+                crate::menu::MenuAction::PlayScenario { def: Box::new(def) },
+                web_time::Instant::now(),
+            ));
+            // `leave_world` forgot the island; a relaunch remembers it again.
+            game.island_return = island_return;
+            game.release_cursor();
+        })
     }
 }
 

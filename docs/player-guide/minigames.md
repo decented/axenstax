@@ -56,6 +56,14 @@ unticking it puts the list back as it was.
 You can also choose **Walk the island** and step into a doorway to read its
 card. Choose **Play** to start or step back out to keep exploring.
 
+When you finish a Trial, its card gives you a choice. **Next** starts the
+next Trial you have not done yet, and the card tells you if you have just
+unlocked a new one. **Keep playing** closes the card and leaves you where you
+are (open the pause menu and choose **Leave** when you are done). **Try
+again** starts the same Trial from the beginning in a fresh place, with the
+raiders, animals and kit all back. **Back to Trials** takes you back to the
+pictures, or to your doorway on the island.
+
 Most Trials let you take your time. Try farming, taming a wolf, wiring a
 lamp or bringing a stripped place back to life in **[The Grey Quarry](grey-quarry.md)**.
 Three small Trials need no gear and no fuss: **The Long Table** (lay a
