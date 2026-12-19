@@ -206,6 +206,62 @@ pub fn route_names(token: &str) -> &'static [String] {
     entry(catalogue(), token).map(|e| e.routes.as_slice()).unwrap_or(&[])
 }
 
+/// The token a `TRIAL_ORDER` entry is known by (a challenge token or a race id).
+pub fn ref_token(tref: &TrialRef) -> &'static str {
+    match *tref {
+        TrialRef::Race(id) | TrialRef::Challenge(id) => id,
+    }
+}
+
+/// Whether the gallery shows this trial: the front shelf always, the rest
+/// once unlocked by doing, and every one when `show_all` (the gallery's
+/// "Show every trial" switch) is on. The same rule as the gallery's rows.
+pub fn gallery_shows(token: &str, bests: &TrialBests, show_all: bool) -> bool {
+    show_all
+        || crate::trials::front_shelf().iter().any(|(_, r)| ref_token(r) == token)
+        || is_unlocked(token, bests)
+}
+
+/// Every trial the gallery shows, in `TRIAL_ORDER` order.
+pub fn shown_tokens(bests: &TrialBests, show_all: bool) -> Vec<&'static str> {
+    TRIAL_ORDER.iter().map(|(_, r)| ref_token(r)).filter(|t| gallery_shows(t, bests, show_all)).collect()
+}
+
+/// Done: a challenge once completed, a race once it has a best time.
+fn trial_done(tref: &TrialRef, bests: &TrialBests) -> bool {
+    match *tref {
+        TrialRef::Race(id) => bests.best(id).is_some(),
+        TrialRef::Challenge(token) => done(catalogue(), token, bests),
+    }
+}
+
+/// The trial an end card's "Next" offers after `token`: a trial the gallery
+/// shows this player and they have not done yet. One that this run has just
+/// unlocked (`fresh`, in the order given) wins; otherwise the next one in
+/// `TRIAL_ORDER` after `token`, wrapping round to the start, so a player who
+/// began further down still meets the earlier ones. `None` when every shown
+/// trial is done (or the only one left is `token` itself).
+pub fn next_trial(token: &str, bests: &TrialBests, show_all: bool, fresh: &[&str]) -> Option<&'static str> {
+    let open = |tref: &TrialRef| {
+        let t = ref_token(tref);
+        t != token && gallery_shows(t, bests, show_all) && !trial_done(tref, bests)
+    };
+    for f in fresh {
+        if let Some((_, tref)) = TRIAL_ORDER.iter().find(|(_, r)| ref_token(r) == *f)
+            && open(tref)
+        {
+            return Some(ref_token(tref));
+        }
+    }
+    let start = TRIAL_ORDER.iter().position(|(_, r)| ref_token(r) == token).map_or(0, |i| i + 1);
+    TRIAL_ORDER[start..]
+        .iter()
+        .chain(&TRIAL_ORDER[..start])
+        .map(|(_, r)| r)
+        .find(|r| open(r))
+        .map(ref_token)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,5 +461,81 @@ mod tests {
         assert!(is_unlocked("grey-quarry", &plant));
         assert!(refresh_in(cat, &mut plant));
         assert!(plant.unlocked.contains("grey-quarry"));
+    }
+
+    fn done_all(bests: &mut TrialBests, upto: usize) {
+        for (_, r) in &TRIAL_ORDER[..upto] {
+            match *r {
+                TrialRef::Challenge(t) => complete(catalogue(), bests, t),
+                TrialRef::Race(id) => {
+                    bests.submit(id, 100, crate::trials::GhostRecording::new());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn next_trial_is_the_next_shown_trial_not_yet_done() {
+        let none = TrialBests::default();
+        assert_eq!(next_trial("onboarding", &none, false, &[]), Some("mine"));
+        // Done trials are skipped.
+        let mut some = TrialBests::default();
+        complete(catalogue(), &mut some, "mine");
+        complete(catalogue(), &mut some, "craft");
+        assert_eq!(next_trial("onboarding", &some, false, &[]), Some("build"));
+        // Hidden trials are skipped: after the front shelf a new player meets
+        // the clock corner, never a trial the gallery would not show.
+        let after_kill = next_trial("kill", &none, false, &[]).expect("the clock corner is always shown");
+        assert!(gallery_shows(after_kill, &none, false));
+        assert!(!gallery_shows("dye", &none, false));
+        assert_ne!(after_kill, "dye");
+        // With "Show every trial" on, the hidden ones are offered too.
+        assert_eq!(next_trial("kill", &none, true, &[]), Some("dye"));
+    }
+
+    #[test]
+    fn next_trial_wraps_at_the_end_of_the_list() {
+        let none = TrialBests::default();
+        let last = ref_token(&TRIAL_ORDER.last().unwrap().1);
+        assert_eq!(next_trial(last, &none, false, &[]), Some("onboarding"));
+        // An unknown token (a custom /scenario) starts from the top.
+        assert_eq!(next_trial("my-own", &none, false, &[]), Some("onboarding"));
+    }
+
+    #[test]
+    fn next_trial_is_none_when_everything_shown_is_done() {
+        let mut all = TrialBests::default();
+        done_all(&mut all, TRIAL_ORDER.len());
+        all.refresh_unlocks();
+        assert_eq!(next_trial("mine", &all, false, &[]), None);
+        assert_eq!(next_trial("mine", &all, true, &[]), None);
+        // The only one left is the trial just played: no Next either.
+        let mut one_left = TrialBests::default();
+        done_all(&mut one_left, TRIAL_ORDER.len());
+        one_left.completed_challenges.retain(|d| !d.starts_with(&entry(catalogue(), "mine").unwrap().display_name));
+        assert_eq!(next_trial("mine", &one_left, false, &[]), None);
+    }
+
+    #[test]
+    fn a_fresh_unlock_wins_over_the_list_order() {
+        let mut bests = TrialBests::default();
+        complete(catalogue(), &mut bests, "onboarding");
+        assert!(record_event_in(catalogue(), &mut bests, &ChallengeEvent::CatchFish) || is_unlocked("fish", &bests));
+        assert!(gallery_shows("fish", &bests, false));
+        assert_eq!(next_trial("onboarding", &bests, false, &["fish"]), Some("fish"));
+        // A fresh unlock already done, or one the gallery would not show, is passed over.
+        assert_eq!(next_trial("onboarding", &bests, false, &["dye"]), Some("mine"));
+        complete(catalogue(), &mut bests, "fish");
+        assert_eq!(next_trial("onboarding", &bests, false, &["fish"]), Some("mine"));
+    }
+
+    #[test]
+    fn shown_tokens_match_what_the_gallery_rule_shows() {
+        let none = TrialBests::default();
+        let shown = shown_tokens(&none, false);
+        assert_eq!(&shown[..10], &["onboarding", "mine", "craft", "build", "smelt", "harvest", "cook-three", "tame-wolf", "ride", "kill"]);
+        assert!(shown.contains(&"sprint") && shown.contains(&"scavenger"));
+        assert!(!shown.contains(&"dye"));
+        assert_eq!(shown_tokens(&none, true).len(), TRIAL_ORDER.len());
     }
 }

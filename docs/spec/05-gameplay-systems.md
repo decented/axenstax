@@ -3704,7 +3704,8 @@ doorways, launch and return), `trials_island_ui.rs` (the card).
   leaving and, from that trial's world, queues the island again with
   `island_arrival` set to the doorway, where the visit puts the player.
   `leave_world` clears `island_return`, so the pause menu's Save & Quit
-  ("Back to menu") still goes to the lobby.
+  ("Back to menu") still goes to the lobby. A Challenge's "Try again" and "Next" carry
+  it across their hop (§8b.6); Next points it at the new trial's doorway.
 - **Postcards.** Each open doorway whose trial has a postcard
   (`postcard::newest_png`) hangs it as a wall exhibit on the arch's top, the
   image written as `island-postcard-<token>.png` in the island world's
@@ -3721,10 +3722,44 @@ The Race and scenario result cards (`hud_ui_results.rs`) fit the seat's viewport
 with the platform safe area, in egui points. Fixed card heights used to leave the last actions
 below the edge of a phone once a postcard or the recovery flower appeared.
 
-- Reserve the actions first. **Back to Trials** and **Try again** have plain text labels and
-  48-point targets. They stack if the content width falls below 266 points. A Race retries
-  the same Race, a Challenge retries its scenario, and returning follows the existing island
-  or lobby route. Other experiences offer only **Back to Menu**.
+- Reserve the actions first. Every action has a plain text label and a 48-point target. A
+  Race offers **Back to Trials** and **Try again** (stacked below 266 points of content
+  width). A Trial (a Challenge) offers **Next: <title>** when there is a next trial (the
+  primary, on a full-width row of its own), then **Keep playing**, **Try again** and **Back
+  to Trials**, sharing a row when each gets 128 points, else two to a row, else one to a row;
+  the panel grows by the extra rows. A long Next title is truncated. Other experiences offer
+  only **Back to Menu**.
+- **The loop round a Trial** (`trials_loop.rs`, 2026-12-18). The card names the trial by its
+  short title (`trial_title`: the display name before the dash) over "Trial complete!".
+  - **Try again** is one function, `GameState::scenario_try_again`, for the end card and
+    the pause menu (`pause_try_again`; a Race re-arms in place there). A run in its fresh
+    arena (`scenario_fresh_arena`) is relaunched through the gallery's Play path
+    (`world_exit::relaunch_in_fresh_arena`: leave with a save, queue `PlayScenario`), so
+    the world is remade (`ArenaMode::Reuse`), the arena and its mobs are laid and the kit
+    is handed out once. Before, it restarted the steps in the used world: dead raiders stayed
+    dead (four fighting trials could not be won again) and the pause menu's restart dropped
+    the Grey Quarry's tempo, so it could never finish. An overlay run (`/scenario` in the
+    player's own world), or an arena opened to the network, restarts in place; a Place trial
+    there re-lays its terrain (`place_trial::rewind_place_arena`). A trial launched from the
+    island keeps `island_return` across the hop.
+  - **Keep playing** sets `GameState.trial_end.closed`: the card closes, the cursor is
+    captured again and the finished run stays in place (still ended, so nothing fires
+    again). Every end-card gate reads `GameState::scenario_end_card_up`, not the scenario
+    alone. The badge reads "<title> · Done"; the pause menu's Leave is the way out. The
+    postcard is taken when the card first shows, as before.
+  - **Next** is `trials_unlock::next_trial(token, bests, show_all, fresh)`: a trial the
+    gallery shows this player (`gallery_shows`: the front shelf, unlocked by doing, or every
+    one with `show_all`), not done (a race: has a best time), not the one just played. One
+    this run made appear (`fresh`, the gallery's list now less its list when the run began)
+    wins; otherwise the next in `TRIAL_ORDER`, wrapping round to the start. It is worked out
+    once, on the card's first frame after the run is marked done, and launched through the
+    same relaunch; an island launch's way back follows it to the new trial's doorway. When
+    the run made trials appear the card says so in one line ("New trial: <title>").
+    `show_all` is passed `false` until the gallery's "Show every trial" switch is wired
+    (`trials_loop::SHOW_EVERY_TRIAL`, a bridge).
+- **Short names in the HUD.** The top-centre badge, the start toast ("🎯 Trial: <title> —
+  press H for Steps"), the Steps title and the end card use `trial_title`. The badge is
+  centred on its measured width (egui pivot) and wraps inside the seat's view.
 - Hold the same 16:9 picture area while the postcard develops and when the picture arrives.
   A capture failure leaves the result usable without a picture. Short wide screens put the
   picture beside the result. Portrait screens put it above. On a seat with less than 144

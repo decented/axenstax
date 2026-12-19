@@ -576,6 +576,7 @@ mod more_games;
 mod more_games_ui;
 mod trials_island_layout;
 mod trials_unlock;
+mod trials_loop; // Trials: Try again, Keep playing, Next and short titles.
 mod ravine_gen;
 mod mineshaft_gen;
 mod villager_ui;
@@ -1348,21 +1349,27 @@ impl GameState {
         self.capture_cursor();
     }
 
-    /// The scenario end-card "Try again": re-run the same challenge in place
-    /// with fresh progress (gated, review LOW-5).
+    /// The one "Try again" for a Challenge (end card and pause menu, via
+    /// `pause_try_again`). A run in its fresh arena gets a fresh arena,
+    /// relaunched through the same path as the gallery's Play: the world
+    /// remade, the arena and its mobs laid, the kit handed out once. An overlay
+    /// run (`/scenario` in the player's own world) restarts in place, as does
+    /// an arena opened to the network (no arena hop there): a Place trial's
+    /// terrain is re-laid for it (`rewind_place_arena`). Gated (review LOW-5).
     pub(crate) fn scenario_try_again(&mut self) {
         if self.handover_blocks_world_action() {
             return;
         }
         let Some(def) = self.scenario.as_ref().map(|s| s.def().clone()) else { return };
-        // A retry stays in the same world: a trial that was running in its fresh
-        // arena still sets the bloom tempo (`start_scenario` clears the flag).
+        if self.scenario_fresh_arena && !self.networked() {
+            self.relaunch_in_fresh_arena(def, None);
+            return;
+        }
         let fresh_arena = self.scenario_fresh_arena;
         let arena_spawn = self.arena_spawn;
         self.start_scenario(def);
         self.scenario_fresh_arena = fresh_arena;
         self.arena_spawn = arena_spawn;
-        // A Place trial starts over as it first did: terrain re-laid, grey again.
         self.rewind_place_arena();
         self.capture_cursor();
     }
@@ -2169,6 +2176,10 @@ pub(crate) struct GameState {
     pub(crate) island_return: Option<crate::trials_island_flow::IslandReturn>,
     /// The doorway the next island visit puts the player at (back from its trial).
     pub(crate) island_arrival: Option<String>,
+    /// The Challenge end card for the run in progress (`trials_loop`): closed
+    /// by "Keep playing", and its Next and fresh unlocks. Reset when a
+    /// scenario starts or the world changes.
+    pub(crate) trial_end: crate::trials_loop::EndCard,
     /// Stash Column (Prague) — one-shot: the bytes of a skin override-set adopted
     /// from the lobby (the override registry lives on a World, so it can't apply
     /// in the menu). Applied to the next world the player enters on the first play
@@ -2882,6 +2893,7 @@ impl GameState {
             island: None,
             island_return: None,
             island_arrival: None,
+            trial_end: crate::trials_loop::EndCard::default(),
             live_world: None,
             session_saves: crate::world_exit::SessionSaves::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -3958,11 +3970,7 @@ impl ApplicationHandler for App {
                                 // The controls card is up: a stray click outside it
                                 // must NOT re-capture the cursor (the card's "Got it"
                                 // button needs a free pointer). Enter / Esc also close it.
-                            } else if state
-                                .scenario
-                                .as_ref()
-                                .is_some_and(|s| s.shows_blocking_end_card())
-                            {
+                            } else if state.scenario_end_card_up() {
                                 // Scenario end-card modal is up — egui owns its
                                 // "Back to Menu" button and the gamestr opt-in
                                 // overlay sits on top. A stray click must NOT

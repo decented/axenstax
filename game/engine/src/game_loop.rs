@@ -3523,6 +3523,7 @@ impl super::GameState {
     fn restore_world_stats_and_scenario(&mut self, meta: &crate::save::WorldMeta) {
         self.world.total_work = meta.total_work;
         self.world.total_ticks = meta.total_ticks;
+        self.trial_end = Default::default();
         self.scenario = meta.scenario_def.as_ref().and_then(|json| {
             crate::scenario::load_scenario_def(json.as_bytes()).ok().map(|def| {
                 crate::scenario::ScenarioState::resume(
@@ -4215,6 +4216,7 @@ impl super::GameState {
         // WorldMeta in the load path below; a NEW world correctly starts at zero.
         self.scenario = None;
         self.scenario_fresh_arena = false;
+        self.trial_end = Default::default();
         self.arena_spawn = None;
         self.world.total_work = 0;
         self.world.total_ticks = 0;
@@ -4479,6 +4481,9 @@ impl super::GameState {
         self.remove_place_probes();
         self.scenario_fresh_arena = false;
         self.scenario = Some(crate::scenario::ScenarioState::new(def));
+        // A new run: its end card starts shut and open, and remembers what the
+        // gallery showed now, to say what the run unlocked.
+        self.trial_end = crate::trials_loop::EndCard::begin(&self.trial_bests, crate::trials_loop::SHOW_EVERY_TRIAL);
         // Place objectives: a bloom probe over each area.
         self.register_place_probes();
         self.reset_tick_timing();
@@ -4524,7 +4529,8 @@ impl super::GameState {
             .is_some_and(|s| s.def().kind == crate::scenario::ScenarioKind::Challenge);
         let toast_msg = if is_challenge {
             format!(
-                "🎯 Trial: {name} — press {} for Steps",
+                "🎯 Trial: {} — press {} for Steps",
+                crate::trials_loop::trial_title(&name),
                 self.steps_hint()
             )
         } else {
@@ -4542,8 +4548,7 @@ impl super::GameState {
         if is_challenge {
             let (intro, _hint) = crate::scenario::trial_satoshi_for_display(&name);
             if !intro.is_empty() {
-                let card_title =
-                    name.split_once(" — ").map(|(t, _)| t).unwrap_or(name.as_str()).to_string();
+                let card_title = crate::trials_loop::trial_title(&name).to_string();
                 self.satoshi_brief = Some((
                     card_title,
                     intro.to_string(),
@@ -9709,7 +9714,7 @@ impl super::GameState {
         !matches!(self.mode, GameMode::Playing)
             || self.players.first().is_none_or(|p| p.is_dead())
             || self.p0_ui_modal_open()
-            || self.scenario.as_ref().is_some_and(|s| s.shows_blocking_end_card())
+            || self.scenario_end_card_up()
     }
 
     fn steps_allowed(&self) -> bool {
@@ -10147,10 +10152,7 @@ impl super::GameState {
     pub(crate) fn cursor_must_be_free(&self) -> bool {
         self.p0_ui_modal_open()
             || self.players.first().is_some_and(|p| p.is_dead())
-            || self
-                .scenario
-                .as_ref()
-                .is_some_and(|s| s.shows_blocking_end_card())
+            || self.scenario_end_card_up()
             || self.handover_wants_pointer()
             // Trials island — a doorway's card has a Play button to press.
             || self.island_card_open()
@@ -13077,17 +13079,10 @@ impl super::GameState {
                     }
                 }
                 crate::menu::PAUSE_TRY_AGAIN => {
-                    // Restart the active Trial in place (fresh progress). A Race
-                    // re-runs via start_trial; a Challenge re-runs its scenario.
-                    self.trial_outcome = None;
-                    if let Some(trial_id) = self.active_trial.as_ref().map(|at| at.id.clone()) {
-                        self.start_trial(&trial_id);
-                    } else if let Some(def) = self.scenario.as_ref().map(|s| s.def().clone()) {
-                        self.start_scenario(def);
-                    }
-                    self.mode = GameMode::Playing;
-                    self.reset_tick_timing();
-                    self.capture_cursor();
+                    // The same restart as the end card's (`trials_loop`): a
+                    // Race re-arms in place; a Challenge in its arena hops to a
+                    // fresh arena, an overlay run restarts in place.
+                    self.pause_try_again();
                 }
                 crate::menu::PAUSE_LEAVE_TRIAL => {
                     // Leave the Trial → lobby through the one exit. An arena
@@ -13684,7 +13679,7 @@ impl super::GameState {
             // Goal 1 — when the active scenario has ended (end-card showing),
             // gate gameplay interaction so the player can't mine/place behind
             // the modal. Movement is intentionally left alone.
-            if self.scenario.as_ref().is_some_and(|s| s.shows_blocking_end_card()) {
+            if self.scenario_end_card_up() {
                 intent.break_block = false;
                 intent.place_block = false;
                 intent.pick_block = false;
@@ -21242,7 +21237,7 @@ impl super::GameState {
             let mut show_world_hint = false;
             let mut target_reading = false;
             let critical = is_dead || self.controls_card_open || (pidx == 0 && self.trial_outcome.is_some())
-                || self.scenario.as_ref().is_some_and(|s| s.shows_blocking_end_card());
+                || self.scenario_end_card_up();
             if !critical && !painter_open && self.players[pidx].explorer_state.is_none()
                 && (!crafting_open || self.players[pidx].crafting_ui.book_open) {
                 let ui = &self.players[pidx].crafting_ui;
@@ -21277,7 +21272,7 @@ impl super::GameState {
                     crate::trials::TrialDoneAction::TryAgain => self.trial_try_again(&outcome.trial_id),
                     crate::trials::TrialDoneAction::None => {}
                 }
-            } else if self.scenario.as_ref().is_some_and(|s| s.shows_blocking_end_card()) {
+            } else if self.scenario_end_card_up() {
                 // Goal 1 — scenario end-card (modal), priority over the death
                 // screen. "Back to Menu" returns to the world list + clears the
                 // runner (scenarios are transient — the survival save is intact).
@@ -21329,12 +21324,19 @@ impl super::GameState {
                     self.begin_postcard(token);
                 }
                 let slot = if pidx == 0 { self.postcard.slot() } else { crate::postcard_flow::PostcardSlot::None };
+                // Next and what this run unlocked, worked out once, after the
+                // run was marked done above.
+                let settled = challenge_name.as_deref().map(|name| {
+                    let token = crate::postcard::token_for_challenge(name);
+                    self.trial_end.settle(token, &self.trial_bests, crate::trials_loop::SHOW_EVERY_TRIAL).clone()
+                });
                 let act = crate::hud_ui::draw_scenario_end_screen(
                     &self.renderer.egui.ctx,
                     &screen.viewport,
                     pidx,
                     self.scenario.as_ref().unwrap(),
                     slot,
+                    settled.as_ref(),
                 );
                 match act {
                     crate::hud_ui::ScenarioEndAction::BackToMenu => {
@@ -21343,6 +21345,12 @@ impl super::GameState {
                     // Back to the island's doorway when launched from there.
                     crate::hud_ui::ScenarioEndAction::BackToTrials => self.back_to_trials(),
                     crate::hud_ui::ScenarioEndAction::TryAgain => self.scenario_try_again(),
+                    crate::hud_ui::ScenarioEndAction::KeepPlaying => self.keep_playing(),
+                    crate::hud_ui::ScenarioEndAction::Next => {
+                        if let Some(next) = settled.and_then(|s| s.next) {
+                            self.play_next_trial(next.token);
+                        }
+                    }
                     crate::hud_ui::ScenarioEndAction::None => {}
                 }
             } else if is_dead {
@@ -24380,6 +24388,7 @@ impl super::GameState {
                         &screen.viewport,
                         pidx,
                         scenario,
+                        self.trial_end.closed,
                     );
                 }
                 // Nostrich speedometer — shows the wind-up + the water-skim
@@ -24494,7 +24503,7 @@ impl super::GameState {
                             (_, _, Some((d, t))) => format!("Steps done:  {d} / {t}"),
                             _ => String::new(),
                         };
-                        (display, how_to, progress)
+                        (crate::trials_loop::trial_title(&display).to_string(), how_to, progress)
                     } else {
                         // Free play: the controls cheat-sheet, built from the SAME
                         // table as the first-spawn card and the pause menu's

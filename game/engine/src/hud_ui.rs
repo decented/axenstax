@@ -2692,9 +2692,15 @@ pub fn draw_scenario_hud(
     viewport: &ViewportRect,
     player_index: usize,
     scenario: &crate::scenario::ScenarioState,
+    // "Keep playing" closed the end card: the finished run reads "Done".
+    card_closed: bool,
 ) {
+    let title = crate::trials_loop::trial_title(scenario.display_name());
+    let kept_playing = card_closed && scenario.shows_blocking_end_card();
     if crate::touch_input::is_touch_device() {
-        if let Some(label) = touch_trial::status(scenario) {
+        if kept_playing {
+            touch_trial::draw(ctx, viewport, format!("{title} \u{b7} Done"));
+        } else if let Some(label) = touch_trial::status(scenario) {
             touch_trial::draw(ctx, viewport, label);
         }
         return;
@@ -2745,16 +2751,19 @@ pub fn draw_scenario_hud(
         | crate::scenario::Objective::Checklist { .. }
         | crate::scenario::Objective::AnyOf { .. } => {
             if scenario.is_ended() {
-                if scenario.shows_blocking_end_card() {
+                if kept_playing {
+                    format!("✅  {title}  ·  Done")
+                } else if scenario.shows_blocking_end_card() {
                     return; // the blocking completion card (drawn elsewhere) shows the result
+                } else {
+                    format!("✅  {title}  —  complete!")
                 }
-                format!("✅  {}  —  complete!", scenario.display_name())
             } else if let crate::scenario::Objective::Place { .. } = &scenario.def().objective {
                 // A place coming back to life reads in words, never a number
                 // (just the name until its probe has been read, about a second).
                 match scenario.place_stage_phrase() {
-                    Some(phrase) => format!("\u{1F338}  {}  \u{2014}  {phrase}", scenario.display_name()),
-                    None => format!("\u{1F338}  {}", scenario.display_name()),
+                    Some(phrase) => format!("\u{1F338}  {title}  \u{2014}  {phrase}"),
+                    None => format!("\u{1F338}  {title}"),
                 }
             } else if let Some((done, total)) = scenario.objective_progress() {
                 // For a stepped trial, name the step you're on so the badge says
@@ -2774,34 +2783,42 @@ pub fn draw_scenario_hud(
                     None
                 };
                 match step_label {
-                    Some(lbl) => {
-                        format!("🎯  {}  ·  {}/{}  ·  {}", scenario.display_name(), done, total, lbl)
-                    }
-                    None => format!("🎯  {}  —  {} / {}", scenario.display_name(), done, total),
+                    Some(lbl) => format!("🎯  {title}  ·  {done}/{total}  ·  {lbl}"),
+                    None => format!("🎯  {title}  —  {done} / {total}"),
                 }
             } else {
                 return;
             }
         }
     };
-    let approx_w = 200.0_f32;
-    let origin = egui::pos2(
-        vp.x + vp.width / 2.0 - approx_w / 2.0,
-        vp.y + 12.0,
-    );
+    draw_scenario_badge(ctx, &vp, player_index, label);
+}
+
+/// The trial badge's fill.
+const SCENARIO_BADGE_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(20, 30, 60, 220);
+
+/// The badge, top-centre of the seat's view, centred on its measured width
+/// (egui's pivot) and wrapped to fit inside the view.
+fn draw_scenario_badge(ctx: &egui::Context, vp: &ViewportPts, player_index: usize, label: String) {
+    let max_text = (vp.width - 48.0).max(80.0);
     egui::Area::new(egui::Id::new(("scenario_hud", player_index)))
-        .fixed_pos(origin)
+        .pivot(egui::Align2::CENTER_TOP)
+        .fixed_pos(egui::pos2(vp.x + vp.width / 2.0, vp.y + 12.0))
         .interactable(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
             egui::Frame::popup(&ctx.global_style())
-                .fill(egui::Color32::from_rgba_premultiplied(20, 30, 60, 220))
+                .fill(SCENARIO_BADGE_FILL)
                 .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(label)
-                            .size(18.0)
-                            .color(egui::Color32::from_rgb(255, 210, 130))
-                            .strong(),
+                    ui.set_max_width(max_text);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(label)
+                                .size(18.0)
+                                .color(egui::Color32::from_rgb(255, 210, 130))
+                                .strong(),
+                        )
+                        .wrap(),
                     );
                 });
         });
@@ -2839,16 +2856,13 @@ fn scenario_result_text(scenario: &crate::scenario::ScenarioState) -> (String, S
         }
         // Free-roam never ends, so this end card is never shown for it.
         crate::scenario::Objective::FreeRoam => (String::new(), String::new()),
-        // Coverage challenges end NON-blocking (no modal), so this text is not
-        // normally rendered for them; provide a sensible generic result anyway.
+        // A finished Trial (a coverage Challenge): its card names the trial
+        // above this headline, so there is no detail line.
         crate::scenario::Objective::Action { .. }
         | crate::scenario::Objective::Place { .. }
         | crate::scenario::Objective::Sequence { .. }
         | crate::scenario::Objective::Checklist { .. }
-        | crate::scenario::Objective::AnyOf { .. } => (
-            "Challenge complete!".to_string(),
-            scenario.display_name().to_string(),
-        ),
+        | crate::scenario::Objective::AnyOf { .. } => ("Trial complete!".to_string(), String::new()),
     }
 }
 
@@ -2861,8 +2875,12 @@ pub enum ScenarioEndAction {
     BackToMenu,
     /// Challenge trial: return to the Trials column (marked ✓).
     BackToTrials,
-    /// Challenge trial: re-run the same challenge in place.
+    /// Challenge trial: a fresh run (a fresh arena; in place for an overlay).
     TryAgain,
+    /// Challenge trial: close the card and stay in the finished run.
+    KeepPlaying,
+    /// Challenge trial: launch the next trial the card names.
+    Next,
 }
 
 /// Draw the "press A to join" prompt in the bottom-right quadrant when only

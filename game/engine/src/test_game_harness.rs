@@ -330,6 +330,9 @@ mod tests {
     #[path = "trials_island.rs"]
     mod trials_island;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "trials_loop.rs"]
+    mod trials_loop;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "torch_diag.rs"]
     mod torch_diag;
     #[cfg(not(target_arch = "wasm32"))]
@@ -5727,11 +5730,8 @@ mod tests {
         assert!(p.level < 0.1, "the arena starts the quarry grey: {}", p.level);
         assert_eq!(hg.state.scenario.as_ref().unwrap().place_stage_phrase(), Some("Grey and still"));
 
-        // "Try again" re-runs it in the same arena world: still the trial's tempo.
-        hg.state.scenario_try_again();
-        assert!(hg.state.scenario_fresh_arena, "a retry keeps the fresh-arena tempo");
-        assert_eq!(hg.state.bloom_time_scale_now(), 12.0);
-        assert!(hg.state.bloom.probe(probe).is_some(), "and a fresh probe");
+        // "Try again" now relaunches a fresh arena through the Play path; that
+        // hop is `trials_loop::game_harness_pause_try_again_can_still_finish_the_grey_quarry`.
 
         // A world change takes the tempo, the flag and the probe away.
         hg.state.reset_for_world_change();

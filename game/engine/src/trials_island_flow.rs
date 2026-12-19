@@ -89,7 +89,7 @@ pub fn return_token(ret: Option<IslandReturn>, world_name: &str) -> Option<Strin
 }
 
 /// The world folder (or prefix) a launched trial plays in (`PlayScenario`'s rule).
-fn trial_folder(def: &crate::scenario::ScenarioDef) -> String {
+pub(crate) fn trial_folder(def: &crate::scenario::ScenarioDef) -> String {
     crate::scenario::experience_world_slug(&def.display_name)
 }
 
@@ -118,6 +118,7 @@ impl crate::GameState {
             }
             // The island is a place, not a run: no scenario, no race.
             self.scenario = None;
+            self.trial_end = Default::default();
             self.active_trial = None;
             // Build from what is stored now: the gallery or a profile import
             // may have saved since the game's copy was loaded.

@@ -318,8 +318,10 @@ impl crate::GameState {
         apply_drained(&mut self.bloom, arena, origin);
     }
 
-    /// "Try again" on a Place trial in its fresh arena: back to the start,
-    /// terrain re-laid and grey again (see [`rewind_arena`]). Run after
+    /// "Try again" on a Place trial in its fresh arena when the arena cannot
+    /// be relaunched (opened to the network: `scenario_try_again` normally
+    /// hops to a fresh arena instead): back to the start, terrain re-laid
+    /// and grey again (see [`rewind_arena`]). Run after
     /// `start_scenario` has made the fresh scenario state, with the fresh-arena
     /// flag and `arena_spawn` restored. No-op outside a fresh arena or for a
     /// scenario with no `Place` leaf.
@@ -359,7 +361,7 @@ impl crate::GameState {
         let display = scn.display_name().to_string();
         let (_intro, hint) = crate::scenario::trial_satoshi_for_display(&display);
         if !hint.is_empty() {
-            let title = display.split_once(" \u{2014} ").map(|(t, _)| t).unwrap_or(&display).to_string();
+            let title = crate::trials_loop::trial_title(&display).to_string();
             self.satoshi_brief =
                 Some((title, hint.to_string(), web_time::Instant::now() + std::time::Duration::from_secs(8)));
         }
