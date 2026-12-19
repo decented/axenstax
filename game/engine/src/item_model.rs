@@ -195,8 +195,9 @@ pub fn block_look(id: BlockId, registry: &BlockRegistry) -> ItemLook {
     if !registry.is_known(id) || FULL_TILE_BLOCKS.contains(&id) {
         return cube;
     }
-    // The Wind Turbine's side layer is its cut-out rotor: as an item it is that
-    // sprite (in the hand, its inventory picture, mast and all: `held_art`).
+    // The Wind Turbine's side layer is the whole turbine front on, mast, foot and
+    // rotor (`turbine_art::item_sprite`): dropped and framed it is that sprite; in
+    // the hand and the inventory, the same design as an icon (`held_art`).
     if crate::block_shape::shape_of(id) == crate::block_shape::BlockShape::Turbine {
         return ItemLook::Sprite { layer: def.tex_side };
     }
@@ -897,7 +898,7 @@ mod tests {
             let sprite = matches!(look, ItemLook::Sprite { .. });
             // The lantern is its own model as an item, whatever the mesher's class says.
             let full_tile = FULL_TILE_BLOCKS.contains(&id) || look == ItemLook::Lantern;
-            // The Wind Turbine is shaped in the world, its rotor sprite as an item.
+            // The Wind Turbine is shaped in the world, its whole picture as an item.
             let turbine = crate::block_shape::shape_of(id) == crate::block_shape::BlockShape::Turbine;
             assert_eq!(
                 sprite,
@@ -921,6 +922,24 @@ mod tests {
         for id in FULL_TILE_BLOCKS {
             assert!(meshed_as_sprite(id, &reg), "block {id} ({}) is a billboard in the world", reg.get(id).name);
             assert!(matches!(block_look(id, &reg), ItemLook::Cube { .. }), "block {id} ({}) is a cube item", reg.get(id).name);
+        }
+    }
+
+    /// A dropped or framed Wind Turbine is the whole machine, not just its
+    /// rotor: its sprite has the mast and foot under the blades.
+    #[test]
+    fn a_dropped_or_framed_turbine_is_the_whole_turbine() {
+        let reg = test_registry();
+        let layers = crate::texture_gen::generate_textures();
+        for id in [block::WINDMILL, block::WINDMILL_TURNING] {
+            let ItemLook::Sprite { layer } = block_look(id, &reg) else { panic!("block {id} is a sprite") };
+            assert_eq!(item_look(&crate::item::Item::Block(id), &reg), ItemLook::Sprite { layer });
+            let p = &layers[layer as usize];
+            let opaque = |x: usize, y: usize| p[(y * 16 + x) * 4 + 3] == 255;
+            assert!((5..11).all(|x| opaque(x, 15)), "block {id}: the foot");
+            assert!((9..13).all(|y| opaque(7, y) && opaque(8, y)), "block {id}: the mast");
+            assert!((0..3).any(|y| (0..16).any(|x| opaque(x, y))), "block {id}: the rotor on top");
+            assert!(!crate::block::TEX_TURBINE_ROTOR.contains(&layer) && !crate::block::TEX_TURBINE_ROTOR_TURNING.contains(&layer));
         }
     }
 

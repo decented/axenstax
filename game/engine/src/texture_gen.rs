@@ -717,6 +717,17 @@ pub fn generate_textures() -> Vec<Vec<u8>> {
         textures[to as usize] = how.bake(&textures[from as usize]);
     }
 
+    // Layers 603-610 — the Wind Turbine's rotor in the world, still and turning,
+    // each a 32 x 32 picture in four quarters (`turbine_art`): the same in both looks.
+    for (layers, quarters) in [
+        (crate::block::TEX_TURBINE_ROTOR, crate::turbine_art::idle()),
+        (crate::block::TEX_TURBINE_ROTOR_TURNING, crate::turbine_art::turning()),
+    ] {
+        for (layer, quarter) in layers.into_iter().zip(quarters) {
+            textures[layer as usize] = quarter;
+        }
+    }
+
     // Layers 64-65 — the other tall grass tufts (`look_art::TALL_GRASS`): copies of
     // tall grass procedurally, so the classic meadow is unchanged.
     for &tuft in &crate::look_art::TALL_GRASS.1 {
@@ -784,16 +795,16 @@ pub(crate) fn gen_water_wheel_turning() -> Vec<u8> {
     water_wheel_face(4821, std::f32::consts::FRAC_PI_8, true)
 }
 
-/// Wind Turbine still (509; the Windmill until 2026-12): the cut-out rotor, blades
-/// parked in a Y (`turbine_art`, which the built-in look's tile is drawn from too).
+/// Wind Turbine still (509; the Windmill until 2026-12): the whole turbine front
+/// on, blades parked in a Y (`turbine_art::item_sprite`, which the built-in look's
+/// tile is drawn from too): its dropped, framed and card look.
 fn gen_windmill() -> Vec<u8> {
-    crate::turbine_art::idle()
+    crate::turbine_art::item_sprite(false)
 }
 
-/// Wind Turbine turning (510): the resting picture, blades a twelfth of a turn on
-/// with a wake behind each tip; `renderer::turbine` turns the blades on this layer.
+/// Wind Turbine turning (510): the whole turbine, its blades a turn on.
 fn gen_windmill_turning() -> Vec<u8> {
-    crate::turbine_art::turning()
+    crate::turbine_art::item_sprite(true)
 }
 
 /// Shared painter for both Water Wheel faces. `spin` rotates the eight paddles

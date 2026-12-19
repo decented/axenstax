@@ -130,7 +130,10 @@ fn every_full_inventory_key_has_one_classic_row_and_its_source_is_a_drawn_layer(
     let reused = [66, 72, 78, 104, 205, 206];
     let start = crate::texture_gen::FULL_LAYER_START as usize;
     let mut new: Vec<&str> = reused.iter().map(|&i| keys[i]).collect();
-    new.extend(keys[start..].iter().copied().filter(|k| !k.starts_with("_free/")));
+    // The Wind Turbine's rotor quarters are drawn by `turbine_art` in both looks.
+    new.extend(
+        keys[start..].iter().copied().filter(|k| !k.starts_with("_free/") && !k.starts_with("blocks/wind_turbine_rotor")),
+    );
     let rows: Vec<&str> = CLASSIC.iter().map(|r| r.0).collect();
     let mut a = new.clone();
     let mut b = rows.clone();

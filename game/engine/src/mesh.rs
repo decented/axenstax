@@ -761,13 +761,13 @@ fn emit_non_solid_blocks(
                         let uvs = shaped_cuboid_uvs(shape, index, cuboid, mn, mx, m);
                         emit_cuboid(mn, mx, tex, &uvs, light_f, sky_f, vertices, indices);
                     }
-                    // The Wind Turbine's rotor: a cut-out picture on two quads in
-                    // the cutout bucket, so the sky shows between the blades.
+                    // The Wind Turbine's rotor: a cut-out picture on quads in the
+                    // cutout bucket, so the sky shows between the blades.
                     if shape == crate::block_shape::BlockShape::Turbine {
                         emit_turbine_rotor(
                             [obx, oby, obz],
                             crate::meta::facing(m),
-                            registry.tex_side(block_id),
+                            crate::turbine_shape::rotor_layers(block_id),
                             light_f,
                             sky_f,
                             &mut cutout.vertices,
@@ -1219,8 +1219,9 @@ fn shaped_tex(id: BlockId, shape: crate::block_shape::BlockShape, m: u8, registr
         let half = if crate::block_shape::door_is_top(m) { registry.tex_top(id) } else { registry.tex_side(id) };
         return [half; 3];
     }
-    // The Wind Turbine's body is its steel (`tex_top`) all over; its side layer
-    // is the rotor picture, drawn on the rotor quads (`emit_turbine_rotor`).
+    // The Wind Turbine's body is its steel (`tex_top`) all over; its rotor has
+    // layers of its own (`turbine_shape::rotor_layers`, `emit_turbine_rotor`), and
+    // its side layer is the whole turbine's picture, for items and cards.
     if shape == crate::block_shape::BlockShape::Turbine {
         return [registry.tex_top(id); 3];
     }
@@ -1441,12 +1442,12 @@ fn emit_framed_sprite(
 }
 
 /// The Wind Turbine's rotor (`turbine_shape::rotor_quads`) in the cell whose
-/// min corner is `cell`: its picture `layer` cut out ([`CUTOUT_FLAG`]), lit by
-/// the turbine cell's light, for the chunk's cutout bucket.
+/// min corner is `cell`: its picture's quarters `layers` cut out ([`CUTOUT_FLAG`]),
+/// lit by the turbine cell's light, for the chunk's cutout bucket.
 fn emit_turbine_rotor(
     cell: [f32; 3],
     facing: crate::meta::Facing,
-    layer: u32,
+    layers: [u32; 4],
     light: f32,
     sky: f32,
     vertices: &mut Vec<Vertex>,
@@ -1458,7 +1459,7 @@ fn emit_turbine_rotor(
             vertices.push(Vertex {
                 position: [cell[0] + corner[0], cell[1] + corner[1], cell[2] + corner[2]],
                 normal: q.normal,
-                tex_layer: layer | CUTOUT_FLAG,
+                tex_layer: layers[q.quarter] | CUTOUT_FLAG,
                 uv,
                 light,
                 sky_light: sky,

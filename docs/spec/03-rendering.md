@@ -577,8 +577,10 @@ The style bible (palettes, drawing rules) is kept with the art sources in the pr
   on every face, the lower half the bottom tile, `mesh::shaped_tex`). The piston's face is
   its top, as before. Layers 66, 72, 78, 104, 205 and 206 (retired fillers and the 104
   placeholder) were reused first, then 512 to 601, then 602 for the Great Works Ribbon
-  (`blocks/ribbon`, a cut-out cross tile; it drew the red banner); 603 to 639 are free
-  (`_free/<n>`, grey fillers). Cut-out art (clear pixels) belongs only on cut-out,
+  (`blocks/ribbon`, a cut-out cross tile; it drew the red banner), then 603 to 610 for the
+  Wind Turbine's rotor quarters (drawn by `turbine_art` in both looks, so not in
+  `CLASSIC`) and 611 to 613 for the Sawmill's top and side and the Bloomery's top; 614 to
+  639 are free (`_free/<n>`, grey fillers). Cut-out art (clear pixels) belongs only on cut-out,
   transparent and plant paths: on an opaque cube, shaped piece or mob box a clear pixel
   shows black, and `no_opaque_surface_draws_a_built_in_tile_with_clear_pixels` names any
   block or mob that would. New `TEX_*` constants are taken by key at compile time
@@ -682,40 +684,57 @@ slots in use leaves the pack in control.
 
 **Working wind turbines (2026-12).** The Wind Turbine (the Windmill before
 2026-12; blocks 318 and 319) is a shaped block (`BlockShape::Turbine`,
-`turbine_shape`), not a cube: a slim pale mast on a small foot up the middle of
-the cell, an iron nacelle near the top with a white nose, and a rotor of three
-long thin white blades with red tips in a vertical plane just in front of it.
-The body is five cuboids meshed by the shaped path into the opaque terrain, each
-showing a plain window of the iron block's tile (pale steel mast, mid steel
-nacelle, dark foot, white nose). The rotor is the block's side layer (509 still,
-510 turning), a cut-out picture (`turbine_art`: blades and hub on a clear
-background) on two back-to-back quads in the chunk's cutout bucket, so the real
-sky shows between the blades, depth tests like any cut-out, and from behind a
-player sees the rotor's mirror image. The picture's 16 texels span 1.25 blocks,
-so the blade tips reach just past the cell's sides and top. The rotor looks back
-at the player who placed it: the meta keeps the power device's facing (the way
-the player looked, `placement_meta::device_facing`), carried by the 318/319
-swap and by Plans; a turbine with no side facing faces south. It still collides,
-stands, stacks and is clicked as a whole cell, and `transparent` (like every
-shaped solid) so light passes the mast; the wind and power rules are unchanged.
-Cost: five cuboids and eight rotor vertices a turbine, no new layer. As an item
-it is its rotor sprite (dropped, framed) and its inventory picture in the hand;
-a Trials card draws a mast with the rotor (`trials_diorama::Shape::Turbine`).
+`turbine_shape`), not a cube: a tall slim pale mast on a small dark foot up the
+middle of the cell, a short nacelle near the top with a white nose, and a rotor
+of three long cream blades with red tips in a vertical plane just in front of
+it. In block pixels: the foot 5 wide, the mast 2.25 then 1.5 wide, the nacelle
+4.5 long and 2 high, the hub at 14.25 and the blades about 11 long, so the
+rotor stands about half a block above the cell and a few pixels past its sides
+(it is drawn, not collided: the block still collides, stands, stacks and is
+clicked as a whole cell). The body is five cuboids meshed by the shaped path
+into the opaque terrain, each showing a plain window of the iron block's tile
+(pale steel mast, mid steel nacelle, dark foot, white nose).
 
-The procedural tiles and the built-in look's `blocks/windmill*.png` are the
-same pictures (a test holds the PNGs to the painter). The hub is pixel (7, 7),
-half a texel off the tile's middle (the quads allow for it), so every blade
-has a one-pixel spine at any angle. While anyone plays and Reduce motion is
-off, the turning layer (510) cycles 12 frames across a third of a turn, one
-every 2 simulation ticks (a whole turn in 3.6 s), written by
-`renderer::turbine` with its mip chain: at most ten 16×16 writes a second,
-shared by every turning turbine in every view, so the cost does not grow with
-the number of turbines or change with the graphics preset. A paused clock
-holds the frame; Reduce motion or leaving play restores the resting face
-(blades a twelfth of a turn on, each tip trailing a pale wake). The idle block
-(509) never changes. A different turning face, an animation on layer 510, a
-larger atlas tile or all 32 pack animation slots in use leaves the pack in
-control.
+The rotor is one 32 x 32 cut-out picture (`turbine_art`) at one texel to a
+block pixel, so the blades are drawn at the scale of the blocks round them. The
+atlas keeps it as four 16 x 16 quarters with layers of their own,
+`blocks/wind_turbine_rotor_0..3` (603 to 606, still) and
+`blocks/wind_turbine_rotor_turning_0..3` (607 to 610), procedural in both looks
+(no PNG). The mesher hangs each quarter on a quad facing out and one back to
+back with it (eight quads, 32 vertices a turbine), leaving out the picture's
+3-texel clear margin, in the chunk's cutout bucket: the real sky shows between
+the blades, it depth tests like any cut-out, and from behind a player sees the
+rotor's mirror image. The blades are rasterised by coverage (a pixel is blade
+when half of it is) with a spine down each blade made 4-connected, so a blade
+never breaks into pixels that touch only at a corner: each has a straight
+leading edge, a broad root, a pale-steel trailing edge and one unbroken red tip,
+round a steel collar with a warm boss (`every_rotor_is_a_clean_cut_out_with_three_whole_blades`
+holds every frame to one connected rotor and three red tips). The rotor looks
+back at the player who placed it: the meta keeps the power device's facing (the
+way the player looked, `placement_meta::device_facing`), carried by the 318/319
+swap and by Plans; a turbine with no side facing faces south. `transparent`
+(like every shaped solid) so light passes the mast; the wind and power rules are
+unchanged.
+
+The block's side layer (509 still, 510 turning, `blocks/windmill*`) is the whole
+turbine front on, 16 x 16: rotor, two-pixel mast and dark steel foot
+(`turbine_art::item_sprite`; turning, its blades a turn on and leaning). It is
+the dropped and framed item (`item_model::block_look`) and the Trials cards'
+picture (`trials_diorama::Shape::Turbine` draws it standing on its cell). The
+inventory and the hand show the same design as an icon (`icons-src/blocks.py`,
+patched with `generate.py --patch 318 319`). The procedural tiles and the
+built-in look's `blocks/windmill*.png` are the same pictures (a test holds the
+PNGs to the painter). While anyone plays and Reduce motion is off, the four
+turning rotor layers cycle 12 frames across a third of a turn, one every 2
+simulation ticks (a whole turn in 3.6 s), written by `renderer::turbine` with
+their mip chains: at most forty 16×16 writes a second, shared by every turning
+turbine in every view, so the cost does not grow with the number of turbines or
+change with the graphics preset. A paused clock holds the frame; Reduce motion
+or leaving play restores the resting face (blades a twelfth of a turn on, each
+tip trailing a pale wake). The still rotor never changes. A pack that draws any
+turning rotor quarter differently, animates one of them, uses a larger atlas
+tile or fills all 32 pack animation slots stays in control. A pack's own
+`blocks/windmill*` picture is the turbine's item and card look.
 
 ### 3.5 Mip-Mapping Strategy
 
@@ -2102,9 +2121,17 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
 
 - **Carried items.** The first-person viewmodel and third-person avatars draw through `held_art::mesh`. The shader reads a separate 2D sheet at one texel per pixel-art step, with 32 × 32 texels per tile. Shaped blocks use their render cuboids centred in the palm. Panels show their broad faces, panes span two adjoining edges, and fittings shed their placed wall or floor offset. Short shoots sit above the knuckles. Full block faces take their colouring from the active resource pack, with finer grain and softened material boundaries at the stock resolution. The Hearth, Sawmill, Stone Mill, Bloomery, Gate Arch and Signal Lamp have individual miniature models. Materials, foliage and prints extrude the contour of their 32-texel artwork, including inner holes. A local Plan shows its development stage. The avatar wire identifies the Plan and uses the developed design.
 - **Working tools.** The axe, pickaxe, hoe, sword and shovel have bevelled cutting profiles, timber shafts and wrapped grips. The axe and hoe rotate 67 degrees around the shaft. The pickaxe turns 72 degrees, with a longer tapered point towards the target and a shorter heel towards the player. In either hand the working end leads along local −Z. The shovel turns 23 degrees to show the scoop. In third person the forearm lifts 0.42 radians and the shaft crosses the palm, clearing the arm during a swing. Utility equipment, armour and shield boards use UV-mapped hand surfaces for wood, grain, binding, leather, glass or metal. Both camera views locate each tool by its handle. The bow rests on its central wrap with the string towards the player, the shears sit at the finger loops, and the drafting stamp hangs by its knob with its die down. A carried Plan uses the upright paper grip. The fishing line follows the transformed rod tip through the swing. The sighted spyglass and raised shield retain their dedicated poses. A remote tool without a type retains its tier-marker shape.
-- **The Works blocks' textures (Tier 3 S3, step C1).** The Sawmill (382) draws the oak log's top and side with the
-  oak planks underneath; the Stone Mill (383) drew the iron block's top with cobblestone round the sides and has its
-  own top and side since the full inventory (§3.3a). Both are plain solid cubes with no model path.
+- **The Works blocks' textures (Tier 3 S3, step C1; redrawn 2026-12).** The Sawmill (382), Stone Mill (383) and
+  Bloomery (384) are plain solid cubes with no model path, drawn as one family: a two-row steel band along the top
+  with two copper bolts, a dark plinth along the bottom with two more, and the same dark steel shadows. Each has its
+  own working face: the Sawmill an oak casing with end-grain corner posts, a toothed circular saw over a dark
+  timber-feed slot, and on top two timber rails either side of a steel blade channel (`blocks/sawmill_side`,
+  `blocks/sawmill_top`, 612 and 611; it drew the oak log until 2026-12, its bottom is still oak planks); the Stone
+  Mill two ribbed grey rollers across its middle with cream chips in the bite, on dark blue-grey steel, and a
+  recessed round feed opening on top; the Bloomery a brick furnace with an arched mouth (an ember ramp from red
+  through orange to cream), a copper band and a dark ash drawer, and on top a coal-feed opening in brick
+  (`blocks/bloomery_top`, 613; it drew the furnace's top). Procedurally (the classic look) the new keys copy the
+  oak log and the furnace top (`look_art::CLASSIC`), as before.
 - **The shield's look and poses (off-hand plan slice 5).** `ToolType::Shield` is a board of four
   planks with a grain texture with an
   iron rim round it and an iron boss on its +Z face, about 0.5 wide and 0.62 tall, centred on the
