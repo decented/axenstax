@@ -102,7 +102,7 @@ pub fn start_centre(land: &impl Land, start: [i32; 2], finish: [i32; 2], near: i
 /// the highest ground block within [`REACH`], with no water over it. `None`
 /// when the column's ground is out of reach or under water.
 pub fn ground_near(land: &impl Land, x: i32, z: i32, near: i32) -> Option<i32> {
-    if land.is_ground(land.block(x, near + REACH + 1, z)) {
+    if is_ground(land, land.block(x, near + REACH + 1, z)) {
         return None; // the ground rises past the reach here
     }
     for y in (near - REACH..=near + REACH).rev() {
@@ -110,7 +110,7 @@ pub fn ground_near(land: &impl Land, x: i32, z: i32, near: i32) -> Option<i32> {
         if b == block::WATER || b == block::LAVA {
             return None;
         }
-        if land.is_ground(b) {
+        if is_ground(land, b) {
             return Some(y);
         }
     }
@@ -123,9 +123,35 @@ fn is_plant(land: &impl Land, b: BlockId) -> bool {
 }
 
 /// The marks' own blocks above the ground, never taken for ground or plants, so
-/// laying the marks again (Try again) finds the same ground and writes the same cells.
+/// laying the marks again (Try again) finds the same ground and writes the same
+/// cells. A paper lantern and a banner are solid opaque cubes, so a [`Land`]
+/// would otherwise read the lintel or a flag as ground and stack a new gate or
+/// flag on top of the old one on every retry.
 fn is_mark(b: BlockId) -> bool {
     b == block::FENCE_POST || b == block::BANNER_RED || b == block::PAPER_LANTERN_YELLOW
+}
+
+/// Ground a mark can stand on or be painted into: the land's ground, never a mark.
+fn is_ground(land: &impl Land, b: BlockId) -> bool {
+    land.is_ground(b) && !is_mark(b)
+}
+
+/// The block a finish stands on in a column whose top is `top`, read down
+/// through air, water and the finish's own lanterns (a gate's lintel, a
+/// practice beacon), so a retry or a repeat `/trial` finds the ground the first
+/// run found, not the top of its own beacon. `None` for an empty column.
+pub fn finish_ground(top: i32, block_at: impl Fn(i32) -> BlockId) -> Option<i32> {
+    (1..=top).rev().find(|&y| {
+        let b = block_at(y);
+        b != block::AIR && b != block::WATER && b != block::PAPER_LANTERN_YELLOW
+    })
+}
+
+/// The plain finish beacon away from a race's own arena (practice): three
+/// yellow lanterns on `surf`. Laid again on the ground [`finish_ground`]
+/// finds, it writes the same three cells, so it never grows.
+pub fn practice_beacon(x: i32, surf: i32, z: i32) -> [Mark; 3] {
+    [1, 2, 3].map(|dy| Mark { at: [x, surf + dy, z], block: block::PAPER_LANTERN_YELLOW })
 }
 
 /// The painted line across the course through `centre`, `along` / `across` the
@@ -164,7 +190,7 @@ pub fn start_line(land: &impl Land, start: [i32; 2], finish: [i32; 2], near: i32
         let Some(g) = grounds[(k + POST) as usize] else { continue };
         let (x, z) = (centre[0] + across[0] * k, centre[1] + across[1] * k);
         for (dy, b) in [(1, block::FENCE_POST), (2, block::FENCE_POST), (3, block::BANNER_RED)] {
-            if !land.is_ground(land.block(x, g + dy, z)) {
+            if !is_ground(land, land.block(x, g + dy, z)) {
                 out.push(Mark { at: [x, g + dy, z], block: b });
             }
         }
@@ -190,12 +216,12 @@ pub fn finish_gate(land: &impl Land, start: [i32; 2], finish: [i32; 2], near: i3
             && let Some(g) = grounds[(k + POST) as usize]
         {
             for y in g + 1..top {
-                if !land.is_ground(land.block(x, y, z)) {
+                if !is_ground(land, land.block(x, y, z)) {
                     out.push(Mark { at: [x, y, z], block: block::FENCE_POST });
                 }
             }
         }
-        if !land.is_ground(land.block(x, top, z)) {
+        if !is_ground(land, land.block(x, top, z)) {
             out.push(Mark { at: [x, top, z], block: block::PAPER_LANTERN_YELLOW });
         }
     }
@@ -341,5 +367,72 @@ mod tests {
         let mut land = Field::default();
         land.0.insert([0, 64, 60], block::WATER);
         assert!(finish_gate(&land, [0, 0], [0, 60], 64).is_none());
+    }
+    /// The game's own land: a paper lantern and a banner are solid opaque cubes,
+    /// so the land itself counts them as ground (review 2, N1).
+    struct GameLike(Field);
+
+    impl Land for GameLike {
+        fn block(&self, x: i32, y: i32, z: i32) -> BlockId {
+            self.0.block(x, y, z)
+        }
+        fn is_ground(&self, b: BlockId) -> bool {
+            self.0.is_ground(b) || b == block::PAPER_LANTERN_YELLOW || b == block::BANNER_RED
+        }
+    }
+
+    fn write(land: &mut GameLike, marks: &[Mark]) {
+        for m in marks {
+            land.0 .0.insert(m.at, m.block);
+        }
+    }
+
+    fn column(land: &GameLike, x: i32, z: i32) -> Vec<BlockId> {
+        (60..=80).map(|y| land.block(x, y, z)).collect()
+    }
+
+    #[test]
+    fn try_again_finds_the_first_ground_and_never_stacks_the_gate_or_the_flags() {
+        let mut land = GameLike(Field::default());
+        let (start, finish) = ([0, 0], [0, 60]);
+        let first_line = start_line(&land, start, finish, 64);
+        write(&mut land, &first_line);
+        let (gate, base) = finish_gate(&land, start, finish, 64).expect("ground at the finish");
+        write(&mut land, &gate);
+        let before: Vec<Vec<BlockId>> =
+            (-POST..=POST).flat_map(|x| [column(&land, x, 60), column(&land, x, LINE_AHEAD)]).collect();
+        for _ in 0..3 {
+            // What a retry reads under the finish: the ground, not the lintel.
+            let near = finish_ground(80, |y| land.block(0, y, 60)).unwrap();
+            assert_eq!(near, base, "the finish's ground is found under the lintel");
+            let line = start_line(&land, start, finish, 64);
+            write(&mut land, &line);
+            let (again, b) = finish_gate(&land, start, finish, near).unwrap();
+            assert_eq!(b, base);
+            write(&mut land, &again);
+            // Even read from the lintel itself, the gate is laid where it stands.
+            let (from_top, b) = finish_gate(&land, start, finish, base + GATE_HEIGHT).unwrap();
+            assert_eq!(b, base);
+            write(&mut land, &from_top);
+        }
+        let after: Vec<Vec<BlockId>> =
+            (-POST..=POST).flat_map(|x| [column(&land, x, 60), column(&land, x, LINE_AHEAD)]).collect();
+        assert_eq!(after, before, "the gate and the flags are exactly as the first run laid them");
+    }
+
+    #[test]
+    fn a_practice_beacon_laid_again_never_grows() {
+        let mut land = GameLike(Field::default());
+        for _ in 0..4 {
+            let surf = finish_ground(80, |y| land.block(5, y, 9)).unwrap();
+            assert_eq!(surf, 64);
+            write(&mut land, &practice_beacon(5, surf, 9));
+        }
+        let lanterns = (60..=80).filter(|&y| land.block(5, y, 9) == block::PAPER_LANTERN_YELLOW).count();
+        assert_eq!(lanterns, 3);
+        // Under water too: the lanterns stand on the bed, as before.
+        let mut wet = GameLike(Field::default());
+        wet.0 .0.insert([0, 65, 0], block::WATER);
+        assert_eq!(finish_ground(80, |y| wet.block(0, y, 0)), Some(64));
     }
 }

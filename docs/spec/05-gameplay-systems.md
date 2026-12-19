@@ -3908,7 +3908,11 @@ through the real game: `test_game_harness/tests/place_trials.rs`.
   diagonal course the line is centred where the straight line to the finish crosses its row, so the
   runner's way passes its middle, never a post. The finish gets the same line under a gate: posts at
   three across and a level lintel of seven yellow paper lanterns four above the highest ground under
-  it. A finish with no ground in reach, and every practice run, keep the three-lantern beacon. The
+  it. A finish with no ground in reach, and every practice run, keep the three-lantern beacon. Try
+  again and a repeat `/trial` lay the same cells, never a second tier: the marks are never read as
+  ground (`race_marks::is_mark`; a paper lantern and a banner are solid cubes) and the finish is
+  read down through its own lanterns (`race_marks::finish_ground`), so a practice beacon in a
+  player's own world never grows (review 2, N1). The
   runner opens looking a little down (`race_marks::START_PITCH`). The line sits four cells ahead,
   or on the nearest level row of 3, 5, 6 or 2 (`AHEAD_TRIES`), so it never breaks over a step. The
   marks are dressing and change no course; course 3 moved the Cross Country start to `[3, -8]` and

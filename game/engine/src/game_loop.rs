@@ -3925,6 +3925,15 @@ impl super::GameState {
         62
     }
 
+    /// The ground a race's finish stands on at world `(x, z)`: as
+    /// [`Self::surface_y`], but read down through the finish's own lanterns (a
+    /// gate's lintel, a practice beacon), so a Try again or a repeat `/trial`
+    /// lays its marks on the ground the first run found and they never grow.
+    fn finish_surface_y(&self, x: i32, z: i32) -> i32 {
+        let top = self.world.column_top_y(x, z);
+        crate::trials::race_marks::finish_ground(top, |y| self.world.get_block(x, y, z)).unwrap_or(62)
+    }
+
     /// Arm a ⚡ Race trial: snap the course to the surface, teleport the runner
     /// to the start, plant a bright finish beacon, load the personal-best ghost
     /// to chase, and start the clock. Shared by `/trial` and the lobby Trials
@@ -3954,7 +3963,7 @@ impl super::GameState {
         if at.beacon_base.is_some() {
             return; // planted once; never re-read (its own lanterns are not ground)
         }
-        let surf = self.surface_y(fx, fz);
+        let surf = self.finish_surface_y(fx, fz);
         self.plant_trial_beacon(fx, surf, fz);
     }
 
@@ -3969,10 +3978,12 @@ impl super::GameState {
         let base = match start.and_then(|start| self.lay_finish_gate(start, [fx, fz], surf)) {
             Some(base) => base,
             None => {
-                for dy in 1..=3 {
-                    self.world
-                        .set_block(fx, surf + dy, fz, crate::block::PAPER_LANTERN_YELLOW);
-                    self.rebuild_chunk_at(fx, surf + dy, fz);
+                for m in crate::trials::race_marks::practice_beacon(fx, surf, fz) {
+                    let [x, y, z] = m.at;
+                    if self.world.get_block(x, y, z) != m.block {
+                        self.world.set_block(x, y, z, m.block);
+                        self.rebuild_chunk_at(x, y, z);
+                    }
                 }
                 surf
             }
@@ -4027,7 +4038,7 @@ impl super::GameState {
             self.load_one_column(start_col.0, start_col.1);
         }
         let s_surf = self.surface_y(sx, sz);
-        let f_surf = self.surface_y(fx, fz);
+        let f_surf = self.finish_surface_y(fx, fz);
         self.players[0].player.pos =
             glam::Vec3::new(sx as f32 + 0.5, s_surf as f32 + 1.0, sz as f32 + 0.5);
         self.players[0].player.velocity = glam::Vec3::ZERO;

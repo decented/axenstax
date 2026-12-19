@@ -22,6 +22,14 @@ fn game_harness_the_finish_beacon_settles_once() {
     hg.ticks(40);
     assert!(hg.state.active_trial.as_ref().is_some_and(|at| at.beacon_base.is_some()), "the beacon is planted");
     assert_eq!(lanterns_at(&hg, fx, fz), 3, "three lanterns, never more");
+    // Try again and a repeat `/trial` in the player's own world (review 2, N1):
+    // the beacon is found, never grown.
+    hg.state.trial_try_again("sprint");
+    hg.ticks(10);
+    hg.state.start_trial("sprint");
+    hg.ticks(10);
+    assert_eq!(lanterns_at(&hg, fx, fz), 3, "a retry plants no more lanterns");
+    assert_eq!(hg.state.active_trial.as_ref().unwrap().finish, finish, "the finish stays on its ground");
 }
 
 /// `/trial sprint` in a world that is not the sprint's arena: run and timed, but
@@ -94,33 +102,50 @@ fn game_harness_a_race_arena_has_its_start_line_and_finish_gate() {
     assert!(at.beacon_base.is_some(), "the sprint's finish is in the loaded area at the start");
     let (_, across) = axes(start, finish);
     let cell = |c: [i32; 2], k: i32| (c[0] + across[0] * k, c[1] + across[1] * k);
-    let painted = |c: [i32; 2]| {
+    let painted = |hg: &HeadlessGame, c: [i32; 2]| {
         (-HALF..=HALF)
             .filter(|&k| {
                 let (x, z) = cell(c, k);
-                LINE.iter().any(|&b| count_at(&hg, x, z, b) > 0)
+                LINE.iter().any(|&b| count_at(hg, x, z, b) > 0)
             })
             .count()
     };
-    let flags = |c: [i32; 2]| {
+    let flags = |hg: &HeadlessGame, c: [i32; 2]| {
         [-POST, POST].iter().all(|&k| {
             let (x, z) = cell(c, k);
-            count_at(&hg, x, z, crate::block::BANNER_RED) == 1
+            count_at(hg, x, z, crate::block::BANNER_RED) == 1
         })
     };
     let line = AHEAD_TRIES
         .iter()
         .map(|&ahead| line_centre(start, finish, ahead))
-        .find(|&c| flags(c))
+        .find(|&c| flags(&hg, c))
         .expect("a flag at each end of a line in front of the runner");
-    assert!(painted(line) >= 4, "the start line is painted across the course");
-    assert!(painted(finish) >= 4, "the finish line is painted");
+    assert!(painted(&hg, line) >= 4, "the start line is painted across the course");
+    assert!(painted(&hg, finish) >= 4, "the finish line is painted");
     let lanterns = |hg: &HeadlessGame| {
         (-POST..=POST).map(|k| cell(finish, k)).map(|(x, z)| count_at(hg, x, z, crate::block::PAPER_LANTERN_YELLOW)).sum::<usize>()
     };
     assert_eq!(lanterns(&hg), 7, "a lintel of seven lanterns");
     hg.ticks(40);
     assert_eq!(lanterns(&hg), 7, "laid once, never more");
+    // Try again (review 2, N1): the gate and the flags are found, not stacked.
+    let posts = |hg: &HeadlessGame| {
+        [-POST, POST].iter().map(|&k| cell(finish, k)).map(|(x, z)| count_at(hg, x, z, crate::block::FENCE_POST)).sum::<usize>()
+    };
+    let (posts_before, finish_y) = (posts(&hg), hg.state.active_trial.as_ref().unwrap().finish[1]);
+    for _ in 0..2 {
+        hg.state.trial_try_again("sprint");
+        hg.ticks(20);
+        assert_eq!(lanterns(&hg), 7, "a retry lays no second lintel");
+        assert_eq!(posts(&hg), posts_before, "a retry stands no new posts");
+        assert!(flags(&hg, line), "the start flags stand where they stood");
+        for k in [-POST, POST] {
+            let (x, z) = cell(line, k);
+            assert_eq!(count_at(&hg, x, z, crate::block::FENCE_POST), 2, "one two-post flag pole at {k}");
+        }
+        assert_eq!(hg.state.active_trial.as_ref().unwrap().finish[1], finish_y, "the finish stays on its ground");
+    }
 }
 
 /// Satoshi's introduction opens at the top of Steps on touch as with a keyboard,
