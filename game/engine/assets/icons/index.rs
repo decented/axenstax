@@ -63,3 +63,9 @@ pub(super) const PAGES: &[&[u8]] = &[
     include_bytes!("inventory-3.webp"),
     include_bytes!("inventory-4.webp"),
 ];
+// Icons redrawn since the last full bake, laid over their cells as the pages load.
+pub(super) const PATCH_KEYS: &[u32] = &[
+    0x0013e, 0x0013f,
+];
+pub(super) const PATCH_PAGE: &[u8] = include_bytes!("inventory-patch.webp");
+pub(super) const HELD_PATCH_PAGE: &[u8] = include_bytes!("held-32-patch.webp");
