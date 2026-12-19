@@ -419,7 +419,7 @@ fn show<T>(
 
 /// The picture inside its paper border, kept with the scrolling details on a very short seat.
 fn inline_photo(width: f32) -> Vec2 {
-    let w = (width - 10.0).min(196.0).max(1.0);
+    let w = (width - 10.0).clamp(1.0, 196.0);
     vec2(w, w * 9.0 / 16.0) + Vec2::splat(10.0)
 }
 
@@ -427,7 +427,7 @@ fn inline_photo(width: f32) -> Vec2 {
 /// and never more than half of a stacked card's body (`body_room`), so details keep room.
 fn postcard_size(width: f32, body_room: f32, beside: bool) -> Vec2 {
     let tall = if beside { body_room } else { body_room * 0.5 };
-    let w = (width - 10.0).min((tall - 10.0) * 16.0 / 9.0).min(288.0).max(1.0);
+    let w = (width - 10.0).min((tall - 10.0) * 16.0 / 9.0).clamp(1.0, 288.0);
     vec2(w, w * 9.0 / 16.0) + Vec2::splat(10.0)
 }
 

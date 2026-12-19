@@ -183,7 +183,7 @@ pub(crate) fn layout(
             let mut job = text;
             job.wrap.max_width = (width - x).max(40.0);
             let galley = f.layout_job(job);
-            let divider = divider.then(|| *y + gap * 0.5);
+            let divider = divider.then_some(*y + gap * 0.5);
             let at = pos2(x, *y + if divider.is_some() { gap } else { 0.0 });
             *y = at.y + galley.size().y.max(min_h);
             items.push(Item { kind, at, galley, divider });

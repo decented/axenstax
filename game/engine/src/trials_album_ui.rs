@@ -32,7 +32,7 @@ fn rgb(c: [u8; 3]) -> egui::Color32 {
 /// portrait phone when each gets at least 148 points, else one centred and full width;
 /// three to five on a larger screen.
 pub(crate) fn grid(width: f32) -> (usize, f32) {
-    let width = width.min(MAX_CONTENT).max(1.0);
+    let width = width.clamp(1.0, MAX_CONTENT);
     let cols = if width < 600.0 {
         if (width - GAP) / 2.0 >= PHONE_TWO_UP { 2 } else { 1 }
     } else {
