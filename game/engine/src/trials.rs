@@ -758,10 +758,24 @@ pub struct ActiveTrial {
     /// Campaign G — an imported friend's ghost racing alongside (orange to the
     /// PB's cyan). `None` when no rival is stored for this race.
     pub rival: Option<RivalGhost>,
+    /// The run is on the race's pinned course (launched in its own arena, see
+    /// [`on_pinned_course`]). Anything else is practice: timed and shown, but
+    /// never a best, never against the ghosts, never exported.
+    pub canonical: bool,
     /// The ground under the finish beacon once it is planted (the lanterns
     /// stand on `base + 1 ..= base + 3`). Set once; the beacon never grows.
     pub beacon_base: Option<i32>,
 }
+
+/// Is a race launched in a world on its pinned course: the world is the race's
+/// own arena (the running scenario arms this race) on the race's seed? A
+/// `/trial` in any other world is practice.
+pub fn on_pinned_course(def: &TrialDef, scenario_race: Option<&str>, world_seed: u32) -> bool {
+    scenario_race == Some(def.id) && world_seed == def.seed
+}
+
+/// The end card's line for a practice run.
+pub const PRACTICE_LINE: &str = "Practice run: only the Trials board's course keeps your best.";
 
 /// Format a tick count (20 TPS) as a runner-friendly time string.
 pub fn format_time(ticks: u32) -> String {
@@ -1317,6 +1331,17 @@ mod tests {
         assert!(in_volume([1.0, 64.0, 1.0], [0.0, 63.0, 0.0], [2.0, 66.0, 2.0]));
         assert!(in_volume([0.0, 63.0, 0.0], [0.0, 63.0, 0.0], [2.0, 66.0, 2.0]), "faces count");
         assert!(!in_volume([3.0, 64.0, 1.0], [0.0, 63.0, 0.0], [2.0, 66.0, 2.0]));
+    }
+
+    #[test]
+    fn only_the_race_s_own_arena_is_its_course() {
+        let sprint = find_def("sprint").unwrap();
+        let other = CATALOG.iter().find(|d| d.id != "sprint").unwrap();
+        assert!(on_pinned_course(sprint, Some("sprint"), sprint.seed), "the gallery's launch");
+        assert!(!on_pinned_course(sprint, None, sprint.seed), "a /trial in a world with no race arena");
+        assert!(!on_pinned_course(sprint, None, 12345), "a /trial in the player's own world");
+        assert!(!on_pinned_course(sprint, Some(other.id), other.seed), "another race's arena");
+        assert!(!on_pinned_course(sprint, Some("sprint"), sprint.seed ^ 1), "the arena on another seed");
     }
 
     #[test]

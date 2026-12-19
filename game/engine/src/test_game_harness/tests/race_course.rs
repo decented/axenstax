@@ -24,6 +24,29 @@ fn game_harness_the_finish_beacon_settles_once() {
     assert_eq!(lanterns_at(&hg, fx, fz), 3, "three lanterns, never more");
 }
 
+/// `/trial sprint` in a world that is not the sprint's arena: run and timed, but
+/// no best is kept or beaten and no ghost runs, and the card says so.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_race_away_from_its_arena_is_practice() {
+    isolate_saves();
+    let mut hg = HeadlessGame::boot_into_world("harness-race-practice");
+    hg.frames(5);
+    let kept = crate::trials::TrialBest { ticks: 999_999, ghost: crate::trials::GhostRecording::default() };
+    hg.state.trial_bests.bests.insert("sprint".to_string(), kept.clone());
+    hg.state.start_trial("sprint");
+    let at = hg.state.active_trial.as_ref().expect("the race started");
+    assert!(!at.canonical, "not the sprint's own arena");
+    assert!(at.chase.is_none() && at.rival.is_none(), "no ghost from another course");
+    let finish = at.finish;
+    hg.state.players[0].player.pos = glam::Vec3::from(finish);
+    hg.ticks(2);
+    let card = hg.state.trial_outcome.as_ref().expect("the run ends at the beacon");
+    assert!(!card.is_best);
+    assert!(card.headline.contains(crate::trials::PRACTICE_LINE), "{}", card.headline);
+    assert_eq!(hg.state.trial_bests.best("sprint"), Some(&kept), "a faster practice time is not a best");
+}
+
 /// Try Again after the start column streamed out (a long course): the start is
 /// read from the column brought back, not from the empty fallback.
 #[test]

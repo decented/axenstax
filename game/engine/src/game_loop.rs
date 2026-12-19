@@ -4025,12 +4025,20 @@ impl super::GameState {
         // W2 — a trial start is a teleport, not a fall.
         self.players[0].player.reset_fall();
         self.players[0].let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
-        let chase = self.trial_bests.best(id).map(|b| b.ghost.clone());
+        // Only the race's own arena is its course: a `/trial` anywhere else is
+        // practice, run against no ghost and kept as no best.
+        let canonical = crate::trials::on_pinned_course(
+            def,
+            self.scenario.as_ref().and_then(|s| s.def().trial_race.as_deref()),
+            self.biome_gen.seed,
+        );
+        let chase = self.trial_bests.best(id).filter(|_| canonical).map(|b| b.ghost.clone());
         // Campaign G — arm the imported rival ghost (orange) alongside the PB.
-        let rival = self.trial_bests.rivals.get(id).cloned();
+        let rival = self.trial_bests.rivals.get(id).filter(|_| canonical).cloned();
         let pb = self
             .trial_bests
             .best(id)
+            .filter(|_| canonical)
             .map(|b| crate::trials::format_time(b.ticks));
         let mut run = crate::trials::RaceRun::default();
         run.start();
@@ -4042,6 +4050,7 @@ impl super::GameState {
             run,
             chase,
             rival,
+            canonical,
             beacon_base: None,
         });
         // Plant the finish beacon ONLY if its column has actually generated. For
@@ -4064,6 +4073,7 @@ impl super::GameState {
             return;
         }
         let tail = match pb {
+            _ if !canonical => " Practice run.".to_string(),
             Some(t) => format!(" Beat your best: {t}."),
             None => " Set the first time!".to_string(),
         };
@@ -7766,10 +7776,15 @@ impl super::GameState {
                 if let Some(ticks) = at.run.finish() {
                     let ghost = std::mem::take(&mut at.run.recording);
                     let had_prev = self.trial_bests.best(&at.id).is_some();
-                    let improved = self.trial_bests.submit(&at.id, ticks, ghost);
-                    self.trial_bests.save();
+                    // Practice (not the pinned course) is timed, never kept.
+                    let improved = at.canonical && self.trial_bests.submit(&at.id, ticks, ghost);
+                    if at.canonical {
+                        self.trial_bests.save();
+                    }
                     let t = crate::trials::format_time(ticks);
-                    let mut headline = if improved && had_prev {
+                    let mut headline = if !at.canonical {
+                        format!("{t}\n{}", crate::trials::PRACTICE_LINE)
+                    } else if improved && had_prev {
                         format!("{t}   ⭐ new best!")
                     } else if improved {
                         format!("{t}   ⭐ first time!")
@@ -24286,7 +24301,7 @@ impl super::GameState {
                             &screen.viewport,
                             &at.name,
                             at.run.elapsed_ticks,
-                            self.trial_bests.best(&at.id).map(|b| b.ticks),
+                            self.trial_bests.best(&at.id).filter(|_| at.canonical).map(|b| b.ticks),
                             blocks_done,
                             blocks_total,
                         );
@@ -24491,7 +24506,7 @@ impl super::GameState {
                         };
                         let time = crate::trials::format_time(at.run.elapsed_ticks);
                         let mut progress = format!("{time} · {done} / {total} blocks run");
-                        if let Some(best) = self.trial_bests.best(&at.id) {
+                        if let Some(best) = self.trial_bests.best(&at.id).filter(|_| at.canonical) {
                             progress.push_str(&format!(" · Best {}", crate::trials::format_time(best.ticks)));
                         }
                         (
