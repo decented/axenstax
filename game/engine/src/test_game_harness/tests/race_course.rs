@@ -122,3 +122,27 @@ fn game_harness_a_race_arena_has_its_start_line_and_finish_gate() {
     hg.ticks(40);
     assert_eq!(lanterns(&hg), 7, "laid once, never more");
 }
+
+/// Satoshi's introduction opens at the top of Steps on touch as with a keyboard,
+/// and the first Steps to close ends it: it never comes back as a card over play.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_the_introduction_is_read_in_steps_and_goes_when_they_close() {
+    isolate_saves();
+    let mut hg = HeadlessGame::boot_into_world("harness-race-intro");
+    hg.state.graphics.controls_card_seen = true;
+    hg.frames(5);
+    for touch in [true, false] {
+        crate::touch_input::set_touch_device(touch);
+        hg.state.start_trial("sprint");
+        assert!(hg.state.show_objective, "touch {touch}: Steps open as the race starts");
+        assert!(hg.state.satoshi_brief.is_some(), "touch {touch}: the introduction is there to read");
+        hg.frames(3);
+        assert!(hg.state.satoshi_brief.is_some(), "touch {touch}: kept while Steps are open");
+        // Closed some other way than the Steps key (which clears it itself).
+        hg.state.show_objective = false;
+        hg.frames(3);
+        assert!(hg.state.satoshi_brief.is_none(), "touch {touch}: gone once Steps close");
+    }
+    crate::touch_input::set_touch_device(false);
+}

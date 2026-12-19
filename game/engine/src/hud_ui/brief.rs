@@ -3,9 +3,9 @@
 //! minimap and clear of every control. Display-only and self-dismissing.
 //!
 //! On a seat with no room for it the card is not drawn: the introduction is read in Steps
-//! instead. With a keyboard or a pad, Steps already opens with the introduction at its
-//! top; once Steps closes over a live introduction, the card stays away for the rest of
-//! that introduction so it cannot pop back over play.
+//! instead. On every input path (keyboard, pad, touch) Steps opens with the introduction at
+//! its top, and the first Steps to close over it ends it (`game_loop` clears it), so it
+//! cannot pop back over play; the check here is a second guard for the frame between.
 
 use super::satoshi_face;
 use super::trial_top::{self, Top};
@@ -75,7 +75,7 @@ pub(crate) fn note_steps_drawn(ctx: &Context) {
 }
 
 /// Has the player just closed Steps over this introduction? (See the module note.)
-fn read_in_steps(ctx: &Context, title: &str, intro: &str, touch: bool) -> bool {
+fn read_in_steps(ctx: &Context, title: &str, intro: &str) -> bool {
     let pass = ctx.cumulative_pass_nr();
     let key = Id::new(("satoshi_brief_seen", title, intro));
     let steps = ctx.data(|d| d.get_temp::<u64>(Id::new("steps_drawn_pass")));
@@ -85,8 +85,8 @@ fn read_in_steps(ctx: &Context, title: &str, intro: &str, touch: bool) -> bool {
         let read = if continuing {
             read
         } else {
-            // The card is (re)appearing. On touch the introduction is not in Steps.
-            !touch && steps.is_some_and(|s| s + 1 >= pass && s < pass)
+            // The card is (re)appearing: was Steps, which carries the introduction, just drawn?
+            steps.is_some_and(|s| s + 1 >= pass && s < pass)
         };
         d.insert_temp(key, (pass, read));
         read
@@ -97,7 +97,7 @@ fn read_in_steps(ctx: &Context, title: &str, intro: &str, touch: bool) -> bool {
 /// when it is not drawn.
 pub fn draw(ctx: &Context, viewport: &ViewportRect, title: &str, intro: &str, keys: &Bindings) -> Option<Rect> {
     let top = Top::of(ctx, viewport);
-    if read_in_steps(ctx, title, intro, top.touch) {
+    if read_in_steps(ctx, title, intro) {
         return None;
     }
     let hint = hint_line(keys, top.touch);

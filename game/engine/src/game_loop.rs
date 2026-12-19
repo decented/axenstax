@@ -4083,10 +4083,21 @@ impl super::GameState {
         // Auto-show the in-game objective panel at the start of a Race; H toggles.
         self.show_objective = true;
         self.steps_with_pad = self.p1_gamepad.is_some();
+        // Satoshi's spoken send-off for a ⚡ Race (keyed by race id), read at
+        // the top of Steps.
+        let (intro, _hint) = crate::scenario::trial_satoshi(id);
+        self.satoshi_brief = if intro.is_empty() {
+            None
+        } else {
+            Some((
+                def.name.to_string(),
+                intro.to_string(),
+                Instant::now() + std::time::Duration::from_secs(12),
+            ))
+        };
         // Touch starts on the live Steps card. A second message here
         // would cover the clock and point the player at a keyboard.
         if crate::touch_input::is_touch_device() {
-            self.satoshi_brief = None;
             return;
         }
         let tail = match pb {
@@ -4098,17 +4109,6 @@ impl super::GameState {
             format!("⚡ {} — go! Reach the yellow beacon.{tail} ({} for Steps)", def.name, self.steps_hint()),
             Instant::now() + std::time::Duration::from_secs(5),
         ));
-        // Satoshi's spoken send-off for a ⚡ Race (keyed by race id).
-        let (intro, _hint) = crate::scenario::trial_satoshi(id);
-        self.satoshi_brief = if intro.is_empty() {
-            None
-        } else {
-            Some((
-                def.name.to_string(),
-                intro.to_string(),
-                Instant::now() + std::time::Duration::from_secs(12),
-            ))
-        };
     }
 
     pub(crate) fn reset_for_world_change(&mut self) {
@@ -4559,19 +4559,34 @@ impl super::GameState {
             #[cfg(target_arch = "wasm32")]
             self.request_web_save(crate::web_save::Request::Background);
         }
-        // The touch player already has the full briefing open in Steps.
+        // Satoshi's spoken intro for a Trial (a coverage Challenge), read at the
+        // top of Steps as the player arrives in the fresh arena; it goes when
+        // Steps first closes. Non-Challenge experiences (Hash Dash / Satori
+        // Rush / Gallery) get none.
+        let is_challenge = self
+            .scenario
+            .as_ref()
+            .is_some_and(|s| s.def().kind == crate::scenario::ScenarioKind::Challenge);
+        self.satoshi_brief = None;
+        if is_challenge {
+            let (intro, _hint) = crate::scenario::trial_satoshi_for_display(&name);
+            if !intro.is_empty() {
+                let card_title = crate::trials_loop::trial_title(&name).to_string();
+                self.satoshi_brief = Some((
+                    card_title,
+                    intro.to_string(),
+                    Instant::now() + std::time::Duration::from_secs(12),
+                ));
+            }
+        }
+        // The touch player has the briefing open in Steps: no toast over it.
         if crate::touch_input::is_touch_device() {
-            self.satoshi_brief = None;
             return;
         }
         // A coverage Challenge is tapped under "Trials", so give it a
         // Trial-flavoured toast rather than the generic "Experience started"
         // (its display name already says what to do, e.g. "Engineer — fire a
         // piston"). Other scenarios (Hash Dash / Satori Rush / Gallery) keep it.
-        let is_challenge = self
-            .scenario
-            .as_ref()
-            .is_some_and(|s| s.def().kind == crate::scenario::ScenarioKind::Challenge);
         let toast_msg = if is_challenge {
             format!(
                 "🎯 Trial: {} — press {} for Steps",
@@ -4585,22 +4600,6 @@ impl super::GameState {
             toast_msg,
             Instant::now() + std::time::Duration::from_secs(4),
         ));
-        // Satoshi's spoken intro card for a Trial (a coverage Challenge). His
-        // warm line greets the player as they arrive in the fresh arena, then
-        // auto-clears; the steps live in the H pop-up. Non-Challenge experiences
-        // (Hash Dash / Satori Rush / Gallery) get no Satoshi card.
-        self.satoshi_brief = None;
-        if is_challenge {
-            let (intro, _hint) = crate::scenario::trial_satoshi_for_display(&name);
-            if !intro.is_empty() {
-                let card_title = crate::trials_loop::trial_title(&name).to_string();
-                self.satoshi_brief = Some((
-                    card_title,
-                    intro.to_string(),
-                    Instant::now() + std::time::Duration::from_secs(12),
-                ));
-            }
-        }
     }
 
     /// Rebuild the block texture array from the override registry's appended
@@ -24594,10 +24593,13 @@ impl super::GameState {
                     };
                     // When Steps opens with a Trial, give Satoshi's introduction
                     // its own lines inside the reader instead of covering it.
-                    if !touch && let Some((_, intro, until)) = self.satoshi_brief.as_ref()
+                    if let Some((_, intro, until)) = self.satoshi_brief.as_mut()
                         && (steps_intro || Instant::now() < *until)
                     {
                         how_to = format!("Satoshi: {intro}\n\n{how_to}");
+                        // Read here: it goes when this Steps closes, and never
+                        // comes back as a card over play.
+                        *until = Instant::now();
                     }
                     if (touch || self.graphics.large_guide_text) && let Some(guide) = self.build_guide.as_ref() {
                         let details = crate::hud_ui::guide::steps_text(

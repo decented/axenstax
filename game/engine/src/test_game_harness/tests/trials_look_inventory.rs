@@ -286,9 +286,8 @@ fn start_states(hg: &mut HeadlessGame, d: &str, label: &str, token: &str) {
     hg.state.show_objective = false;
     hg.state.satoshi_brief = None;
     hud_png(hg, &format!("{d}/{label}-{token}-1-badge.png"));
-    // As a trial starts: Steps open with Satoshi's introduction (inside Steps with a
-    // keyboard; on touch the card sits under the trial line), then Steps closed while
-    // the introduction is still live (a keyboard player has read it, so no card).
+    // As a trial starts: Steps open with Satoshi's introduction at their top (every
+    // input path), then Steps closed: the introduction was read there, so it is gone.
     briefing(hg, token);
     hg.state.show_objective = true;
     hud_png(hg, &format!("{d}/{label}-{token}-2-steps.png"));
