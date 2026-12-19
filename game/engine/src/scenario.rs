@@ -2242,6 +2242,8 @@ const NAMED_BUILTINS: &[(&[&str], fn() -> Option<ScenarioDef>)] = &[
 /// world from outside this machine (a file import, a live handover) keeps its scenario only when it
 /// is one of the build's own (the 2026-12 security review); any other is dropped and the world opens
 /// without it.
+/// A world saved by an earlier release keeps the definition that release shipped: each one listed in
+/// [`RELEASED_DEFS`] is trusted exactly as frozen.
 pub fn is_builtin_def_json(json: &str) -> bool {
     let Ok(def) = load_scenario_def(json.as_bytes()) else { return false };
     let Ok(theirs) = def.to_json() else { return false };
@@ -2249,8 +2251,22 @@ pub fn is_builtin_def_json(json: &str) -> bool {
         .iter()
         .filter_map(|(_, load)| load())
         .chain(EXPLORER_CHALLENGES.iter().filter_map(|(_, bytes)| load_scenario_def(bytes).ok()))
+        .chain(RELEASED_DEFS.iter().filter_map(|bytes| load_scenario_def(bytes).ok()))
         .any(|ours| ours.to_json().is_ok_and(|j| j == theirs))
 }
+
+/// Satori Rush as 0.7.2 wrote it into a world's `world_meta.json` (its own serialiser: every field, in
+/// its order, with nulls), for the import and handover tests.
+#[cfg(test)]
+pub(crate) const SATORI_RUSH_0_7_2_SAVED: &str = r#"{"kind":"SatoriRush","display_name":"Satori Rush","kit":[],"objective":"FirstSatori","scoring":"None","arena_seed":21000000,"tuning":{"work_exponent":1.0,"bloom_time_scale":1.0},"lock_creative":true,"arena_mode":"Resume","world_type":null,"game_mode":null,"time_lock":null,"weather_lock":null,"mobs_enabled":null,"ground":null,"water_depth":null,"trial_race":null,"arena":null,"card_art":null,"unlock":null}"#;
+
+/// Built-in definitions an earlier release shipped and saved into worlds (`WorldMeta.scenario_def`;
+/// only a resumable run is saved), frozen byte for byte from that release. Only these, exactly:
+/// every other definition still has to match what this build ships.
+const RELEASED_DEFS: &[&[u8]] = &[
+    // 0.7.2's Satori Rush, before its arena pad.
+    include_bytes!("../assets/scenarios/released/satori-rush-0.7.2.json"),
+];
 
 /// Every canonical name `named_builtin_def` accepts (what `/scenario` Tab
 /// completion offers), without loading any scenario.
@@ -2347,6 +2363,16 @@ pub fn provision_all_players(players: &mut [crate::player_slot::PlayerSlot], def
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_0_7_2_satori_rush_is_trusted_and_a_changed_one_is_not() {
+        assert!(is_builtin_def_json(SATORI_RUSH_0_7_2_SAVED), "the released definition, as 0.7.2 saved it");
+        assert!(is_builtin_def_json(&satori_rush_def().to_json().unwrap()), "today's definition");
+        let renamed = SATORI_RUSH_0_7_2_SAVED.replace("\"display_name\":\"Satori Rush\"", "\"display_name\":\"meet me at the oak\"");
+        assert!(!is_builtin_def_json(&renamed), "any other text is still refused");
+        let reseeded = SATORI_RUSH_0_7_2_SAVED.replace("21000000", "21000001");
+        assert!(!is_builtin_def_json(&reseeded));
+    }
     use super::*;
 
     fn timed_work_def(ticks: u32) -> ScenarioDef {

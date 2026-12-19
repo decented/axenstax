@@ -888,6 +888,17 @@ pub(crate) mod tests {
         assert_eq!(meta_in.scenario_def, meta.scenario_def, "the build's own scenario comes in");
     }
 
+    /// A Satori Rush world saved by 0.7.2 (its definition had no arena pad yet) imports with its run.
+    #[test]
+    fn an_imported_0_7_2_satori_rush_world_keeps_its_run() {
+        let save = minimal_world_save(1);
+        let mut meta = WorldMeta::new("rush");
+        meta.scenario_def = Some(crate::scenario::SATORI_RUSH_0_7_2_SAVED.to_string());
+        let bytes = pack_world(&meta, &save, &World::new(), &[]).unwrap();
+        let (meta_in, _, _) = unpack_world_for_import(&bytes, &mut World::new()).unwrap();
+        assert_eq!(meta_in.scenario_def, meta.scenario_def, "the released scenario comes in");
+    }
+
     #[test]
     fn only_the_local_trials_layout_restores_the_game_mark_on_an_imported_sign() {
         let layout = crate::trials_island_build::layout_for(&crate::trials::TrialBests::default());

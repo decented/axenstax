@@ -2328,6 +2328,34 @@ fn a_neutral_copy_carries_no_game_marked_sign() {
     assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the receipt binds the washed world.dat");
 }
 
+/// A Satori Rush world saved by 0.7.2 (no arena pad in its definition yet) is handed over with its run.
+#[test]
+fn a_handed_over_0_7_2_satori_rush_world_keeps_its_run() {
+    let save = neutral_save(42);
+    let dat = world_dat_bytes(&save);
+    let mut meta = transfer_metadata(&WorldMeta::new("source")).unwrap();
+    meta.scenario_def = Some(crate::scenario::SATORI_RUSH_0_7_2_SAVED.to_string());
+    let meta_bytes = serde_json::to_vec(&meta).unwrap();
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = simple_pack(&f, &t.0);
+    let (file, manifest) = altered_archive(
+        &packed,
+        |rows| {
+            let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+            rows[at].bytes = dat.clone();
+            let at = rows.iter().position(|r| r.path == "world_meta.json").unwrap();
+            rows[at].bytes = meta_bytes.clone();
+        },
+        true,
+    );
+    let mut import = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+    feed(&mut import, &file);
+    let receipt = import.complete(0, &mut import::NoFault).expect("the checkpoint lands");
+    let working: WorldMeta =
+        serde_json::from_slice(&fs::read(receipt.working_world().join("world_meta.json")).unwrap()).unwrap();
+    assert_eq!(working.scenario_def, meta.scenario_def, "the released scenario lands");
+}
+
 /// Tier 3 S6a, review 2 (the receiver MAJOR) — a checkpoint from a sender that did not wash its keep (a
 /// round-one sender: its `world.dat` hand-packed here, signed with correct member hashes, not packed by this
 /// sender) carries an author's npub in a kept body's derivation link while the body's title is canonical. The
