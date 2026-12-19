@@ -22203,7 +22203,7 @@ impl super::GameState {
                         .inventory
                         .hotbar_slot(hotbar)
                         .map(|s| match &s.item {
-                            crate::item::Item::Block(b) => self.registry.get(*b).name.to_string(),
+                            crate::item::Item::Block(b) => crate::item::Item::Block(*b).name(&self.registry),
                             crate::item::Item::Material(m) => format!("{:?}", m),
                             crate::item::Item::Tool(_) => "tool".to_string(),
                             crate::item::Item::Plan(_) => "plan".to_string(),

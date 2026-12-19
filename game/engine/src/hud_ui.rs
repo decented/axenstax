@@ -743,7 +743,7 @@ pub fn draw_build_guide_panel(
                         let line = step_needs
                             .iter()
                             .take(4)
-                            .map(|(b, n)| format!("{n}× {}", registry.get(*b).name))
+                            .map(|(b, n)| format!("{n}× {}", crate::item::Item::Block(*b).name(registry)))
                             .collect::<Vec<_>>()
                             .join(", ");
                         ui.label(
@@ -771,7 +771,7 @@ pub fn draw_build_guide_panel(
                     );
                     for (b, n) in short.iter().take(6) {
                         ui.label(
-                            egui::RichText::new(format!("  {n}× {}", registry.get(*b).name))
+                            egui::RichText::new(format!("  {n}× {}", crate::item::Item::Block(*b).name(registry)))
                                 .color(egui::Color32::from_rgb(255, 210, 150)),
                         );
                     }
@@ -787,7 +787,7 @@ pub fn draw_build_guide_panel(
                     ui.separator();
                     ui.label(egui::RichText::new("Still need:").weak());
                     for (b, n) in remaining.iter().take(10) {
-                        ui.label(format!("  {n}× {}", registry.get(*b).name));
+                        ui.label(format!("  {n}× {}", crate::item::Item::Block(*b).name(registry)));
                     }
                     if remaining.len() > 10 {
                         ui.label(egui::RichText::new(format!("  … +{} more", remaining.len() - 10)).weak());
