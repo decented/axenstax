@@ -784,10 +784,9 @@ pub fn draw(
     {
         out.action = MenuAction::PlayScenario { def: Box::new(card.def.clone()) };
     }
-    if matches!(out.action, MenuAction::PlayScenario { .. })
-        && let Some(card) = st.hero.and_then(|(r, c)| st.built.as_ref()?.get(r)?.cards.get(c))
-    {
-        crate::graphics_settings::set_last_trial(card.token);
+    // "Play again" is remembered once the trial has started in its world
+    // (`GameState::note_trial_started`), not here.
+    if matches!(out.action, MenuAction::PlayScenario { .. }) {
         st.hero_opened_at = None;
     }
     if hero_result.how_it_works

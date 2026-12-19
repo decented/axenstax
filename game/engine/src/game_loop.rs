@@ -7665,6 +7665,9 @@ impl super::GameState {
                 {
                     player.face_workshop_mannequin();
                 }
+                // "Play again": every launch path (gallery, island, J board, Next,
+                // Try again, Home) lands here once it has really started.
+                self.note_trial_started(&launch.def);
                 self.start_scenario(launch.def);
                 // The scenario now runs in a fresh trial arena: it may set the
                 // bloom tempo (`place_trial::effective_bloom_time_scale`).
@@ -24864,11 +24867,7 @@ impl super::GameState {
                 // A Challenge that clears or fills the inventory goes to its
                 // own arena (the Trials menu path), never the current world.
                 let stays = match crate::scenario::named_builtin_def(&name) {
-                    Some(def) => {
-                        // "Play again" remembers the J board's launches too.
-                        crate::graphics_settings::set_last_trial(&name);
-                        self.launch_scenario_from_world(def)
-                    }
+                    Some(def) => self.launch_scenario_from_world(def),
                     None => true,
                 };
                 if stays {

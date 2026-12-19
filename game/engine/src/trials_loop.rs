@@ -85,6 +85,16 @@ pub fn offered(mut settled: Settled, networked: bool) -> Settled {
     settled
 }
 
+/// The token "Play again" remembers for a launched `def`: a bundled race's id,
+/// or a bundled challenge's token from its display name. `None` for anything
+/// else (Satori Rush, Dig Dash, the island, an outside def).
+pub fn play_again_token(def: &ScenarioDef) -> Option<&'static str> {
+    match &def.trial_race {
+        Some(id) => crate::postcard::token_for_race(id),
+        None => crate::postcard::token_for_challenge(&def.display_name),
+    }
+}
+
 /// The end card's state for one run, held on `GameState` (reset whenever a
 /// scenario starts or the world changes).
 #[derive(Clone, Debug, Default)]
@@ -126,6 +136,17 @@ impl crate::GameState {
     /// "Keep playing" has not closed it.
     pub(crate) fn scenario_end_card_up(&self) -> bool {
         !self.trial_end.closed && self.scenario.as_ref().is_some_and(|s| s.shows_blocking_end_card())
+    }
+
+    /// "Play again" remembers a trial once it has started in its own world:
+    /// called from the one install of a launched trial, so a refused or failed
+    /// launch remembers nothing, and Next and Try again count as well as the
+    /// gallery, the island and the J board. An overlay run is never remembered.
+    pub(crate) fn note_trial_started(&mut self, def: &ScenarioDef) {
+        let Some(token) = play_again_token(def) else { return };
+        crate::graphics_settings::set_last_trial(token);
+        #[cfg(test)]
+        self.trials_started.push(token);
     }
 
     /// The end card's "Keep playing": close the card and leave the finished
@@ -228,6 +249,19 @@ mod tests {
         let online = offered(settled.clone(), true);
         assert!(online.next.is_none(), "no Next while networked");
         assert_eq!(online.new_trials, settled.new_trials, "the unlock line stays");
+    }
+
+    /// Review 2026-12-19 #17: "Play again" remembers the token of what was
+    /// launched, a race or a challenge, through every path.
+    #[test]
+    fn play_again_names_the_launched_trial() {
+        for (_, r) in TRIAL_ORDER {
+            let t = ref_token(r);
+            assert_eq!(play_again_token(&def_for(t).unwrap()), Some(t), "{t}");
+        }
+        for other in ["satori-rush", "dig-dash", "trials-island"] {
+            assert_eq!(play_again_token(&crate::scenario::named_builtin_def(other).unwrap()), None, "{other}");
+        }
     }
 
     #[test]

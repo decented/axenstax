@@ -196,4 +196,7 @@ fn game_harness_next_trial_launches_the_next_one() {
     assert_eq!(hg.state.scenario.as_ref().unwrap().display_name(), next_def.display_name);
     assert!(hg.state.scenario_fresh_arena);
     assert_eq!(hg.state.island_return.as_ref().map(|r| r.token.as_str()), Some(next.token));
+    // Review 2026-12-19 #17: "Play again" remembers each trial once it started,
+    // the one Next launched included.
+    assert_eq!(hg.state.trials_started, vec!["kill", next.token]);
 }

@@ -1879,6 +1879,9 @@ pub(crate) struct GameState {
     /// Tests: how many times the exit function ran.
     #[cfg(test)]
     pub(crate) exit_calls: u32,
+    /// Tests: the "Play again" tokens recorded, in order (`note_trial_started`).
+    #[cfg(test)]
+    pub(crate) trials_started: Vec<&'static str>,
     /// Tests: one lobby action, in place of the egui pointer.
     #[cfg(test)]
     pub(crate) test_menu_action: Option<crate::menu::MenuAction>,
@@ -2799,6 +2802,8 @@ impl GameState {
             exit_now: false,
             #[cfg(test)]
             exit_calls: 0,
+            #[cfg(test)]
+            trials_started: Vec::new(),
             #[cfg(test)]
             test_menu_action: None,
             #[cfg(all(test, not(target_arch = "wasm32")))]
