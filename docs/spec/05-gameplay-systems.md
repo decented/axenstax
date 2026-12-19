@@ -3549,6 +3549,26 @@ amethyst]` (the amethyst stands on a stone island in a 15 x 13 lava sea); Saddle
 Up is `Sequence [RideEntity, StandOn]` to a purple patch by a lantern post 24
 blocks out; Rail Rider is `Sequence [PlaceBlock rail x3, RideEntity, StandOn]`
 with the marker under the last rail of a cobblestone path.
+A leaf may add `"mounted": "Steed" | "Cart" | "Blimp"` (review fix,
+2026-12-19): the fired event carries the arriving seat's own mount
+(`scenario::Mount::of`, a rideable animal, a cart or a blimp, or none on foot),
+and such a leaf counts only a seat that arrives riding that kind. Mounting then
+getting off and walking does not finish it, nor does a second split-screen seat
+on foot. Saddle Up's leaf is `Steed`, Rail Rider's `Cart`, Up and Away's
+`Blimp`; `trials_lint` checks the trial gives that mount (the mob in the arena,
+a cart in the kit).
+
+One power batch can turn a turbine and light the lamp it is wired to together.
+The batch's trial events go out sources first (`SourceTurned`, then
+`PowerDevice`; `scenario::power_challenge_events`), so a `Sequence
+[SourceTurned, PowerDevice]` (Catch the Wind, Power Plant's wheel and turbine
+ways) never drops its lamp.
+
+`PlanBuilt` and `WorksOutput` are committed outcomes: the machine phase counts
+them (`sim_machines::TrialOutcomes`, saturating per kind) apart from its 128
+bounded facts, and the local drain fires each count, so a full fact batch never
+loses a finished Plan. A batch that does not deliver locally (dedicated, joined)
+counts nothing and `places::mill::tick_reporting` collects nothing.
 
 **`GrappleHook`** — a local seat's rope goes from none to some on a fire (a
 fire while roped drops the rope and hooks anew, which also counts). A missed
@@ -3802,6 +3822,27 @@ through the real game: `test_game_harness/tests/place_trials.rs`.
   `race_course`; a store with no field is course 1) and never merges them in; challenge
   progress is kept. A `.axeghost` file below version 2 ran the old course and is refused
   ("This ghost ran the old course, so it can't race the new one.").
+- **Only the race's own arena is its course** (review fix, 2026-12-19). A race counts (a best
+  kept, the PB and rival ghosts run, the best exportable) only when it is armed in its own arena:
+  the running scenario's `trial_race` names it and the world's seed is its `TrialDef::seed`
+  (`trials::on_pinned_course`, `ActiveTrial::canonical`). A `/trial <race>` in any other world is
+  practice: timed and shown, no ghost, no best, and the end card says "Practice run: only the
+  Trials board's course keeps your best." (`trials::PRACTICE_LINE`).
+- **Start and finish.** `start_trial` brings the start column back (`load_one_column`) before it
+  reads the ground, so a Try Again after a long course does not drop the runner at the empty
+  column's sea-level fallback inside a hill. The finish beacon is planted once, at the launch or
+  when its column streams in, and its base is kept (`ActiveTrial::beacon_base`): it never re-reads
+  the surface, which its own lanterns would raise (until 0.7.2 it grew by three every tick).
+- **Released names and definitions.** 0.7.2's Power Plant title ("... a windmill in the storm
+  ...") is in `trials::OLD_TRIAL_NAMES`, and its `Windmill` way is renamed `Wind turbine`
+  (`OLD_ROUTE_NAMES`, unioned with any new record), so an upgrade keeps the tick, the ways and
+  Catch the Wind's unlock. Archive import and handover keep a world's scenario only as this build
+  ships it, or exactly as a release shipped it (`scenario::RELEASED_DEFS`: 0.7.2's Satori Rush,
+  `assets/scenarios/released/`).
+- **Pad bounds.** A pad's footprint and blend ring must stay within `MAX_PAD_REACH` (48) of the
+  spawn on both axes, as well as under `MAX_PAD_COLUMNS` (widened arithmetic,
+  `ArenaPad::within_limits`), and every chunk column it would write must already be generated;
+  otherwise it is not laid at all. The lint refuses a pad over its reach.
 - **Proof:** `test_integration::dressed_arenas` builds every dressed arena on its pinned seed
   with no GPU (pad level and open to the sky, every arena block has a floor, every mob stands in
   air on solid ground, scenery in the start view) and checks the race courses and the seeded

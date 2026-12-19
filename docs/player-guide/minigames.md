@@ -83,7 +83,8 @@ is the same on every try. Trials about machines and building start on a flat
 world.
 Some Trials end when you reach the **purple block**: bridge the lava to it in
 **The Floor Is Lava**, ride out to it in **Saddle Up**, or lay a railway that
-ends on it in **Rail Rider**. Two more ask you to get up high. In **Hook and
+ends on it in **Rail Rider**. In the riding Trials you have to arrive riding:
+getting off and walking the last bit does not count. Two more ask you to get up high. In **Hook and
 Swing** your grappling hook starts in your off-hand: hook the beam over the
 tower, reel yourself up and drop onto the purple top. In **Up and Away** the
 blimp is already full of gas: climb in, fly up and land on the purple pad on
@@ -111,7 +112,9 @@ trees a wind turbine stays still, and above the treetops it turns. Then run
 cable down to light the lamp.
 Look in the clock corner for timed races. The races moved to new courses
 in real countryside, so best times and ghosts from the old courses were
-cleared, and a ghost file from an old course will not load. In a world, **J** opens the
+cleared, and a ghost file from an old course will not load. A race started
+with `/trial` in another world is a practice run: you see your time, but only
+a race started from the Trials board keeps a best time. In a world, **J** opens the
 **Trials** list, the same as the gallery. The **[Site Board](site-board.md)** is a separate block
 you can craft and place.
 
