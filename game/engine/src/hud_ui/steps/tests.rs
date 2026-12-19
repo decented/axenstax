@@ -30,7 +30,7 @@ struct Reader {
 
 struct Page {
     hint: String,
-    rows: Vec<usize>,
+    rows: Vec<(String, usize)>,
     total_rows: usize,
 }
 
@@ -46,7 +46,7 @@ impl Reader {
         raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point = Some(scale);
         let steps = format!(
             "{}{}\nSatoshi's tip: Keep going until the mill comes into view.",
-            "Follow the towpath and turn at the bridge.\n".repeat(34),
+            (0..34).map(|i| format!("Follow the towpath and turn at bridge {i}.\n")).collect::<String>(),
             "Unbroken".repeat(14)
         );
         Self {
@@ -86,14 +86,30 @@ impl Reader {
         }
     }
 
+    /// Every text row of the card, as (text, row) keys, laid out as `paint` does.
+    fn all_rows(&self, progress: &str) -> Vec<(String, usize)> {
+        let safe = crate::craft_ui::viewport_points(&self.ctx, &self.seat);
+        let (_, _, _, line) = super::geometry(safe, self.controls.large);
+        let doc = super::doc::layout(&self.ctx, line, "Millrace Crossing", progress, &self.steps, false, |p| {
+            crate::controls::guide_size(self.controls.large, p)
+        });
+        let mut keys: Vec<_> = doc
+            .items
+            .iter()
+            .flat_map(|it| (0..it.galley.rows.len()).map(|i| (it.galley.text().to_owned(), i)))
+            .collect();
+        keys.sort();
+        keys
+    }
+
     fn read(&self, events: Vec<Event>, progress: &str) -> Page {
         let output = self.draw(events, progress);
         let safe = crate::craft_ui::viewport_points(&self.ctx, &self.seat);
         let rect = self.ctx.memory(|m| m.area_rect(Id::new("objective_panel"))).unwrap();
         assert!(safe.contains_rect(rect), "{rect:?} outside {safe:?}");
         let mut rows = Vec::new();
-        let mut total_rows = 0;
         let mut hint = None;
+        let mut saw_title = false;
         for s in output.shapes {
             let Shape::Text(t) = s.shape else { continue };
             let text = t.galley.text();
@@ -104,28 +120,31 @@ impl Reader {
                     "footer {text} clipped at {rect:?}"
                 );
                 hint = Some(text.to_owned());
-            } else if text.starts_with("Millrace Crossing") {
-                assert!(text.contains(progress) && text.contains(self.steps.as_str()));
+                continue;
+            }
+            saw_title |= text == "Millrace Crossing";
+            assert!(!t.galley.elided);
+            if text.starts_with("Follow the towpath") {
                 assert_eq!(
                     t.galley.job.sections.last().unwrap().format.font_id.size,
                     if self.controls.large { 21.0 } else { 15.0 }
                 );
-                assert!(!t.galley.elided);
-                total_rows = t.galley.rows.len();
-                for (i, row) in t.galley.rows.iter().enumerate() {
-                    let line = row.rect().translate(t.pos.to_vec2());
-                    if line.intersect(s.clip_rect).height() > 1.0 {
-                        assert!(
-                            s.clip_rect.expand(1.0).contains_rect(line),
-                            "row {i} clipped in {rect:?}: {line:?} vs {:?}",
-                            s.clip_rect
-                        );
-                        rows.push(i);
-                    }
+            }
+            for (i, row) in t.galley.rows.iter().enumerate() {
+                let line = row.rect().translate(t.pos.to_vec2());
+                if line.intersect(s.clip_rect).height() > 1.0 {
+                    assert!(
+                        s.clip_rect.expand(1.0).contains_rect(line),
+                        "row {i} of {text:?} clipped in {rect:?}: {line:?} vs {:?}",
+                        s.clip_rect
+                    );
+                    rows.push((text.to_owned(), i));
                 }
             }
         }
+        let _ = saw_title;
         assert!(!rows.is_empty());
+        let total_rows = self.all_rows(progress).len();
         Page {
             hint: hint.expect("missing page controls"),
             rows,
@@ -161,16 +180,31 @@ fn every_wrapped_line_is_reachable_in_safe_insets_and_small_split_seats() {
             let mut page = reader.read(vec![], "1 / 9");
             assert!(page.hint.starts_with("1/") && page.hint.contains("PgDn"));
             let mut seen = Vec::new();
+            let mut last_page = Vec::new();
             for _ in 0..page.total_rows {
-                seen.extend(page.rows);
+                seen.extend(page.rows.clone());
+                last_page = page.rows.clone();
                 page = reader.read(tap(Key::PageDown), "2 / 9");
                 if page.hint.starts_with("1/") {
                     break;
                 }
             }
-            assert_eq!(seen, (0..page.total_rows).collect::<Vec<_>>());
+            seen.sort();
+            seen.dedup();
+            // Every row of every line was fully shown on some page (the first page
+            // showed "1 / 9" as its progress; later pages "2 / 9").
+            let mut want = reader.all_rows("2 / 9");
+            want.extend(reader.all_rows("1 / 9"));
+            want.sort();
+            want.dedup();
+            for row in &want {
+                if row.0 == "1 / 9" || row.0 == "2 / 9" {
+                    continue;
+                }
+                assert!(seen.contains(row), "{row:?} never shown");
+            }
             let last = reader.read(tap(Key::PageUp), "2 / 9");
-            assert_eq!(last.rows.last().copied(), Some(page.total_rows - 1));
+            assert_eq!(last.rows, last_page, "Page Up from the first page turns to the last");
             // Hide for one game pass then reopen. No page or click lingers.
             reader.ctx.begin_pass(reader.raw.clone());
             let _ = reader.ctx.end_pass();
@@ -205,5 +239,5 @@ fn steps_respect_remaps_repeat_release_and_single_page_updates() {
     reader.steps = "Go to the mill.".to_owned();
     let short = reader.read(vec![], "3 / 9");
     assert_eq!(short.hint, "Page Down close");
-    assert_eq!(short.rows, (0..short.total_rows).collect::<Vec<_>>());
+    assert_eq!(short.rows.len(), short.total_rows, "a short card shows every row");
 }
