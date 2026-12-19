@@ -147,7 +147,9 @@ fn race_result_keeps_the_picture_time_and_both_touch_actions() {
         let [back, again] = s.capture(["Back to Trials", "Try again"]);
         s.shown("Well done!");
         s.shown("Sprint");
-        s.shown(time);
+        s.shown("01:23.45");
+        s.shown("New best");
+        s.shown("You beat Builder's ghost!");
         assert_eq!(s.tap(back), TrialDoneAction::BackToTrials);
         assert_eq!(s.tap(again), TrialDoneAction::TryAgain);
         s.slot = PostcardSlot::None;
@@ -345,4 +347,15 @@ fn an_experience_result_has_only_the_menu_route() {
         let back = s.button("Back to Menu");
         assert_eq!(s.tap(back), ScenarioEndAction::BackToMenu);
     }
+}
+
+#[test]
+fn a_race_headline_splits_into_its_time_flag_and_lines() {
+    let r = super::RaceResult::parse("01:23.45   new best!\nYou beat Builder's ghost!", true);
+    assert_eq!((r.time.as_str(), r.flag.as_deref()), ("01:23.45", Some("New best")));
+    assert_eq!(r.lines, ["You beat Builder's ghost!"]);
+    let r = super::RaceResult::parse("00:59.10   first time!", true);
+    assert_eq!(r.flag.as_deref(), Some("First time"));
+    let r = super::RaceResult::parse("01:30.00   (your best 01:12.00)", false);
+    assert_eq!((r.flag, r.lines), (None, vec!["Your best 01:12.00".to_owned()]));
 }
