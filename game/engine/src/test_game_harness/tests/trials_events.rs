@@ -31,10 +31,26 @@ fn play(tag: &str, token: &str) -> (HeadlessGame, [i32; 3]) {
         assert!(std::time::Instant::now() < deadline, "{token}: never reached Playing");
     }
     hg.frames(3);
-    assert!(hg.state.world.has_flat_floor(), "{token} is on a flat world");
     let s = hg.state.arena_spawn.unwrap().floor().as_ivec3();
+    assert_trial_world(&hg, token, [s.x, s.y, s.z]);
     hg.state.input.cursor_captured = true;
     (hg, [s.x, s.y, s.z])
+}
+
+/// The launched world is the one the trial's definition asks for: flat only
+/// when its `world_type` says so, and on a natural world its pad's floor under
+/// the spawn (review 2026-12-19, #20: the arenas moved to normal worlds).
+pub(super) fn assert_trial_world(hg: &HeadlessGame, token: &str, spawn: [i32; 3]) {
+    let def = hg.state.scenario.as_ref().expect("a trial runs").def().clone();
+    let flat = def.world_type.as_deref() == Some("flat");
+    assert_eq!(hg.state.world.has_flat_floor(), flat, "{token}: world type {:?}", def.world_type);
+    if let Some(pad) = def.arena.as_ref().and_then(|a| a.pad.as_ref()) {
+        let floor = crate::commands::builtins::give::resolve_item(&pad.floor, 1)
+            .ok()
+            .and_then(|s| s.item.as_block())
+            .expect("the pad's floor is a block");
+        assert_eq!(hg.state.world.get_block(spawn[0], spawn[1] - 1, spawn[2]), floor, "{token}: the pad's floor under the spawn");
+    }
 }
 
 fn ended(hg: &HeadlessGame) -> bool {
