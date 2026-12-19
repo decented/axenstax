@@ -1,4 +1,5 @@
-//! The races moved to the current generator (course 2): an older store's race
+//! The races moved to the current generator (course 2, then course 3 for the
+//! moved Cross Country and Marathon starts): an older store's race
 //! times and rival ghosts are dropped, never compared with the new course,
 //! while its challenge progress stays; an old ghost file is refused.
 use super::*;

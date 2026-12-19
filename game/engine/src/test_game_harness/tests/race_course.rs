@@ -69,3 +69,56 @@ fn game_harness_a_retry_lands_on_the_start_ground() {
     assert_ne!(hg.state.world.get_block(sx, feet - 1, sz), crate::block::AIR, "standing on ground");
     assert_eq!(pos.y, start.y, "the same start as the first run");
 }
+
+fn count_at(hg: &HeadlessGame, x: i32, z: i32, b: crate::block::BlockId) -> usize {
+    (0..crate::world::WORLD_HEIGHT).filter(|&y| hg.state.world.get_block(x, y, z) == b).count()
+}
+
+/// On a race's own arena (Trials art review M3): a painted line across the
+/// course in front of the runner with a red flag at each end, and at the finish
+/// a gate of seven lanterns over the same line, laid once.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_race_arena_has_its_start_line_and_finish_gate() {
+    use crate::trials::race_marks::{axes, line_centre, AHEAD_TRIES, HALF, LINE, POST};
+    isolate_saves();
+    let mut hg = HeadlessGame::boot_into_world("harness-race-marks");
+    assert!(hg.state.leave_world(crate::world_exit::SaveChoice::Abandon, crate::world_exit::ExitTo::Lobby));
+    super::trial_start_views::launch(&mut hg, crate::trials_loop::def_for("sprint").expect("the sprint"));
+    hg.ticks(40);
+    let at = hg.state.active_trial.as_ref().expect("the race started");
+    assert!(at.canonical, "the sprint's own arena");
+    let p = hg.state.players[0].player.pos;
+    let start = [p.x.floor() as i32, p.z.floor() as i32];
+    let finish = [at.finish[0].floor() as i32, at.finish[2].floor() as i32];
+    assert!(at.beacon_base.is_some(), "the sprint's finish is in the loaded area at the start");
+    let (_, across) = axes(start, finish);
+    let cell = |c: [i32; 2], k: i32| (c[0] + across[0] * k, c[1] + across[1] * k);
+    let painted = |c: [i32; 2]| {
+        (-HALF..=HALF)
+            .filter(|&k| {
+                let (x, z) = cell(c, k);
+                LINE.iter().any(|&b| count_at(&hg, x, z, b) > 0)
+            })
+            .count()
+    };
+    let flags = |c: [i32; 2]| {
+        [-POST, POST].iter().all(|&k| {
+            let (x, z) = cell(c, k);
+            count_at(&hg, x, z, crate::block::BANNER_RED) == 1
+        })
+    };
+    let line = AHEAD_TRIES
+        .iter()
+        .map(|&ahead| line_centre(start, finish, ahead))
+        .find(|&c| flags(c))
+        .expect("a flag at each end of a line in front of the runner");
+    assert!(painted(line) >= 4, "the start line is painted across the course");
+    assert!(painted(finish) >= 4, "the finish line is painted");
+    let lanterns = |hg: &HeadlessGame| {
+        (-POST..=POST).map(|k| cell(finish, k)).map(|(x, z)| count_at(hg, x, z, crate::block::PAPER_LANTERN_YELLOW)).sum::<usize>()
+    };
+    assert_eq!(lanterns(&hg), 7, "a lintel of seven lanterns");
+    hg.ticks(40);
+    assert_eq!(lanterns(&hg), 7, "laid once, never more");
+}

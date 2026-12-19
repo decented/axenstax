@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 mod course_tests;
+pub mod race_marks;
 
 /// One recorded instant of the runner: position + look direction. ~20 bytes; at
 /// 20 TPS a 60-second run is ~1200 frames ≈ 24 KB — cheap to store and share.
@@ -289,9 +290,9 @@ impl TrialBests {
 }
 
 /// Version written into (and accepted from) `.axeghost` share files.
-/// Version 2 is the first on the current race courses ([`RACE_COURSE`] 2); a
-/// version 1 file ran the legacy map and is refused.
-pub const GHOST_FILE_VERSION: u32 = 2;
+/// Version 3 is the first on the current race courses ([`RACE_COURSE`] 3); an
+/// older file ran an older course and is refused.
+pub const GHOST_FILE_VERSION: u32 = 3;
 /// File extension for shared ghosts (native save dialog filter + web filename).
 pub const GHOST_FILE_EXT: &str = "axeghost";
 
@@ -455,8 +456,10 @@ pub struct TrialDef {
 /// from the spawn column. A store from an older course has its race bests and
 /// rival ghosts dropped on load (`TrialBests::from_json`), so a time or a
 /// ghost is never compared against a different course. Bump it whenever a
-/// race's seed or offsets change.
-pub const RACE_COURSE: u32 = 2;
+/// race's seed or offsets change. Course 3 moved the Cross Country and
+/// Marathon starts onto level open ground with a clear first stretch (Trials
+/// art review M3).
+pub const RACE_COURSE: u32 = 3;
 
 /// The race's start and finish columns, `[sx, sz, fx, fz]`, from the world's
 /// spawn column `anchor`.
@@ -471,7 +474,7 @@ pub fn course_cells(def: &TrialDef, anchor: (i32, i32)) -> [i32; 4] {
 
 /// The bundled Race trials — an escalating roster, all surface-snapped so they
 /// run in any world (cleanest in a flat / Blank-Canvas one). One active at a
-/// time; they all start at the origin so markers never collide. The fun is your
+/// time; they all start near the spawn column, so markers never collide. The fun is your
 /// own ghost + clock, so the course needn't be globally fair. Distances + axes
 /// vary to keep them feeling distinct; richer families (Build / Survive / Solve)
 /// arrive in later Challenge-Engine phases.
@@ -502,7 +505,7 @@ pub const CATALOG: &[TrialDef] = &[
                  grinding over them, hop the small dips, and keep your momentum. Hold \
                  forward, steer with the mouse, and chase the yellow beacon. Every run you \
                  read the land a little better and carve seconds off.",
-        start_xz: [0, 0],
+        start_xz: [3, -8],
         finish_xz: [200, 100],
         finish_radius: 3.5,
         seed: 4_055_611_282,
@@ -517,7 +520,7 @@ pub const CATALOG: &[TrialDef] = &[
                  locked on the beacon. Your ghost ran the whole distance too, so the win is \
                  a cleaner, straighter route start to finish. Settle into a rhythm and chip \
                  away at your best time.",
-        start_xz: [0, 0],
+        start_xz: [0, 19],
         finish_xz: [700, 700],
         finish_radius: 5.0,
         seed: 774_552_304,
@@ -762,8 +765,9 @@ pub struct ActiveTrial {
     /// [`on_pinned_course`]). Anything else is practice: timed and shown, but
     /// never a best, never against the ghosts, never exported.
     pub canonical: bool,
-    /// The ground under the finish beacon once it is planted (the lanterns
-    /// stand on `base + 1 ..= base + 3`). Set once; the beacon never grows.
+    /// The ground under the finish once its marker is planted: on the race's own
+    /// arena the lantern gate (`race_marks::finish_gate`), in practice three
+    /// lanterns on `base + 1 ..= base + 3`. Set once; the marker never grows.
     pub beacon_base: Option<i32>,
 }
 

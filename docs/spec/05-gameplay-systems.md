@@ -3836,10 +3836,10 @@ through the real game: `test_game_harness/tests/place_trials.rs`.
   Rush also carry a 5 x 5 pad and a `look`, so a fresh run starts facing land, not a tree
   trunk or open sea.
 - **Races** are laid from the world's spawn column (`trials::course_cells`), each on its own
-  seed (`TrialDef::seed`), course `RACE_COURSE` 2. A trials store from an older course drops its
+  seed (`TrialDef::seed`), course `RACE_COURSE` 3. A trials store from an older course drops its
   race bests and rival ghosts on load (`TrialBests::drop_old_courses`, store field
   `race_course`; a store with no field is course 1) and never merges them in; challenge
-  progress is kept. A `.axeghost` file below version 2 ran the old course and is refused
+  progress is kept. A `.axeghost` file below version 3 ran an old course and is refused
   ("This ghost ran the old course, so it can't race the new one.").
 - **Only the race's own arena is its course** (review fix, 2026-12-19). A race counts (a best
   kept, the PB and rival ghosts run, the best exportable) only when it is armed in its own arena:
@@ -3852,6 +3852,19 @@ through the real game: `test_game_harness/tests/place_trials.rs`.
   column's sea-level fallback inside a hill. The finish beacon is planted once, at the launch or
   when its column streams in, and its base is kept (`ActiveTrial::beacon_base`): it never re-reads
   the surface, which its own lanterns would raise (until 0.7.2 it grew by three every tick).
+- **Start line and finish gate (art review M3).** On the race's own arena only (`canonical`, so a
+  player's own ground is never painted), `start_trial` lays a five-wide line four cells ahead,
+  across the course (`trials::race_marks`): limestone and coal block painted into the top ground
+  block, plants on it cleared, a fence post with a red banner at each end, three cells across. On a
+  diagonal course the line is centred where the straight line to the finish crosses its row, so the
+  runner's way passes its middle, never a post. The finish gets the same line under a gate: posts at
+  three across and a level lintel of seven yellow paper lanterns four above the highest ground under
+  it. A finish with no ground in reach, and every practice run, keep the three-lantern beacon. The
+  runner opens looking a little down (`race_marks::START_PITCH`). The line sits four cells ahead,
+  or on the nearest level row of 3, 5, 6 or 2 (`AHEAD_TRIES`), so it never breaks over a step. The
+  marks are dressing and change no course; course 3 moved the Cross Country start to `[3, -8]` and
+  the Marathon start to `[0, 19]` from the spawn column, onto level open ground with at least eight
+  clear blocks ahead and a walkable first twelve (course 2's starts faced a hillside and a step).
 - **Released names and definitions.** 0.7.2's Power Plant title ("... a windmill in the storm
   ...") is in `trials::OLD_TRIAL_NAMES`, and its `Windmill` way is renamed `Wind turbine`
   (`OLD_ROUTE_NAMES`, unioned with any new record), so an upgrade keeps the tick, the ways and

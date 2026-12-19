@@ -124,7 +124,9 @@ Bloomery** come after it: cobblestone from bare rock, then iron from a little
 furnace fed with coal. **Catch the Wind** shows where the wind is: under the
 trees a wind turbine stays still, and above the treetops it turns. Then run
 cable down to light the lamp.
-Look in the clock corner for timed races. The races moved to new courses
+Look in the clock corner for timed races. Each race starts in front of a
+striped start line with a red flag at each end, and finishes under a gate of
+yellow lanterns. The races moved to new courses
 in real countryside, so best times and ghosts from the old courses were
 cleared, and a ghost file from an old course will not load. A race started
 with `/trial` in another world is a practice run: you see your time, but only

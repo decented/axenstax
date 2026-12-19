@@ -525,6 +525,14 @@ fn start_part(out: &str) {
             hg.state.renderer.render_view_to_png(&path, 0, |_, _| {});
         }
         eprintln!("LOOKSHOT {path}");
+        // A race whose finish gate stands at the launch: the gate, as the runner comes up to it.
+        if let Some(at) = hg.state.active_trial.as_ref().filter(|at| at.beacon_base.is_some()) {
+            let finish = Vec3::from(at.finish);
+            let from = hg.state.players[0].player.pos;
+            let back = (Vec3::new(from.x, finish.y, from.z) - finish).normalize_or_zero();
+            let eye = finish + back * 11.0 + Vec3::new(0.0, 2.6, 0.0);
+            view_png(&mut hg, &format!("{d}/{token}-finish.png"), eye, finish + Vec3::new(0.0, 1.5, 0.0), GraphicsPreset::High);
+        }
     }
 }
 

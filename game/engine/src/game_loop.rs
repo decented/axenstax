@@ -18,6 +18,7 @@ use crate::player_intent::PlayerIntent;
 use crate::sim_lend::SimSystem;
 
 mod pad;
+mod race_marks;
 mod steps_tools;
 /// A join by a server operator's npub, off the frame ("Connecting…", 2026-12 security review C7).
 #[cfg(not(target_arch = "wasm32"))]
@@ -3957,16 +3958,27 @@ impl super::GameState {
         self.plant_trial_beacon(fx, surf, fz);
     }
 
-    /// Plant the three finish lanterns on `surf` and record that base, so the
-    /// beacon settles once and never grows.
+    /// Plant the finish and record its base, so it settles once and never
+    /// grows: on the race's own arena the lantern gate over a painted line
+    /// (`trials::race_marks`), elsewhere (practice) three lanterns on `surf`.
     fn plant_trial_beacon(&mut self, fx: i32, surf: i32, fz: i32) {
-        for dy in 1..=3 {
-            self.world
-                .set_block(fx, surf + dy, fz, crate::block::PAPER_LANTERN_YELLOW);
-            self.rebuild_chunk_at(fx, surf + dy, fz);
-        }
+        let start = self.active_trial.as_ref().filter(|at| at.canonical).and_then(|at| {
+            let def = crate::trials::find_def(&at.id)?;
+            Some([fx - (def.finish_xz[0] - def.start_xz[0]), fz - (def.finish_xz[1] - def.start_xz[1])])
+        });
+        let base = match start.and_then(|start| self.lay_finish_gate(start, [fx, fz], surf)) {
+            Some(base) => base,
+            None => {
+                for dy in 1..=3 {
+                    self.world
+                        .set_block(fx, surf + dy, fz, crate::block::PAPER_LANTERN_YELLOW);
+                    self.rebuild_chunk_at(fx, surf + dy, fz);
+                }
+                surf
+            }
+        };
         if let Some(at) = self.active_trial.as_mut() {
-            at.beacon_base = Some(surf);
+            at.beacon_base = Some(base);
         }
     }
 
@@ -4019,9 +4031,10 @@ impl super::GameState {
         self.players[0].player.pos =
             glam::Vec3::new(sx as f32 + 0.5, s_surf as f32 + 1.0, sz as f32 + 0.5);
         self.players[0].player.velocity = glam::Vec3::ZERO;
-        // Face down the course, towards the finish.
+        // Face down the course, towards the finish, a little down onto the
+        // start line and the first stretch.
         self.players[0].camera.yaw = (-((fx - sx) as f32)).atan2(-((fz - sz) as f32));
-        self.players[0].camera.pitch = 0.0;
+        self.players[0].camera.pitch = crate::trials::race_marks::START_PITCH;
         // W2 — a trial start is a teleport, not a fall.
         self.players[0].player.reset_fall();
         self.players[0].let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
@@ -4032,6 +4045,10 @@ impl super::GameState {
             self.scenario.as_ref().and_then(|s| s.def().trial_race.as_deref()),
             self.biome_gen.seed,
         );
+        // The start line, on the race's own arena only (never paint a player's own ground).
+        if canonical {
+            self.lay_start_line([sx, sz], [fx, fz], s_surf);
+        }
         let chase = self.trial_bests.best(id).filter(|_| canonical).map(|b| b.ghost.clone());
         // Campaign G — arm the imported rival ghost (orange) alongside the PB.
         let rival = self.trial_bests.rivals.get(id).filter(|_| canonical).cloned();
