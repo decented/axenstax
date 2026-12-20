@@ -54,6 +54,10 @@ pub struct GalleryState {
 }
 
 impl GalleryState {
+    pub(crate) fn bests(&self) -> &TrialBests {
+        &self.bests
+    }
+
     pub fn is_open(&self) -> bool {
         self.built.is_some()
     }

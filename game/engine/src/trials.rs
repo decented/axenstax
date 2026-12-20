@@ -472,6 +472,26 @@ pub fn course_cells(def: &TrialDef, anchor: (i32, i32)) -> [i32; 4] {
     ]
 }
 
+/// Only a personal best supplies the player's ghost. Imported rivals run independently.
+pub(crate) fn race_goal(canonical: bool, has_best: bool) -> &'static str {
+    if !canonical {
+        "Practice run. Reach the yellow beacon."
+    } else if has_best {
+        "Beat your best time. Race your fastest ghost."
+    } else {
+        "Reach the yellow beacon and set your first time."
+    }
+}
+
+impl TrialDef {
+    pub(crate) fn steps(&self, has_best: bool) -> Vec<String> {
+        let dx = (self.finish_xz[0] - self.start_xz[0]) as f32;
+        let dz = (self.finish_xz[1] - self.start_xz[1]) as f32;
+        let dist = dx.hypot(dz).round() as i32;
+        vec![format!("Course length: about {dist} blocks."), race_goal(true, has_best).to_string()]
+    }
+}
+
 /// The bundled Race trials — an escalating roster, all surface-snapped so they
 /// run in any world (cleanest in a flat / Blank-Canvas one). One active at a
 /// time; they all start near the spawn column, so markers never collide. The fun is your
@@ -482,13 +502,8 @@ pub const CATALOG: &[TrialDef] = &[
     TrialDef {
         id: "sprint",
         name: "The Sprint",
-        blurb: "Pure speed — 60 blocks flat out, race the ghost of your best run.",
-        how_to: "You're on the start line. The moment you move, the clock starts and a \
-                 faint ghost-runner of your best-ever run leaps off the line beside you. \
-                 Hold the forward key and sprint in a dead-straight line to the bright \
-                 yellow finish beacon 60 blocks ahead — beat that ghost across the line. \
-                 Nothing to dodge: it's all about your reaction off the line and never \
-                 letting up. Run it again and again to shave off tenths.",
+        blurb: "Pure speed — 60 blocks flat out.",
+        how_to: "Sprint straight towards the yellow finish beacon 60 blocks ahead. Keep your line and never ease off.",
         start_xz: [0, 0],
         finish_xz: [0, 60],
         finish_radius: 2.5,
@@ -497,14 +512,8 @@ pub const CATALOG: &[TrialDef] = &[
     TrialDef {
         id: "cross-country",
         name: "Cross Country",
-        blurb: "About 225 blocks over rough country — beat the ghost with the smartest line, not just speed.",
-        how_to: "The finish beacon is about 225 blocks away as the crow flies, across open, \
-                 bumpy country — and the land is NOT flat, so the hills make you walk it \
-                 further than that. Your ghost runs the line you took last time, so the way \
-                 to beat it is a better line: skirt around the steep hills instead of \
-                 grinding over them, hop the small dips, and keep your momentum. Hold \
-                 forward, steer with the mouse, and chase the yellow beacon. Every run you \
-                 read the land a little better and carve seconds off.",
+        blurb: "About 225 blocks over rough country. Find the quickest line through the hills.",
+        how_to: "Skirt the steep hills, hop the small dips and keep your momentum towards the yellow beacon.",
         start_xz: [3, -8],
         finish_xz: [200, 100],
         finish_radius: 3.5,
@@ -517,9 +526,7 @@ pub const CATALOG: &[TrialDef] = &[
         how_to: "The big one: the finish beacon sits roughly 1000 blocks out. This isn't a \
                  sprint — it's a long haul where holding a smooth, unbroken line beats any \
                  single burst of speed. Hold forward, steer wide around obstacles, and stay \
-                 locked on the beacon. Your ghost ran the whole distance too, so the win is \
-                 a cleaner, straighter route start to finish. Settle into a rhythm and chip \
-                 away at your best time.",
+                 locked on the beacon. Settle into a rhythm and keep a steady pace.",
         start_xz: [0, 19],
         finish_xz: [700, 700],
         finish_radius: 5.0,

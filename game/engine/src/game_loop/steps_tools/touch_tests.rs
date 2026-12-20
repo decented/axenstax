@@ -102,7 +102,7 @@ impl Screen {
                 "0 / 1",
                 Some(tool.label()),
                 large,
-            )
+            ).0
         })
     }
 

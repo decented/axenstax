@@ -241,3 +241,33 @@ fn steps_respect_remaps_repeat_release_and_single_page_updates() {
     assert_eq!(short.hint, "Page Down close");
     assert_eq!(short.rows.len(), short.total_rows, "a short card shows every row");
 }
+
+#[test]
+fn touch_opens_on_whole_rows_between_the_controls() {
+    let ctx = Context::default();
+    crate::egui_integration::configure_style_for(&ctx, true);
+    ctx.begin_pass(Default::default());
+    for (w, h) in [(390.0, 844.0), (844.0, 390.0), (834.0, 1112.0)] {
+        let panel = crate::touch_input::objective_rect(w, h);
+        assert!(!panel.intersects(crate::touch_input::minimap_rect(w, h)));
+        for (kind, b) in crate::touch_input::layout_buttons(w, h, 1.0) {
+            let button = Rect::from_min_max(pos2(b.x0, b.y0), pos2(b.x1, b.y1));
+            assert!(!panel.intersects(button), "{kind:?} on {w} by {h}");
+        }
+        if h > w {
+            assert!(panel.height() > 300.0);
+        }
+        for large in [false, true] {
+            let body = doc::layout(&ctx, panel.width() - 27.0 - super::super::trial_top::STRIPE_W,
+                "First Hearth", "Steps done: 0 / 3",
+                &"Now Craft a Hearth from cobblestone and a campfire\n".repeat(40),
+                true, |p| guide_size(large, p));
+            let room = panel.height() - 18.0;
+            let end = touch_height(&body, room);
+            assert!(end > 0.0 && end + 24.0 <= room);
+            assert!(body.rows().iter().all(|r| r.max <= end || r.min >= end));
+            assert_eq!(touch_height(&body, body.height), body.height);
+        }
+    }
+    let _ = ctx.end_pass();
+}

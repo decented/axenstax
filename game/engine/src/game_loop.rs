@@ -4063,11 +4063,7 @@ impl super::GameState {
         let chase = self.trial_bests.best(id).filter(|_| canonical).map(|b| b.ghost.clone());
         // Campaign G — arm the imported rival ghost (orange) alongside the PB.
         let rival = self.trial_bests.rivals.get(id).filter(|_| canonical).cloned();
-        let pb = self
-            .trial_bests
-            .best(id)
-            .filter(|_| canonical)
-            .map(|b| crate::trials::format_time(b.ticks));
+        let goal = crate::trials::race_goal(canonical, chase.is_some());
         let mut run = crate::trials::RaceRun::default();
         run.start();
         self.active_trial = Some(crate::trials::ActiveTrial {
@@ -4111,13 +4107,8 @@ impl super::GameState {
         if crate::touch_input::is_touch_device() {
             return;
         }
-        let tail = match pb {
-            _ if !canonical => " Practice run.".to_string(),
-            Some(t) => format!(" Beat your best: {t}."),
-            None => " Set the first time!".to_string(),
-        };
         self.toast = Some((
-            format!("⚡ {} — go! Reach the yellow beacon.{tail} ({} for Steps)", def.name, self.steps_hint()),
+            format!("⚡ {} — {goal} ({} for Steps)", def.name, self.steps_hint()),
             Instant::now() + std::time::Duration::from_secs(5),
         ));
     }
@@ -24552,11 +24543,9 @@ impl super::GameState {
                             crate::scenario::trial_satoshi(&at.id)
                         };
                         let (done, total) = self.race_distance();
-                        let steps = if touch {
-                            "Run to the bright finish beacon.\nYou race your own ghost."
-                        } else {
-                            "\u{279C} Run to the bright finish beacon\n\u{2022} Beat your best time — you race your own ghost"
-                        };
+                        let goal = crate::trials::race_goal(at.canonical, at.chase.is_some());
+                        let marker = if touch { "Now" } else { "\u{279C}" };
+                        let steps = format!("{marker} {goal}");
                         let time = crate::trials::format_time(at.run.elapsed_ticks);
                         let mut progress = format!("{time} · {done} / {total} blocks run");
                         if let Some(best) = self.trial_bests.best(&at.id).filter(|_| at.canonical) {
@@ -24564,7 +24553,7 @@ impl super::GameState {
                         }
                         (
                             at.name.clone(),
-                            with_tip(steps.to_string(), hint),
+                            with_tip(steps, hint),
                             progress,
                         )
                     } else if let Some(s) = self.scenario.as_ref() {
@@ -24632,7 +24621,7 @@ impl super::GameState {
                         how_to = format!("{details}\n\n{how_to}");
                     }
                     let tool = if touch { self.steps_tool() } else { None };
-                    if crate::hud_ui::draw_objective_panel(
+                    let (pressed, height) = crate::hud_ui::draw_objective_panel(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
                         &title,
@@ -24645,7 +24634,9 @@ impl super::GameState {
                             pad,
                             next: next_steps_page,
                         },
-                    ) {
+                    );
+                    self.touch.objective_height = height;
+                    if pressed {
                         steps_press = tool;
                     }
                 }

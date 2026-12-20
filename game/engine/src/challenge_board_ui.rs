@@ -148,14 +148,7 @@ pub fn show_challenge_board(
             });
             ui.label(RichText::new(BOARD_PICK).size(16.0).strong().color(brand::STONE));
             ui.label(
-                RichText::new(if pad.is_empty() {
-                    format!(
-                        "Press {} to close. Progress shows for the one you are playing.",
-                        keys.hint(crate::keybindings::Action::Challenges)
-                    )
-                } else {
-                    pad.to_string()
-                })
+                RichText::new(board_guide(touch, pad, keys))
                 .size(15.0)
                 .color(brand::MUTED_TEXT),
             );
@@ -298,10 +291,34 @@ fn with_alpha(c: egui::Color32, a: u8) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
 }
 
+const TOUCH_GUIDE: &str = "Choose a trial to start. Swipe to see more.";
+
+fn board_guide(touch: bool, pad: &str, keys: &crate::keybindings::Bindings) -> String {
+    if touch {
+        TOUCH_GUIDE.to_string()
+    } else if pad.is_empty() {
+        format!(
+            "Press {} to close. Progress shows for the one you are playing.",
+            keys.hint(crate::keybindings::Action::Challenges)
+        )
+    } else {
+        pad.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::trials::TrialBests;
+
+    #[test]
+    fn the_touch_board_never_mentions_a_keyboard() {
+        let keys = crate::keybindings::Bindings::default();
+        let touch = board_guide(true, "", &keys);
+        assert_eq!(touch, TOUCH_GUIDE);
+        assert!(!touch.contains("Press") && touch.contains("Swipe"), "{touch}");
+        assert!(board_guide(false, "", &keys).starts_with("Press "));
+    }
 
     #[test]
     fn the_board_lists_what_the_gallery_lists() {

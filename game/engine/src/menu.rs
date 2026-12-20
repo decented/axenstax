@@ -1766,7 +1766,11 @@ fn trial_recipe_card_names(token: &str) -> Vec<String> {
 
 /// The same "How it works" modal over the gallery or the lobby. Keep the
 /// actions outside its scroll area so even the longest route can be closed.
-pub(crate) fn draw_trial_info_modal(ctx: &egui::Context, info: &mut Option<String>) -> MenuAction {
+pub(crate) fn draw_trial_info_modal(
+    ctx: &egui::Context,
+    info: &mut Option<String>,
+    bests: &crate::trials::TrialBests,
+) -> MenuAction {
     let Some(key) = info.clone() else {
         return MenuAction::None;
     };
@@ -1777,17 +1781,9 @@ pub(crate) fn draw_trial_info_modal(ctx: &egui::Context, info: &mut Option<Strin
     let resolved: Option<(String, crate::scenario::TaskList, Vec<String>, crate::scenario::ScenarioDef)> =
         if let Some(id) = key.strip_prefix("race:") {
             crate::trials::CATALOG.iter().find(|d| d.id == id).map(|d| {
-                let dist = {
-                    let dx = (d.finish_xz[0] - d.start_xz[0]) as f32;
-                    let dz = (d.finish_xz[1] - d.start_xz[1]) as f32;
-                    (dx * dx + dz * dz).sqrt().round() as i32
-                };
                 let tasks = crate::scenario::TaskList {
                     ordered: false,
-                    lines: vec![
-                        format!("Run ~{dist} blocks to the bright finish beacon."),
-                        "Beat your best time. You race your fastest ghost.".to_string(),
-                    ],
+                    lines: d.steps(bests.best(id).is_some()),
                     routes: Vec::new(),
                 };
                 (d.name.to_string(), tasks, Vec::new(), crate::trials::race_scenario_def(d))
@@ -2729,7 +2725,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
         if let Some(key) = g.how_it_works {
             state.trial_info = Some(key);
         }
-        let info_action = draw_trial_info_modal(ctx, &mut state.trial_info);
+        let info_action = draw_trial_info_modal(ctx, &mut state.trial_info, state.trials_gallery.bests());
         if !matches!(info_action, MenuAction::None) {
             action = info_action;
         }
@@ -2749,7 +2745,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
 
     // Trials "What to do?" pop-up — a centred modal over the whole lobby. Drawn
     // last so it sits on top; its Play takes precedence over the lobby behind it.
-    let info_action = draw_trial_info_modal(ctx, &mut state.trial_info);
+    let info_action = draw_trial_info_modal(ctx, &mut state.trial_info, state.trials_gallery.bests());
     if !matches!(info_action, MenuAction::None) {
         action = info_action;
     }

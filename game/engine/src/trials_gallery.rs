@@ -294,12 +294,6 @@ pub(crate) struct BuiltRow {
     pub(crate) hints: Vec<HintCard>,
 }
 
-/// A race card's second step: the ghost raced is the fastest run, so with no
-/// time yet there is no ghost to race.
-pub(crate) fn race_ghost_line(has_best: bool) -> &'static str {
-    if has_best { "Race your fastest ghost." } else { "Set your first time." }
-}
-
 fn build_card(
     row: RowKind,
     tref: TrialRef,
@@ -309,11 +303,6 @@ fn build_card(
     match tref {
         TrialRef::Race(id) => {
             let d = crate::trials::find_def(id)?;
-            let dist = {
-                let dx = (d.finish_xz[0] - d.start_xz[0]) as f32;
-                let dz = (d.finish_xz[1] - d.start_xz[1]) as f32;
-                (dx * dx + dz * dz).sqrt().round() as i32
-            };
             let best = bests.best(d.id);
             Some(Card {
                 key: trial_key(tref),
@@ -321,10 +310,7 @@ fn build_card(
                 row,
                 title: d.name.to_string(),
                 premise: d.blurb.to_string(),
-                steps: vec![
-                    format!("Run ~{dist} blocks to the bright finish beacon."),
-                    race_ghost_line(best.is_some()).to_string(),
-                ],
+                steps: d.steps(best.is_some()),
                 ordered: false,
                 satoshi: crate::scenario::trial_satoshi(d.id).0.to_string(),
                 art: race_art(d.id),
@@ -699,6 +685,31 @@ mod tests {
         assert_eq!(shape("wheat_mature"), Shape::Sprite);
         assert_eq!(shape("wind_turbine"), Shape::Turbine);
         assert_eq!(shape("windmill"), Shape::Turbine);
+    }
+
+    #[test]
+    fn race_goals_follow_personal_bests_independently_of_rivals() {
+        use crate::trials::{GhostRecording, RivalGhost, race_goal};
+        for race in crate::trials::CATALOG {
+            let mut bests = TrialBests::default();
+            let card = |b: &TrialBests| build_rows_with(b, true).into_iter()
+                .flat_map(|row| row.cards).find(|c| c.token == race.id).unwrap();
+            let first = "Reach the yellow beacon and set your first time.";
+            assert_eq!(race_goal(true, false), first);
+            let fresh = card(&bests);
+            assert_eq!(fresh.steps[1], first);
+            assert!(!format!("{} {} {}", fresh.premise, fresh.satoshi, crate::scenario::trial_satoshi(race.id).1)
+                .contains("ghost"));
+            bests.rivals.insert(race.id.into(), RivalGhost {
+                label: "Builder".into(), ticks: 123, ghost: GhostRecording::new(),
+            });
+            assert_eq!(card(&bests).steps[1], first);
+            bests.submit(race.id, 150, GhostRecording::new());
+            let returning = card(&bests);
+            assert_eq!(returning.steps[1], "Beat your best time. Race your fastest ghost.");
+            assert!(returning.rival.is_some());
+            assert!(race_goal(false, true).starts_with("Practice"));
+        }
     }
 
     #[test]
