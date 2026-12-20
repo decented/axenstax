@@ -2448,15 +2448,16 @@ pub fn draw_objective_panel(
     progress: &str,
     keys: &Bindings,
     controls: steps::Controls,
-) -> bool {
+) -> (bool, Option<f32>) {
     let safe = crate::craft_ui::viewport_points(ctx, viewport);
     brief::note_steps_drawn(ctx);
     if crate::touch_input::is_touch_device() {
         let panel = crate::touch_input::objective_rect(safe.width(), safe.height()).translate(safe.min.to_vec2());
-        return draw_touch_steps(ctx, panel, title, how_to, progress, controls.tool, controls.large);
+        let (pressed, height) = draw_touch_steps(ctx, panel, title, how_to, progress, controls.tool, controls.large);
+        return (pressed, Some(height));
     }
     steps::paint(ctx, safe, title, how_to, progress, keys, controls);
-    false
+    (false, None)
 }
 
 /// Steps sit between the thumb controls. The dedicated Hide button and
@@ -2470,9 +2471,34 @@ pub(crate) fn draw_touch_steps(
     progress: &str,
     tool: Option<&str>,
     large: bool,
-) -> bool {
+) -> (bool, f32) {
     let size = |points| crate::controls::guide_size(large, points);
     let mut pressed = false;
+    let mut reading = rect.shrink(9.0);
+    reading.min.x += trial_top::STRIPE_W;
+    let button = tool.map(|label| {
+        let button = if reading.width() >= 290.0 || reading.height() < 112.0 {
+            let centre = egui::pos2(reading.right() - 56.0, reading.center().y);
+            let button = egui::Rect::from_center_size(centre, egui::vec2(112.0, 44.0));
+            reading.max.x = button.left() - 8.0;
+            button
+        } else {
+            let button = egui::Rect::from_min_max(reading.left_bottom() - egui::vec2(0.0, 44.0), reading.max);
+            reading.max.y = button.top() - 8.0;
+            button
+        };
+        (label, button)
+    });
+    let doc = steps::doc::layout(
+        ctx, (reading.width() - 9.0).max(1.0), touch_trial::short_name(title), progress, steps, true, size,
+    );
+    // Short cards leave the world visible. Keep editor shortcuts stationary
+    // across text size changes and return the painted height for hit testing.
+    let mut rect = rect;
+    if tool.is_none() && doc.height < reading.height() {
+        reading.max.y = reading.top() + doc.height;
+        rect.max.y = reading.bottom() + 9.0;
+    }
     egui::Area::new(egui::Id::new("objective_panel"))
         .fixed_pos(rect.min)
         .default_size(rect.size())
@@ -2484,46 +2510,15 @@ pub(crate) fn draw_touch_steps(
             ui.set_min_size(rect.size());
             ui.set_max_size(rect.size());
             trial_top::paint_panel(ui.painter(), rect, crate::brand::LANTERN);
-            let mut reading = rect.shrink(9.0);
-            reading.min.x += trial_top::STRIPE_W;
-            if let Some(label) = tool {
-                let button = if reading.width() >= 290.0 || reading.height() < 112.0 {
-                    let centre = egui::pos2(reading.right() - 56.0, reading.center().y);
-                    let button = egui::Rect::from_center_size(centre, egui::vec2(112.0, 44.0));
-                    reading.max.x = button.left() - 8.0;
-                    button
-                } else {
-                    let button = egui::Rect::from_min_max(reading.left_bottom() - egui::vec2(0.0, 44.0), reading.max);
-                    reading.max.y = button.top() - 8.0;
-                    button
-                };
+            steps::scroll(ui, reading, title, large, &doc);
+            if let Some((label, button)) = button {
                 let text = egui::RichText::new(label).size(15.0).strong().color(crate::brand::DEEP_FRONTIER);
                 pressed = ui.push_id(label, |ui| {
                     ui.put(button, egui::Button::new(text).fill(crate::brand::LANTERN)).clicked()
                 }).inner;
             }
-            ui.scope_builder(egui::UiBuilder::new().max_rect(reading), |ui| {
-                ui.set_clip_rect(reading);
-                ui.style_mut().interaction.selectable_labels = false;
-                egui::ScrollArea::vertical()
-                    .id_salt(("objective_text", title, large))
-                    // Short material names occupy less than half the panel.
-                    // A thumb can still scroll from the blank space beside them.
-                    .min_scrolled_height(1.0)
-                    .auto_shrink([false, false])
-                    .max_height(ui.available_height())
-                    .show(ui, |ui| {
-                        // The same rows as the keyboard's Steps: markers, hanging
-                        // indents and Satoshi's tip beside his portrait.
-                        let w = ui.available_width();
-                        let doc = steps::doc::layout(ui.ctx(), w, touch_trial::short_name(title), progress, steps, true, size);
-                        let (at, _) = ui.allocate_exact_size(egui::vec2(w, doc.height), egui::Sense::hover());
-                        let clip = ui.clip_rect();
-                        doc.paint(ui.ctx(), ui.painter(), at.min, egui::Rangef::new(0.0, doc.height), clip);
-                    });
-            });
         });
-    pressed
+    (pressed, rect.height())
 }
 
 /// Trials — Satoshi's spoken intro card when a trial starts (his `intro` from

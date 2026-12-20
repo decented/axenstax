@@ -2055,8 +2055,8 @@ pub fn trial_satoshi(name: &str) -> (&'static str, &'static str) {
             "Stuck? Hold left-click on a block until it pops, E to craft. At the fire: planks for fuel, flint and steel to light it, then raw food.",
         ),
         "sprint" => (
-            "Sixty blocks of open ground, one bright beacon and a ghost of your best run. Go when you're ready.",
-            "Stop steering and start sprinting — pick the straightest line to the beacon and never ease off; the ghost won't.",
+            "Sixty blocks of open ground, one bright beacon. Go when you're ready.",
+            "Stop steering and start sprinting — pick the straightest line to the beacon and never ease off.",
         ),
         "cross-country" => (
             "Hills and hollows stand between you and the beacon. Read the land and find your line.",

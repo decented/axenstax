@@ -2738,7 +2738,16 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   touch, messages use the gap between the controls and minimap, or start
   below the map on a narrow screen. The touch preview labels the three
   actions Turn, Build and Cancel. In a Trial the Steps button toggles a bounded,
-  scrollable objective. A drag across its full width, even beside a short
+  scrollable objective. Its height follows the usable gap between the map
+  and thumb controls. On overflow the opening view ends on a whole text row,
+  with a persistent scroll thumb and a More steps cue until the last row.
+  The touch Trials board offers swipe guidance and leaves keyboard hints to
+  desktop. A narrow desktop badge allows three lines for the current task
+  and only repeats a count when it measures a different thing (a step within
+  a sequence). Race cards, Steps and launch messages invite a first time until
+  a personal best exists, then name the fastest ghost. A rival is independent
+  and a practice run offers neither a time to beat nor a ghost.
+  A drag across its full width, even beside a short
   list of materials, scrolls the text and leaves the camera still. The touch
   Trial shows its full instructions in this card and its name without a repeated
   subtitle. There is no separate keyboard prompt or second introduction over

@@ -1,4 +1,4 @@
-//! A display-only reader for the keyboard or a pad. The pointer stays in
+//! A scrolling reader for touch and a display-only reader for the keyboard or a pad. The pointer stays in
 //! play and the wheel keeps its hotbar binding. Turn at wrapped line breaks
 //! so a tall instruction can continue onto the next page.
 
@@ -63,6 +63,59 @@ fn pages(rows: &[Rangef], total: f32, height: f32) -> Vec<Rangef> {
     }
     out.push(Rangef::new(start, total));
     out
+}
+
+/// End the initial window on a text boundary. Keep the footer outside
+/// the moving text so the last row can scroll completely into view.
+fn touch_height(body: &doc::Doc, available: f32) -> f32 {
+    if body.height <= available {
+        return available;
+    }
+    let limit = (available - 24.0).max(1.0);
+    body.rows().into_iter().take_while(|row| row.max <= limit)
+        .last().map_or(limit, |row| row.max)
+}
+
+pub(super) fn scroll(ui: &mut egui::Ui, reading: Rect, title: &str, large: bool, body: &doc::Doc) {
+    let height = touch_height(body, reading.height());
+    let window = Rect::from_min_size(reading.min, vec2(reading.width(), height));
+    // The whole panel accepts a swipe, including the footer. Pad the end
+    // by the footer height so the final line can move above it.
+    let footer = reading.height() - height;
+    let response = ui.scope_builder(egui::UiBuilder::new().max_rect(reading), |ui| {
+        ui.set_clip_rect(reading);
+        ui.style_mut().interaction.selectable_labels = false;
+        egui::ScrollArea::vertical()
+            .id_salt(("objective_text", title, large))
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .min_scrolled_height(1.0)
+            .auto_shrink([false, false])
+            .max_height(reading.height())
+            .show(ui, |ui| {
+                let (at, _) = ui.allocate_exact_size(vec2(window.width(), body.height + footer), egui::Sense::hover());
+                body.paint(ui.ctx(), ui.painter(), at.min, Rangef::new(0.0, body.height), window);
+            })
+    }).inner;
+    if body.height <= height {
+        return;
+    }
+    // A persistent thumb, even while the player is not dragging.
+    let painter = ui.painter().with_clip_rect(reading);
+    let track = Rect::from_min_size(window.right_top() - vec2(4.0, 0.0), vec2(4.0, height));
+    let thumb = (height * height / body.height).max(12.0).min(height);
+    let fraction = (response.state.offset.y / (body.height - height)).clamp(0.0, 1.0);
+    painter.rect_filled(track, 2.0, brand::BORDER);
+    let start = track.min + vec2(0.0, fraction * (height - thumb));
+    painter.rect_filled(Rect::from_min_size(start, vec2(4.0, thumb)), 2.0, brand::LANTERN);
+    if response.state.offset.y + height + 0.5 < body.height {
+        let centre = egui::pos2(reading.center().x, (window.bottom() + reading.bottom()) * 0.5);
+        painter.text(centre - vec2(8.0, 0.0), egui::Align2::CENTER_CENTER, "More steps",
+            FontId::proportional(14.0), brand::LANTERN);
+        let tip = centre + vec2(40.0, 3.0);
+        for dx in [-5.0, 5.0] {
+            painter.line_segment([tip + vec2(dx, -5.0), tip], egui::Stroke::new(2.0_f32, brand::LANTERN));
+        }
+    }
 }
 
 fn pressed(ctx: &Context, wanted: Key) -> bool {

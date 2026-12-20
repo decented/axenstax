@@ -114,7 +114,7 @@ impl Rig {
         }
         for action in [
             output.action,
-            crate::menu::draw_trial_info_modal(&self.ctx, &mut self.info),
+            crate::menu::draw_trial_info_modal(&self.ctx, &mut self.info, self.gallery.bests()),
         ] {
             if !matches!(action, MenuAction::None) {
                 self.actions.push(action);

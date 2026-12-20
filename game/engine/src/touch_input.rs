@@ -230,10 +230,27 @@ pub(crate) fn minimap_rect(w: f32, h: f32) -> egui::Rect {
 pub(crate) fn objective_rect(w: f32, h: f32) -> egui::Rect {
     let l = ControlLayout::new(w, h);
     let gutter = l.inset + l.corner + 8.0;
-    let width = (w - 2.0 * gutter).clamp(1.0, 470.0);
-    let below = (joystick_home(w, h).y - joy_radius(h)).min(l.bottom - 2.14 * l.action);
-    let height = (below - gutter - 8.0).clamp(80.0, 236.0);
-    egui::Rect::from_min_size(egui::pos2((w - width) * 0.5, gutter), egui::vec2(width, height))
+    let map = minimap_rect(w, h);
+    let stick = joystick_home(w, h);
+    let radius = joy_radius(h);
+    let actions = l.inset + 2.14 * l.action;
+    // In landscape fit between the controls where possible. Both layouts
+    // mirror the controls, so use the same clearance on the left and right.
+    let side = (w - map.left()).max(stick.x + radius).max(actions) + 8.0;
+    let (width, top, below) = if w > h && w - 2.0 * side >= 250.0 {
+        let bar = crate::hud_ui::hotbar_geom(0.0, 0.0, w, h);
+        ((w - 2.0 * side).min(470.0), gutter, bar.y - 52.0)
+    } else {
+        let width = (w - 2.0 * gutter).clamp(1.0, 470.0);
+        let top = if map.left() < (w + width) * 0.5 {
+            gutter.max(map.bottom() + 8.0)
+        } else {
+            gutter
+        };
+        (width, top, (stick.y - radius).min(l.bottom - 2.14 * l.action))
+    };
+    let height = (below - top - 8.0).max(1.0);
+    egui::Rect::from_min_size(egui::pos2((w - width) * 0.5, top), egui::vec2(width, height))
 }
 
 /// Start captions beside Steps and below both the first button row and
@@ -448,6 +465,8 @@ pub struct TouchInput {
     zoom_enabled: bool,
     /// A Trial has a steps button. Some(true) means the sheet is on screen.
     pub objective: Option<bool>,
+    /// The last painted card can be shorter than the available space.
+    pub(crate) objective_height: Option<f32>,
     objective_pressed: bool,
     workshop: WorkshopControls,
     paint_pressed: bool,
@@ -526,6 +545,7 @@ impl TouchInput {
             chat_enabled: true,
             zoom_enabled: true,
             objective: None,
+            objective_height: None,
             objective_pressed: false,
             workshop: WorkshopControls::Off,
             paint_pressed: false,
@@ -778,8 +798,14 @@ impl TouchInput {
             return TouchZone::Hotbar(slot.min(8));
         }
 
-        if self.objective == Some(true) && objective_rect(w / ppp, h / ppp).contains(egui::pos2(x / ppp, y / ppp)) {
-            return TouchZone::Reading;
+        if self.objective == Some(true) {
+            let mut card = objective_rect(w / ppp, h / ppp);
+            if let Some(height) = self.objective_height {
+                card.max.y = card.bottom().min(card.top() + height);
+            }
+            if card.contains(egui::pos2(x / ppp, y / ppp)) {
+                return TouchZone::Reading;
+            }
         }
 
         let rel_x = self.layout.x(w, x) / w;

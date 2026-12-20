@@ -320,6 +320,13 @@ fn start_states(hg: &mut HeadlessGame, d: &str, label: &str, token: &str) {
     briefing(hg, token);
     hg.state.show_objective = true;
     hud_png(hg, &format!("{d}/{label}-{token}-2-steps.png"));
+    if label.ends_with("-touch") && token == "first-hearth" {
+        let old = hg.state.graphics.large_guide_text;
+        hg.state.graphics.large_guide_text = true;
+        briefing(hg, token);
+        hud_png(hg, &format!("{d}/{label}-{token}-large-steps.png"));
+        hg.state.graphics.large_guide_text = old;
+    }
     hg.state.show_objective = false;
     hud_png(hg, &format!("{d}/{label}-{token}-3-briefing.png"));
     hg.state.satoshi_brief = None;
@@ -339,6 +346,7 @@ fn trial_part(out: &str) {
             ("phone", PHONE, false),
             ("tablet-touch", TABLET, true),
             ("phone-touch", PHONE, true),
+            ("landscape-touch", (PHONE.1, PHONE.0), true),
         ],
     };
     for (label, size, touch) in configs {

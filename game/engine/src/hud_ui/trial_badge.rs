@@ -89,7 +89,7 @@ pub(crate) fn content(scenario: &ScenarioState, card_closed: bool) -> Option<Bad
             let step = scenario.current_step_status().and_then(|(index, done, total)| {
                 let tasks = crate::scenario::cached_trial_tasks(scenario.display_name())?;
                 let line = tasks.lines.get(index)?;
-                Some(if total > 1 { format!("{line}  ({done}/{total})") } else { line.clone() })
+                Some(if total > 1 && !matches!(objective, Objective::Action { .. }) { format!("{line}  ({done}/{total})") } else { line.clone() })
             });
             badge(progress, step, false)
         }
@@ -120,7 +120,7 @@ fn lay_out(ctx: &Context, badge: &Badge, accent: Color32, max_w: f32) -> Laid {
         let main = badge.main.as_ref().map(|m| {
             let size = if badge.clock { CLOCK } else { MAIN };
             let mut job = egui::text::LayoutJob::single_section(m.clone(), egui::TextFormat::simple(FontId::proportional(size), brand::STONE));
-            job.wrap = egui::text::TextWrapping { max_width: inner, max_rows: 2, break_anywhere: false, overflow_character: Some('\u{2026}') };
+            job.wrap = egui::text::TextWrapping { max_width: inner, max_rows: 3, break_anywhere: false, overflow_character: Some('\u{2026}') };
             f.layout_job(job)
         });
         let first_w = title.size().x + progress.as_ref().map_or(0.0, |g| g.size().x + 12.0);
@@ -265,6 +265,29 @@ pub(crate) fn paint_clock(
 mod tests {
     use super::*;
     use crate::scenario::{ChallengeEvent, named_builtin_def};
+
+    #[test]
+    fn narrow_badges_keep_the_campfire_and_count_raiders_once() {
+        let ctx = Context::default();
+        crate::egui_integration::configure_style_for(&ctx, false);
+        ctx.begin_pass(Default::default());
+        let top = Top::at(&ctx, Rect::from_min_size(egui::Pos2::ZERO, vec2(390.0, 844.0)), false);
+        for token in ["first-hearth", "kill"] {
+            let run = ScenarioState::new(named_builtin_def(token).unwrap());
+            let badge = content(&run, false).unwrap();
+            let (rect, laid) = place(&ctx, &top, &badge, brand::LANTERN);
+            assert!(!rect.intersects(top.map));
+            let main = laid.main.unwrap();
+            assert!(!main.elided, "{token}");
+            if token == "kill" {
+                assert_eq!(badge.progress.as_deref(), Some("0 / 3"));
+                assert!(!main.text().contains('/'));
+            } else {
+                assert!(main.text().contains("campfire"));
+            }
+        }
+        let _ = ctx.end_pass();
+    }
 
     #[test]
     fn a_stepped_trial_names_itself_then_the_step_to_do_now() {
