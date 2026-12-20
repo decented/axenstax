@@ -579,8 +579,9 @@ The style bible (palettes, drawing rules) is kept with the art sources in the pr
   placeholder) were reused first, then 512 to 601, then 602 for the Great Works Ribbon
   (`blocks/ribbon`, a cut-out cross tile; it drew the red banner), then 603 to 610 for the
   Wind Turbine's rotor quarters (drawn by `turbine_art` in both looks, so not in
-  `CLASSIC`) and 611 to 613 for the Sawmill's top and side and the Bloomery's top; 614 to
-  639 are free (`_free/<n>`, grey fillers). A player's pack made before these layers keeps
+  `CLASSIC`) and 611 to 613 for the Sawmill's top and side and the Bloomery's top, then 614
+  for the turbine's parked rotor (`blocks/wind_turbine_rotor_parked`, also drawn by
+  `turbine_art` in both looks); 615 to 639 are free (`_free/<n>`, grey fillers). A player's pack made before these layers keeps
   its pictures meaning what they meant (`texture_registry::with_legacy_aliases`, native and
   web, never the built-in look): unless it names the new key, the Sawmill takes its
   `oak_log_top` and `oak_log_side`, the Bloomery's top its `furnace_top`, and its
@@ -693,7 +694,8 @@ slots in use leaves the pack in control.
 `turbine_shape`), not a cube: a tall slim pale mast on a small dark foot up the
 middle of the cell, a short nacelle near the top with a white nose, and a rotor
 of three long cream blades with red tips in a vertical plane just in front of
-it. In block pixels: the foot 5 wide, the mast 2.25 then 1.5 wide, the nacelle
+it. In block pixels: the foot 5 wide, the mast 2.25 then 1.5 wide (and half a
+pixel deeper front to back, 2.75 then 2, so side on it is not a sliver), the nacelle
 4.5 long and 2 high, the hub at 14.25 and the blades about 11 long, so the
 rotor stands about half a block above the cell and a few pixels past its sides
 (it is drawn, not collided: the block still collides, stands, stacks and is
@@ -710,9 +712,21 @@ atlas keeps it as four 16 x 16 quarters with layers of their own,
 back with it (eight quads, 32 vertices a turbine), leaving out the picture's
 3-texel clear margin, in the chunk's cutout bucket: the real sky shows between
 the blades, it depth tests like any cut-out, and from behind a player sees the
-rotor's mirror image. Under a solid block the rotor is not drawn
-(`turbine_shape::rotor_shows`): it would stand through that block, and a roofed
-turbine turns nothing anyway. A chunk's culling box reaches one block past its
+rotor's mirror image. Under a solid block (the cell straight above; a roof two
+blocks up leaves the rotor in the open) the rotor would stand through that block
+(`turbine_shape::rotor_shows`), so the turbine draws its **parked rotor** instead
+(`turbine_shape::parked_quads`): the three blades folded down, the middle one
+hanging straight in front of the mast and the outer two splayed a little and
+swept back along its sides, cream with their red tips low, round a small steel
+collar on the nose. It is one 16 x 16 tile of its own, layer 614
+(`blocks/wind_turbine_rotor_parked`, `turbine_art::parked`: one 3 x 11 blade and
+a 4 x 4 collar, at one texel to a block pixel), hung on eight quads (each blade
+and the collar facing out and back to back), 32 vertices as before, and every
+corner is inside the turbine's own cell, under its top. It never turns, so the
+blade cycler below never writes it. Only the look changes: a roofed turbine
+still turns nothing (`power::windmill_is_exposed`), and the 318/319 swap and
+the power rules do not look at the rotor. A pack may draw the parked tile under
+its key; a pack that draws only its own rotor keeps it in the open. A chunk's culling box reaches one block past its
 16-block cube (`camera::chunk_cull_box`, `CHUNK_CULL_PAD`), so a rotor hanging
 over a chunk's top or side is not culled while it is on screen. The blades are rasterised by coverage (a pixel is blade
 when half of it is) with a spine down each blade made 4-connected, so a blade

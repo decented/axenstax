@@ -229,6 +229,62 @@ pub fn step(i: usize) -> [Vec<u8>; 4] {
     quarters(&face((i % STEPS) as f32 * TAU / 3.0 / STEPS as f32, false))
 }
 
+/// The parked rotor's tile (`block::TEX_TURBINE_ROTOR_PARKED`), 16 x 16 on
+/// clear: one folded blade, tip up, in its top left corner ([`PARKED_BLADE`])
+/// and a small hub collar in its top right ([`PARKED_COLLAR`]). A turbine with a
+/// solid block straight over it hangs three copies of the blade and the collar
+/// on quads inside its own cell (`turbine_shape::parked_quads`), at one texel to
+/// a block pixel, the same cream, steel and red as the turning rotor. It never
+/// turns, so `renderer::turbine` leaves it alone.
+#[rustfmt::skip]
+const PARKED_SPRITE: [&str; TILE] = [
+    ".R...........PP.",
+    "RRR.........PBBS",
+    "RRR.........PBBS",
+    "WWP..........SS.",
+    "WWP.............",
+    "WWP.............",
+    "WWP.............",
+    "WWP.............",
+    "WWP.............",
+    "WWP.............",
+    ".WS.............",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
+/// The blade's texels in [`PARKED_SPRITE`], `[x0, y0, x1, y1]` (half open):
+/// 3 wide and 11 long, the red tip on its first three rows, the root on the
+/// last, the pale trailing edge on the right.
+pub const PARKED_BLADE: [usize; 4] = [0, 0, 3, 11];
+/// The hub collar's texels in [`PARKED_SPRITE`]: a 4 x 4 steel ring, lit on its
+/// upper left, round a warm boss.
+pub const PARKED_COLLAR: [usize; 4] = [12, 0, 16, 4];
+
+/// The parked rotor's tile, 16 x 16 RGBA on clear.
+pub fn parked() -> Vec<u8> {
+    let mut px = vec![0u8; TILE * TILE * 4];
+    for (y, row) in PARKED_SPRITE.iter().enumerate() {
+        for (x, ch) in row.bytes().enumerate() {
+            let c = match ch {
+                b'W' => CREAM,
+                b'P' => PALE,
+                b'S' => SHADOW,
+                b'R' => RED,
+                b'B' => BOSS,
+                _ => continue,
+            };
+            let i = (y * TILE + x) * 4;
+            px[i..i + 3].copy_from_slice(&c);
+            px[i + 3] = 255;
+        }
+    }
+    px
+}
+
 /// The whole turbine, front on, 16 x 16: the rotor round pixel (7.5, 6.5), a
 /// two-pixel mast down to a dark steel foot. Still, the blades are parked in a Y;
 /// turning, they are a turn on and leaning, so the two read apart in a frame.

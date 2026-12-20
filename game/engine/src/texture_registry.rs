@@ -423,8 +423,11 @@ const TEXTURE_KEYS: &[&str] = &[
     // 611..=613 — the Works machines' own faces (the Sawmill drew the oak log, the
     // Bloomery the furnace top). 2026-12.
     "blocks/sawmill_top", "blocks/sawmill_side", "blocks/bloomery_top",
-    // 614..=639 — free, for the next new tile (a free slot is a grey filler).
-    "_free/614", "_free/615",
+    // 614 — the Wind Turbine's parked rotor (a folded blade and a hub collar on
+    // one tile, `turbine_art::parked`), drawn under a solid block. 2026-12.
+    "blocks/wind_turbine_rotor_parked",
+    // 615..=639 — free, for the next new tile (a free slot is a grey filler).
+    "_free/615",
     "_free/616", "_free/617", "_free/618", "_free/619", "_free/620", "_free/621", "_free/622",
     "_free/623", "_free/624", "_free/625", "_free/626", "_free/627", "_free/628", "_free/629",
     "_free/630", "_free/631", "_free/632", "_free/633", "_free/634", "_free/635", "_free/636",

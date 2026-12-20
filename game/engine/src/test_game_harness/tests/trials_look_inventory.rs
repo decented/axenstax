@@ -720,6 +720,29 @@ fn blocks_part(out: &str) {
         block_png(&mut hg, &format!("{d}/wind-turbine-turning-back-{tag}.png"), c(4.5, -3.2) + hub, c(4.5, 0.0) + hub);
         block_png(&mut hg, &format!("{d}/wind-turbine-turning-45-{tag}.png"), c(6.8, 2.3) + hub, c(4.5, 0.0) + hub);
     }
+    // Three still turbines side by side on the back row: open sky, a block
+    // straight over it (the parked rotor) and a roof two blocks up (the rotor in
+    // the open), from the front and at 45 degrees, then the parked one close.
+    let mut roofs = Vec::new();
+    let back = 10;
+    for (dx, roof) in [(0, None), (3, Some(1)), (6, Some(2))] {
+        put(&mut hg, &mut roofs, (x0 + dx, y, z0 + back), block::WINDMILL, 0);
+        if let Some(h) = roof {
+            put(&mut hg, &mut roofs, (x0 + dx, y + h, z0 + back), block::STONE, 0);
+        }
+    }
+    relight(&mut hg, &roofs, (x0 - 2, FLOOR_Y, z0 + back - 2), (x0 + 8, FLOOR_Y + 4, z0 + back + 2));
+    let three: Vec<(&str, Vec3, Vec3)> = vec![
+        ("wind-turbine-roofs-front", c(3.5, back as f32 + 7.0) + Vec3::new(0.0, 1.4, 0.0), c(3.5, back as f32) + up),
+        ("wind-turbine-roofs-45", c(9.0, back as f32 + 5.5) + Vec3::new(0.0, 1.6, 0.0), c(3.5, back as f32) + up),
+        ("wind-turbine-parked-front", c(3.5, back as f32 + 3.2) + hub, c(3.5, back as f32) + hub),
+        ("wind-turbine-parked-45", c(5.8, back as f32 + 2.3) + hub, c(3.5, back as f32) + hub),
+        ("wind-turbine-parked-side", c(6.4, back as f32) + hub, c(3.5, back as f32) + hub),
+        ("wind-turbine-parked-back", c(3.5, back as f32 - 3.2) + hub, c(3.5, back as f32) + hub),
+    ];
+    for (name, eye, tgt) in three {
+        block_png(&mut hg, &format!("{d}/{name}.png"), eye, tgt);
+    }
     // In the hand: the still turbine held, first person.
     {
         let p = &mut hg.state.players[0];

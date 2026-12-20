@@ -22,12 +22,16 @@
 //!
 //! The block still collides and is clicked as a whole cell (`collision_aabbs`
 //! gives the full cube), so it stands, stacks and is broken as before. Under a
-//! solid block the rotor is not drawn ([`rotor_shows`]); a chunk's culling box
+//! solid block the rotor would pass through that block ([`rotor_shows`]), so the
+//! turbine draws its parked rotor instead ([`parked_quads`]): the three blades
+//! folded down round the mast and a small collar on the nose, wholly inside the
+//! cell, on a layer of its own that never turns. A chunk's culling box
 //! reaches a block past its cube (`camera::chunk_cull_box`), so a rotor hanging
 //! over a chunk's edge is not culled at the screen's edge.
 
 use crate::block_shape::Aabb;
 use crate::meta::Facing;
+use glam::Vec3;
 
 /// One block pixel, in block units.
 const PX: f32 = 1.0 / 16.0;
@@ -64,11 +68,13 @@ pub const ROTOR_ALONG: f32 = 2.6;
 const ROTOR_GAP: f32 = 0.004;
 
 /// The body, bottom to top: the foot, the mast in two tapering lengths, the
-/// nacelle and its nose (which pokes through the rotor's hub).
+/// nacelle and its nose (which pokes through the rotor's hub). The mast is half a
+/// pixel deeper (front to back) than it is wide, so it does not read as a sliver
+/// side on; from the front it is as slim as ever.
 pub const BODY: [Part; 5] = [
     Part { across: [-2.5, 2.5], y: [0.0, 1.0], along: [-2.5, 2.5], window: DARK },
-    Part { across: [-1.125, 1.125], y: [1.0, 7.0], along: [-1.125, 1.125], window: LIGHT },
-    Part { across: [-0.75, 0.75], y: [7.0, 13.25], along: [-0.75, 0.75], window: LIGHT },
+    Part { across: [-1.125, 1.125], y: [1.0, 7.0], along: [-1.375, 1.375], window: LIGHT },
+    Part { across: [-0.75, 0.75], y: [7.0, 13.25], along: [-1.0, 1.0], window: LIGHT },
     Part { across: [-0.875, 0.875], y: [13.25, 15.25], along: [-2.5, 2.0], window: MID },
     Part { across: [-0.625, 0.625], y: [13.625, 14.875], along: [2.0, 3.25], window: WHITE },
 ];
@@ -87,7 +93,8 @@ pub fn rotor_layers(id: crate::block::BlockId) -> [u32; 4] {
 /// Whether a turbine with `above` in the cell over it draws its rotor. The rotor
 /// stands about 0.7 of a block above its cell, so under a solid block it would
 /// pass through it: a roofed turbine (which the wind cannot reach, and which
-/// turns nothing, `power::windmill_is_exposed`) shows its mast and nacelle only.
+/// turns nothing, `power::windmill_is_exposed`) shows its parked rotor
+/// ([`parked_quads`]) instead. Only the look changes.
 pub fn rotor_shows(above: crate::block::BlockId, registry: &crate::block::BlockRegistry) -> bool {
     !registry.is_solid(above)
 }
@@ -149,6 +156,86 @@ pub struct RotorQuad {
     pub uvs: [[f32; 2]; 4],
     pub normal: [f32; 3],
     pub quarter: usize,
+}
+
+/// The parked rotor: a turbine with a solid block straight over it folds its
+/// blades down round the mast inside its own cell, so nothing passes into the
+/// block above. Each blade, in turbine pixels: where its root sits round the hub
+/// (`across`, `y` from the hub's middle) and the way it points, root to tip
+/// (`across`, `y`, `along`; made a unit vector). The middle blade hangs straight
+/// down in front of the mast, the outer two splay a little and sweep back along
+/// its sides, all three with their red tips low.
+const PARKED_BLADES: [([f32; 2], [f32; 3]); 3] = [
+    ([0.0, -1.1], [0.0, -1.0, -0.07]),
+    ([-0.95, -0.55], [-0.36, -1.0, -0.5]),
+    ([0.95, -0.55], [0.36, -1.0, -0.5]),
+];
+/// A parked blade's length, root to tip, and how far behind the rotor plane its
+/// root sits (the collar covers it), in pixels.
+const PARKED_LENGTH: f32 = 11.0;
+const PARKED_ROOT_BACK: f32 = 0.3;
+/// The parked collar's half side, in pixels: it reaches 15.85 pixels up, under
+/// the cell's top.
+const PARKED_COLLAR: f32 = 1.6;
+
+/// The parked rotor's eight quads ([`PARKED_BLADES`] and the collar, each once
+/// facing out and once a hair behind facing back), all on one layer
+/// (`block::TEX_TURBINE_ROTOR_PARKED`, so `quarter` is 0). It does not turn.
+pub fn parked_quads(facing: Facing) -> [RotorQuad; 8] {
+    use crate::turbine_art::{PARKED_BLADE, PARKED_COLLAR as COLLAR_TEXELS, TILE};
+    let (out, right) = axes(facing);
+    // Turbine-space pixels (across, y, along) to a block-local point or direction.
+    let at = |v: Vec3| point(facing, v.x, v.y, v.z);
+    let dir = |v: Vec3| {
+        [right[0] * v.x + out[0] * v.z, v.y, right[2] * v.x + out[2] * v.z]
+    };
+    let t = TILE as f32;
+    let uv = |r: [usize; 4]| [r[0] as f32 / t, r[1] as f32 / t, r[2] as f32 / t, r[3] as f32 / t];
+    // A rectangle round `centre`: `a` to its right half way, `b` to its top half
+    // way, showing texels `[u0, v0, u1, v1]` (v0 at the top), front then back.
+    let pair = |centre: Vec3, a: Vec3, b: Vec3, [u0, v0, u1, v1]: [f32; 4]| -> [RotorQuad; 2] {
+        let n = a.cross(b).normalize();
+        let gap = n * (ROTOR_GAP / PX);
+        let corner = |sa: f32, sb: f32, g: Vec3| at(centre + a * sa + b * sb + g);
+        let front = RotorQuad {
+            corners: [corner(-1.0, -1.0, gap), corner(1.0, -1.0, gap), corner(1.0, 1.0, gap), corner(-1.0, 1.0, gap)],
+            uvs: [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
+            normal: dir(n),
+            quarter: 0,
+        };
+        let back = RotorQuad {
+            corners: [corner(1.0, -1.0, -gap), corner(-1.0, -1.0, -gap), corner(-1.0, 1.0, -gap), corner(1.0, 1.0, -gap)],
+            uvs: [[u1, v1], [u0, v1], [u0, v0], [u1, v0]],
+            normal: dir(-n),
+            quarter: 0,
+        };
+        [front, back]
+    };
+    let hub = Vec3::new(0.0, HUB_Y, ROTOR_ALONG);
+    let mut quads = Vec::with_capacity(8);
+    let blade = uv(PARKED_BLADE);
+    let half_width = (PARKED_BLADE[2] - PARKED_BLADE[0]) as f32 * 0.5;
+    for (root, way) in PARKED_BLADES {
+        let d = Vec3::from(way).normalize();
+        // Its face looks out from the rotor and a little to its own side, and
+        // its pale trailing edge is on the outside.
+        let side = if root[0] < 0.0 { -1.0 } else if root[0] > 0.0 { 1.0 } else { 0.0 };
+        let look = Vec3::new(0.45 * side, 0.0, 1.0);
+        let n = (look - d * look.dot(d)).normalize();
+        // `a x d = n`: the front quad faces `n`; the texels' right is `+a`.
+        let a = d.cross(n) * half_width;
+        let texels = if a.x * side < 0.0 { [blade[2], blade[1], blade[0], blade[3]] } else { blade };
+        let start = hub + Vec3::new(root[0], root[1], -PARKED_ROOT_BACK);
+        let centre = start + d * (PARKED_LENGTH * 0.5);
+        quads.extend(pair(centre, a, d * (PARKED_LENGTH * 0.5), texels));
+    }
+    quads.extend(pair(
+        hub,
+        Vec3::new(PARKED_COLLAR, 0.0, 0.0),
+        Vec3::new(0.0, PARKED_COLLAR, 0.0),
+        uv(COLLAR_TEXELS),
+    ));
+    quads.try_into().expect("eight quads")
 }
 
 /// The rotor's eight quads: each quarter of the picture once facing the way the
@@ -234,9 +321,13 @@ mod tests {
                     assert!(b.min[k] >= 0.0 && b.max[k] <= 1.0 && b.min[k] < b.max[k], "{f:?} {b:?}");
                 }
             }
-            // The mast is slim (2.25 pixels, then 1.5) and centred, from the foot to the nacelle.
+            // The mast is slim (2.25 pixels, then 1.5, across; half a pixel more
+            // front to back) and centred, from the foot to the nacelle.
             for (mast, w) in boxes[1..3].iter().zip([2.25, 1.5]) {
-                assert!((mast.max[0] - mast.min[0]).max(mast.max[2] - mast.min[2]) <= w * PX + 1e-6, "{f:?} {mast:?}");
+                let out = rotor_out(f);
+                let (along, across) = if out[0] != 0.0 { (0, 2) } else { (2, 0) };
+                assert!((mast.max[across] - mast.min[across] - w * PX).abs() < 1e-6, "{f:?} {mast:?}");
+                assert!((mast.max[along] - mast.min[along] - (w + 0.5) * PX).abs() < 1e-6, "{f:?} {mast:?}");
                 assert!(((mast.max[0] + mast.min[0]) * 0.5 - 0.5).abs() < 1e-6);
                 assert!(((mast.max[2] + mast.min[2]) * 0.5 - 0.5).abs() < 1e-6);
             }
@@ -380,25 +471,105 @@ mod tests {
         }
     }
 
-    /// The rotor stands above its cell; under a solid block it is not drawn,
-    /// so no blade passes through the block (review 2, N8).
+    /// The rotor stands above its cell; under a solid block it would pass through
+    /// that block, so the parked rotor is drawn instead (review 2, N8; art
+    /// review 2, §3). The power rules do not look at it.
     #[test]
-    fn a_roofed_turbine_draws_no_rotor_through_the_block_above() {
+    fn a_roofed_turbine_parks_its_rotor_inside_its_cell() {
         use crate::block::{self, BlockRegistry};
         let top = rotor_quads(Facing::North).iter().flat_map(|q| q.corners).map(|c| c[1]).fold(0.0_f32, f32::max);
         assert!(top > 1.0, "the rotor stands above its cell ({top})");
         let registry = BlockRegistry::new();
-        let rotor = |m: &crate::mesh::ChunkMeshes| {
-            let layers = rotor_layers(block::WINDMILL);
+        let count = |m: &crate::mesh::ChunkMeshes, layers: &[u32]| {
             m.cutout.vertices.iter().filter(|v| v.tex_layer & crate::mesh::CUTOUT_FLAG != 0 && layers.contains(&(v.tex_layer & 0xffff))).count()
         };
-        let mut world = crate::world::World::new();
-        world.set_block(5, 5, 5, block::WINDMILL);
-        let open = crate::mesh::build_chunk_meshes(0, 0, 0, &world, &registry);
-        assert_eq!(rotor(&open), 32, "in the open the rotor is drawn");
-        world.set_block(5, 6, 5, block::STONE);
-        let roofed = crate::mesh::build_chunk_meshes(0, 0, 0, &world, &registry);
-        assert_eq!(rotor(&roofed), 0, "under stone the rotor is not drawn");
+        let parked = [block::TEX_TURBINE_ROTOR_PARKED];
+        for id in [block::WINDMILL, block::WINDMILL_TURNING] {
+            let mut world = crate::world::World::new();
+            world.set_block(5, 5, 5, id);
+            let open = crate::mesh::build_chunk_meshes(0, 0, 0, &world, &registry);
+            assert_eq!(count(&open, &rotor_layers(id)), 32, "in the open the rotor is drawn");
+            assert_eq!(count(&open, &parked), 0, "and not the parked one");
+            world.set_block(5, 6, 5, block::STONE);
+            let roofed = crate::mesh::build_chunk_meshes(0, 0, 0, &world, &registry);
+            assert_eq!(count(&roofed, &rotor_layers(id)), 0, "under stone the turning rotor is not drawn");
+            assert_eq!(count(&roofed, &parked), 32, "under stone the parked rotor is");
+            // Every parked vertex is inside the turbine's own cell.
+            for v in roofed.cutout.vertices.iter().filter(|v| v.tex_layer & 0xffff == parked[0]) {
+                for (k, c) in v.position.iter().enumerate() {
+                    let lo = [5.0, 5.0, 5.0][k];
+                    assert!((lo..=lo + 1.0).contains(c), "{id}: {:?} outside the cell", v.position);
+                }
+            }
+            // A roof two blocks up leaves the rotor turning in the open.
+            world.set_block(5, 6, 5, block::AIR);
+            world.set_block(5, 7, 5, block::STONE);
+            let high = crate::mesh::build_chunk_meshes(0, 0, 0, &world, &registry);
+            assert_eq!(count(&high, &rotor_layers(id)), 32);
+            assert_eq!(count(&high, &parked), 0);
+        }
         assert!(rotor_shows(block::TORCH, &registry), "a torch on top lets the rotor show");
+        // The parked rotor never turns: the blade cycler does not write its layer.
+        assert!(!block::TEX_TURBINE_ROTOR_TURNING.contains(&block::TEX_TURBINE_ROTOR_PARKED));
+        assert!(!block::TEX_TURBINE_ROTOR.contains(&block::TEX_TURBINE_ROTOR_PARKED));
+    }
+
+    /// The parked rotor: three blades and a collar, each a quad facing out and
+    /// one back to back with it, wholly inside the cell (under the cell's top,
+    /// clear of its sides), the blades' red tips low and the collar on the nose.
+    #[test]
+    fn the_parked_rotor_folds_down_inside_the_cell_round_the_nose() {
+        use crate::turbine_art::{PARKED_BLADE, PARKED_COLLAR, TILE};
+        for f in SIDES {
+            let out = Vec3::from(rotor_out(f));
+            let quads = parked_quads(f);
+            for (i, q) in quads.iter().enumerate() {
+                assert_eq!(q.quarter, 0);
+                let c = q.corners.map(Vec3::from);
+                let n = Vec3::from(q.normal);
+                assert!((n.length() - 1.0).abs() < 1e-5);
+                assert!((c[1] - c[0]).cross(c[2] - c[0]).dot(n) > 0.0, "{f:?} {i}: counter-clockwise from its normal");
+                for p in c {
+                    assert!((p - c[0]).dot(n).abs() < 1e-5, "{f:?} {i}: flat");
+                    for k in 0..3 {
+                        assert!((0.0..=1.0).contains(&p[k]), "{f:?} {i}: {p:?} outside the cell");
+                    }
+                    assert!(p.y < 1.0 - 0.005, "{f:?} {i}: under the block above ({})", p.y);
+                }
+                // Front quads look out of the rotor; their backs the other way.
+                if i % 2 == 0 {
+                    assert!(n.dot(out) > 0.5, "{f:?} {i}: faces out");
+                    assert_eq!(quads[i + 1].normal, (-n).to_array());
+                }
+            }
+            // The three blades: one texel a block pixel, tips (v0) below the roots.
+            let t = TILE as f32;
+            for q in &quads[..6] {
+                let c = q.corners.map(Vec3::from);
+                let long = (c[3] - c[0]).length();
+                let texels = (PARKED_BLADE[3] - PARKED_BLADE[1]) as f32;
+                assert!((long - texels * PX).abs() < 1e-4, "{f:?}: {long}");
+                assert!((q.uvs[0][1] - q.uvs[3][1]) * t - texels < 1e-4);
+                assert!(c[3].y < c[0].y - 8.0 * PX, "{f:?}: the tip hangs low");
+            }
+            // The collar sits on the nose, at the hub's height, square to the rotor's look.
+            let nose = body(f)[4];
+            let nose_mid = (Vec3::from(nose.min) + Vec3::from(nose.max)) * 0.5;
+            let collar = quads[6].corners.map(Vec3::from);
+            let mid = collar.iter().copied().sum::<Vec3>() / 4.0;
+            assert!((mid.y - HUB_Y * PX).abs() < 1e-5);
+            let off = (mid - nose_mid) - out * (mid - nose_mid).dot(out);
+            assert!(off.length() < 1e-4, "{f:?}: the collar sits on the nose");
+            assert_eq!(quads[6].uvs[3], [PARKED_COLLAR[0] as f32 / t, PARKED_COLLAR[1] as f32 / t]);
+            // The blades fan out to either side and sweep back, clear of the mast.
+            let tip = |q: &RotorQuad| (Vec3::from(q.corners[2]) + Vec3::from(q.corners[3])) * 0.5;
+            let right = out.cross(Vec3::Y) * -1.0;
+            let centre = Vec3::new(0.5, 0.0, 0.5);
+            let (t0, t1, t2) = (tip(&quads[0]) - centre, tip(&quads[2]) - centre, tip(&quads[4]) - centre);
+            assert!(t0.dot(right).abs() < 1e-4, "{f:?}: the middle blade hangs straight");
+            assert!(t1.dot(right) < -3.0 * PX && t2.dot(right) > 3.0 * PX, "{f:?}: the outer blades splay");
+            assert!(t1.dot(out) < 0.0 && t2.dot(out) < 0.0, "{f:?}: and sweep back");
+            assert!(t0.dot(out) > 1.375 * PX, "{f:?}: the middle blade is in front of the mast");
+        }
     }
 }

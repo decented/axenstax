@@ -764,14 +764,20 @@ fn emit_non_solid_blocks(
                     // The Wind Turbine's rotor: a cut-out picture on quads in the
                     // cutout bucket, so the sky shows between the blades. Under a
                     // solid block (a roofed turbine, which turns nothing) the
-                    // rotor would stand through it, so it is not drawn.
-                    if shape == crate::block_shape::BlockShape::Turbine
-                        && crate::turbine_shape::rotor_shows(world.get_block(wx, wy + 1, wz), registry)
-                    {
+                    // rotor would stand through it, so the parked rotor is drawn
+                    // instead, its blades folded down inside the cell.
+                    if shape == crate::block_shape::BlockShape::Turbine {
+                        let facing = crate::meta::facing(m);
+                        let (quads, layers) =
+                            if crate::turbine_shape::rotor_shows(world.get_block(wx, wy + 1, wz), registry) {
+                                (crate::turbine_shape::rotor_quads(facing), crate::turbine_shape::rotor_layers(block_id))
+                            } else {
+                                (crate::turbine_shape::parked_quads(facing), [crate::block::TEX_TURBINE_ROTOR_PARKED; 4])
+                            };
                         emit_turbine_rotor(
                             [obx, oby, obz],
-                            crate::meta::facing(m),
-                            crate::turbine_shape::rotor_layers(block_id),
+                            &quads,
+                            layers,
                             light_f,
                             sky_f,
                             &mut cutout.vertices,
@@ -1445,19 +1451,20 @@ fn emit_framed_sprite(
     }
 }
 
-/// The Wind Turbine's rotor (`turbine_shape::rotor_quads`) in the cell whose
-/// min corner is `cell`: its picture's quarters `layers` cut out ([`CUTOUT_FLAG`]),
-/// lit by the turbine cell's light, for the chunk's cutout bucket.
+/// The Wind Turbine's rotor (`turbine_shape::rotor_quads`, or its parked rotor
+/// `parked_quads`) in the cell whose min corner is `cell`: each quad's quarter of
+/// `layers` cut out ([`CUTOUT_FLAG`]), lit by the turbine cell's light, for the
+/// chunk's cutout bucket.
 fn emit_turbine_rotor(
     cell: [f32; 3],
-    facing: crate::meta::Facing,
+    quads: &[crate::turbine_shape::RotorQuad],
     layers: [u32; 4],
     light: f32,
     sky: f32,
     vertices: &mut Vec<Vertex>,
     indices: &mut Vec<u32>,
 ) {
-    for q in crate::turbine_shape::rotor_quads(facing) {
+    for q in quads {
         let base = vertices.len() as u32;
         for (corner, uv) in q.corners.iter().zip(q.uvs) {
             vertices.push(Vertex {
