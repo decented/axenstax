@@ -247,7 +247,10 @@ fn touch_opens_on_whole_rows_between_the_controls() {
     let ctx = Context::default();
     crate::egui_integration::configure_style_for(&ctx, true);
     ctx.begin_pass(Default::default());
-    for (w, h) in [(390.0, 844.0), (844.0, 390.0), (834.0, 1112.0)] {
+    for (w, h) in [
+        (390.0, 844.0), (844.0, 390.0), (834.0, 1112.0),
+        (568.0, 360.0), (480.0, 320.0),
+    ] {
         let panel = crate::touch_input::objective_rect(w, h);
         assert!(!panel.intersects(crate::touch_input::minimap_rect(w, h)));
         for (kind, b) in crate::touch_input::layout_buttons(w, h, 1.0) {
@@ -264,7 +267,7 @@ fn touch_opens_on_whole_rows_between_the_controls() {
                 true, |p| guide_size(large, p));
             let room = panel.height() - 18.0;
             let end = touch_height(&body, room);
-            assert!(end > 0.0 && end + 24.0 <= room);
+            assert!(end >= body.rows()[0].max && end + 24.0 <= room, "{w} × {h}");
             assert!(body.rows().iter().all(|r| r.max <= end || r.min >= end));
             assert_eq!(touch_height(&body, body.height), body.height);
         }

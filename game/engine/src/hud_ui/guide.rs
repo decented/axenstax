@@ -186,7 +186,7 @@ mod tests {
         let registry = BlockRegistry::new();
         let guide = hut(StepMode::Layers);
         let details = steps_text(&guide, &World::new(), &registry, Some(&Inventory::new()));
-        let sizes = [(765.0, 344.0, 3.0), (768.0, 576.0, 2.0), (320.0, 650.0, 3.0), (580.0, 320.0, 2.0)];
+        let sizes = [(765.0, 344.0, 3.0), (768.0, 576.0, 2.0), (320.0, 650.0, 3.0), (580.0, 320.0, 2.0), (568.0, 360.0, 2.0), (480.0, 320.0, 2.0)];
         for ((w, h, scale), large) in sizes.into_iter().flat_map(|s| [(s, false), (s, true)]) {
             let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h));
             let panel = crate::touch_input::objective_rect(w, h);

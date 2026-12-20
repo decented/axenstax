@@ -237,7 +237,10 @@ pub(crate) fn objective_rect(w: f32, h: f32) -> egui::Rect {
     // In landscape fit between the controls where possible. Both layouts
     // mirror the controls, so use the same clearance on the left and right.
     let side = (w - map.left()).max(stick.x + radius).max(actions) + 8.0;
-    let (width, top, below) = if w > h && w - 2.0 * side >= 250.0 {
+    // A compact landscape phone may have only 170 points between
+    // controls. Keep that column instead of squeezing the reader between
+    // the bottom of the map and the top of the action buttons.
+    let (width, top, below) = if w > h && w - 2.0 * side >= 150.0 {
         let bar = crate::hud_ui::hotbar_geom(0.0, 0.0, w, h);
         ((w - 2.0 * side).min(470.0), gutter, bar.y - 52.0)
     } else {

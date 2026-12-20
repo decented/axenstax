@@ -2753,7 +2753,9 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   below the map on a narrow screen. The touch preview labels the three
   actions Turn, Build and Cancel. In a Trial the Steps button toggles a bounded,
   scrollable objective. Its height follows the usable gap between the map
-  and thumb controls. On overflow the opening view ends on a whole text row,
+  and thumb controls. In landscape even a 150-point centre column can
+  carry the reader, so a small phone need not fit the text between the
+  bottom of the map and the top of the action buttons. On overflow the opening view ends on a whole text row,
   with a persistent scroll thumb and a More steps cue until the last row.
   The touch Trials board offers swipe guidance and leaves keyboard hints to
   desktop. A narrow desktop badge allows three lines for the current task
