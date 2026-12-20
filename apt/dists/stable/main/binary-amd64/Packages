@@ -1,15 +1,15 @@
 Package: axe-n-stax
 Architecture: amd64
-Version: 0.8.0
+Version: 0.9.0
 Priority: optional
 Maintainer: Decented
-Installed-Size: 74029
-Filename: pool/main/axenstax-engine_0.8.0_amd64.deb
-Size: 27557636
-MD5sum: bf74481f7feed4375806152e7708a52f
-SHA1: 39e7b2a61b3423d8b36787b1aed3c5a3a23ea603
-SHA256: aeb121b71ec3f83c5fc56ff85fc0222731110af8255832c6985230d339e32c46
-SHA512: 7229fe89094dbea9ca23bdecf5b0b14fa597497d0ebfd273ac589372c2f4f23ebf68bc2be4bc617ba22deecbe80352a58d758f94594996c9ddf28532c3d5fbfb
+Installed-Size: 81040
+Filename: pool/main/axenstax-engine_0.9.0_amd64.deb
+Size: 34309102
+MD5sum: 5e31be751473377b746f86df70a8ca0c
+SHA1: 27646bbe5e661e6571504b278b3481fe009b31e6
+SHA256: 3184dee7a708da08086afab63a6888bf8a10113ec4693398cabf238d40529f2e
+SHA512: 8a3d654196357b34e0c99d9ca1d366ca14f57e4b4bba3b4e7df4a625e2db49c1ec4a685ad53547296f0cf3d49c60c53225ffeb822383f202bed6b8582a6cd8b3
 Description: Axe'n'Stax: a block-building world you own. Build, farm and explore, then make places come alive. Self-hostable.
  (none)
 
