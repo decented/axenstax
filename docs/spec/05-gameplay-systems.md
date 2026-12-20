@@ -5414,53 +5414,78 @@ Particles are **client-side visual effects** with server-triggered events. The s
 
 **LOD (Level of Detail)**: Particles beyond **32 blocks** from the camera are simplified (reduced count, no physics simulation, simple fade-out). Particles beyond **64 blocks** are not rendered at all.
 
-### 11.3 Sound System — as built (2026-10-05, audit wave W2)
+### 11.3 Sound system
 
-**Status: a small procedural sound-effect layer. There is no sound-asset pipeline, no music, no positional audio, no category mixer.** The earlier draft of this section described a full audio system (nine volume categories, 3D positional audio, an OGG asset pipeline, a trait with `play_music` / `set_listener`); none of that exists. What does exist is `game/engine/src/audio.rs`:
+The client chooses sounds locally from gameplay events, weather, visible
+entities and nearby blocks. It sends no listening information to a server.
+The [catalogue](../../tools/sites/game/static/audio/v1/manifest.json)
+lists both encodes of each recording, including provenance and changes.
 
-**Twelve synthesised one-shots and three ambient loops.** The one-shots share recipes in `audio::layers` rendered to mono 44.1 kHz PCM by `audio::render_mix`. The rain and water wheel loops use their own 16 kHz synthesis (§11.6). Both backends use the same recipes without fetching audio assets.
+- Six footstep families each have three takes. Blocks use different impacts
+  for striking, breaking and placing. Longer mining actions strike every
+  six ticks, with the break taking precedence on the last tick.
+- Other cues cover jumping, landing, water entry, storage, doors, switches,
+  tools, crafting, combat, cart travel, machinery, food, pickups and explosions.
+  The first Satori uses Quartz Bloom. Later pickups use a short chime.
+- Trials use progress, setback and finish cues. A death cue alone does
+  not end a run. The UI plays at most one focus or confirmation cue per
+  frame, with a 75 ms guard against rapid repeats.
+- The living world keeps its light, weather and bloom rules for birds
+  and insects. Forest, stream and cave layers follow local views, with a
+  bounded sample of nearby leaves, water and sky light every 350 ms.
+  Cows, sheep, pigs, chickens, cats and wolves can call from actual
+  local or mirrored entity positions. One call is chosen at a time.
+  A previous caller's species gets a lower priority on the next pass.
 
-| Sound | Recipe | Call |
-|---|---|---|
-| Block break | noise 0.08 s, vol 0.30 | `play_break` |
-| Block place | 600 Hz tone 0.06 s, vol 0.25 | `play_place` |
-| Footstep | noise 0.04 s, vol 0.15 | `audio::footstep_due` then `play_footstep()` |
-| Explosion (Blasting Keg, Spec 49) | 70 Hz tone 0.45 s + noise 0.50 s | `play_explosion` |
-| Thunder | 100 Hz tone + 400 Hz low-passed noise, 2.0 s swell (peak <= 0.35); per-strike gain and delay, see "Thunder sound" in the Thunderstorms section | `play_thunder(gain)` |
-| Gem pickup (routine Satori) | 880 Hz tone 0.12 s | `play_gem_pickup` |
-| Genesis Block fanfare (first Satori in a world) | C5 → E5 → G5 → C6 arpeggio, 0.2 s notes 0.1 s apart | `play_genesis_block` |
-| Food | Crunch and chew | `play_munch` |
-| Living world | Three bird calls and a cricket trill | `play_birdsong`, `play_insects` |
-| Rain | Outdoor spray and softer roof patter | `set_ambience` |
-| Water wheel | A timber knock followed by a brief splash | `set_ambience` |
+### 11.4 Device controls
 
-§11.9 keeps the remaining design targets, including per-material variants, music, positional audio and a category mixer. Fall damage and drowning (§1.5, §1.5.1) currently make **no** sound.
+Master volume is squared before mixing. Mute overrides it. Music, sound
+effects and ambience are independent linear multipliers. Thunder has a
+further slider. Gains default to full and mute to off. These preferences
+live in GraphicsSettings, outside world saves. They persist across presets.
+Lightweight (0) uses local synthesis alone. Standard (1, default) and
+Ultra (2) use Ogg Vorbis at quality 3 and 7 respectively. Missing or invalid
+quality preferences select Standard. Settings and Trial Pause expose
+the mix and credits. Captions remain independent of volume.
 
-### 11.4 Master volume and mute (built)
+### 11.5 Playback and delivery
 
-One master volume (`0..=1`, default 1.0) and one mute switch, both in `GraphicsSettings` (`master_volume`, `audio_muted`) — per-device, persisted on both targets (native `settings.json`, web `localStorage` `axenstax_gfx`), clamped on load, untouched by graphics-preset clicks. The Settings panel ("Graphics", reachable from the lobby and the pause menu) has a **Sound** section: a percentage slider, a "Mute all sound" checkbox and a **Thunder** slider (`thunder_volume`, default 100%, multiplies with the master volume and Mute, thunder only), applied live. The engine squares the slider (`audio::effective_gain`: 50% → 0.25 amplitude) so the lower half of the travel is usable; 100% leaves the sounds exactly as authored. The setting reaches the engine through `AudioEngine::set_master` on three paths: GameState start-up, `sync_graphics_to_engine` (world entry + the in-game panel) and the lobby panel.
+Native desktop and Android builds embed both tiers. A background decoder
+prepares short cues and decodes beds on demand. The current tier retains
+shared signed 16-bit samples. Rodio sinks handle gain, speed and lifetime.
+At most 20 one-shots play, with room reserved for priority cues. With no
+output device the client continues silently.
 
-### 11.5 Cross-platform audio (built)
+Browsers share one gesture-unlocked AudioContext. A suspended context
+drops events. The initial game cache excludes optional recordings.
+The client uses the same origin under /static/audio/v1/. It checks file
+length and SHA-256 before decoding. Playback can warm short effects after
+entering play. Data saver suppresses this extra work. At most two decodes
+run together. Standard retains up to 64 MiB of decoded samples and Ultra
+128 MiB. Limits are 24 one-shots and ten continuing or fading voices.
+The pack uses stereo panning, short cave reflections and compression.
 
-The game calls one API (`AudioEngine::play_*`, `set_master`, `set_ambience`) with two backends selected by `cfg(target_arch = "wasm32")` inside `audio.rs`.
-
-| Platform | Backend | Notes |
-|---|---|---|
-| Native (desktop, Android) | `rodio` over `cpal` | One-shots use `play_raw` with master gain in the samples. Rain uses repeating buffers with live gain on each sink. Without an output device the engine runs silent. |
-| Web (WASM) | Web Audio API via `web-sys` | The rendered PCM is copied into an `AudioBuffer` (cached per sound), started through an `AudioBufferSourceNode`, routed through one master `GainNode` (volume + mute). **No assets are fetched and none are embedded** (no `include_bytes!`), so the bundle-size gate is unaffected beyond a few KiB of code. |
-
-**Autoplay unlock (web).** Browsers start an `AudioContext` suspended. `AudioEngine::new` registers capture-phase `pointerdown` / `keydown` / `touchend` / `click` listeners on `window` that call `resume()`. A sound requested while the context is not running is **dropped, never queued** (so nothing bursts out when the context wakes), and the request also tries `resume()`. Consequence: the first click or key press is silent; every sound after it plays.
-
-**Not built:** the `AudioEngine` trait with positions / pitch / music from the earlier draft; `PannerNode` positional audio; OGG assets and the transcode pipeline.
+The full web Settings panel can save the selected tier for offline use,
+report progress, cancel, retry or clear both audio caches. The downloader
+allows 8 MiB for saves when the browser supplies a quota estimate. It
+checks reusable files and installs the new manifest after verifying all
+assets. Failed or evicted recordings never block a gameplay action.
 
 ### 11.6 Sound event timing
 
-Sounds are requested from the game loop in the same frame as the event (break completion, placement, Satori drop, keg detonation, lightning strike) and play immediately. The full event wish-list is in §11.9.
+One-shots start from the presentation of a committed event. On a cache
+miss the existing tone and noise recipes play immediately where available.
+A missing animal call or score stays silent. Late completions populate
+the cache without replaying the event. World sources use the nearest
+local listener's camera for stereo direction and distance gain. The usual
+range is 18 blocks, with 52 for a blast. Per-seat actions share headroom.
 
-Each local seat moving on foot on dry ground has its own step timer, 0.45 s
-walking or 0.35 s sprinting. Shielding and using the spyglass suppress the
-sprint cadence. When several steps fall in the same frame the mixer plays the
-mono sound once and advances every due timer. Staggered steps remain audible.
+Stride follows actual travel, typically 1.68 blocks between contacts,
+0.86 for quiet movement and 1.35 in water. A seat blocked by a wall,
+flying or riding cannot generate walking steps. Teleports clear stride.
+A travelling cart marks each 2.25 blocks. Captions describe an onset or
+surface change without repeating on each step. Each seat has a single
+event line with priority for damage and Trials. Thunder takes precedence.
 
 **Rain and shelter.** During local play, `GameState::present_ambience` reads the
 existing weather window, including weather received from a host. The Workshop
@@ -5472,11 +5497,11 @@ An exposed eye hears a low wash of rain. Under a roof the bright spray gives
 way to quieter, lower taps. Roof patter is strongest within eight blocks of
 the eye and falls linearly to silence at 24 blocks below the highest cover.
 Submerged eyes contribute silence. Each local seat contributes an equal
-share to one mono mix, with at most two rain loops on the device. Gains ease
+share to one device mix, with at most two rain loops on the device. Gains ease
 towards their targets with a 160 ms time constant, including when rain ends.
 The HUD gives each seat its own short shelter cue.
 
-`audio/ambience.rs` synthesises each rain loop once on first audible use, with filtered
+`audio/ambience.rs` synthesises each fallback rain loop once on first audible use, with filtered
 noise, damped taps and a 100 ms equal-power overlap at the join. The 5.3 s
 and 6.2 s loops total 184,000 mono samples. Master volume and mute apply live.
 Thunder keeps its own slider, delay and distance gain. A muted, unavailable
@@ -5543,7 +5568,14 @@ also exercises the real tick queue, silent listener and HUD priorities.
 
 ### 11.7 Music
 
-**Not built.** The design target is in §11.9.
+Lintel plays in the lobby. First Light accompanies exploration,
+High Pass covers the island and active Trials, and Depths plays under
+deep cover. The device chooses one theme, easing down the previous
+theme and quietening music during a hurt flash. The lobby can repeat
+three times before a rest. World music plays a single phrase, followed
+by silence. The phrase cycles last 90, 113, 83 and 129 seconds respectively.
+Loading and pause fade out the mix. Focus loss and suspension stop the
+pack immediately. No score is required to start a world.
 
 ### 11.8 Discoverability polish — UX polish sweep (2026-07-07)
 
@@ -5567,9 +5599,9 @@ Claw, and Cat Treat craft. The recipe book (§4.6) gained a one-line "what it
 does" `usage` field on 7 non-obvious cards: Reach Claw, Cat Treat, Recall
 Whistle, Salt Lick, Bone Meal, Lead, Shears.
 
-### 11.9 Design targets — NOT built
+### 11.9 Longer-term design targets
 
-The original audio design below describes the intended destination. See §11.3–11.6 for the current sounds and controls.
+The original audio design below describes the intended destination. See §11.3–11.7 for the implemented sounds, timing and controls.
 
 #### Sound categories and volume sliders
 
@@ -5586,7 +5618,7 @@ Sound design is critical for game feel. Every interaction must have audio feedba
 | Friendly | Cow moo, chicken cluck | Separate slider. |
 | Players | Footsteps, damage grunts | Separate slider. |
 | Ambient | Wind, cave drips, underwater hum | Separate slider. |
-| Weather | Rain, thunder | Separate slider planned. Thunder already has its own slider. Rain follows master volume and mute. |
+| Weather | Rain, thunder | Separate slider planned. Thunder already has its own slider. Rain follows ambience, master volume and mute. |
 | UI | Button clicks, inventory sounds | Separate slider. |
 
 #### Positional audio
@@ -5645,7 +5677,7 @@ Sound responsiveness is as important as visual responsiveness. These sounds must
 | Door open/close | Wooden/iron door sound | On state change. |
 | Chest open/close | Creak sound | On interaction. |
 | Eat food | Crunching (4 bites over 1.6 seconds) | During consumption animation. |
-| Explosion | Boom + debris | On detonation. **Implemented Spec 49** (`audio::play_explosion` — low boom + debris noise). |
+| Explosion | Boom + debris | On detonation. **Implemented Spec 49** (the blast cue has a low boom and debris fallback). |
 | Ambient cave | Random cave sounds (every 5-15 minutes) | Low volume, slightly eerie. Not too scary (Genesis is 12). |
 
 #### Music system

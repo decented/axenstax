@@ -207,7 +207,10 @@ impl crate::GameState {
         visit.inside = now;
         match step {
             DoorwayStep::Nothing => {}
-            DoorwayStep::Close => visit.card = None,
+            DoorwayStep::Close => {
+                visit.card = None;
+                self.seat_cue(0, crate::game_sounds::Cue::CLOSE.scaled(0.48, 1.06));
+            }
             DoorwayStep::Open(token) => self.island_open_card(token),
         }
     }
@@ -222,6 +225,7 @@ impl crate::GameState {
         }
         if let Some(visit) = self.island.as_mut() {
             visit.card = Some(IslandCard { token, card, postcard });
+            self.seat_cue(0, crate::game_sounds::Cue::OPEN.scaled(0.6, 1.08));
         }
         // The doorway opens before this same tick samples movement.
         self.sync_touch_gate();

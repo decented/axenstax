@@ -311,10 +311,20 @@ impl crate::GameState {
             self.remove_place_probes();
             return;
         }
-        if !step(scn, &self.bloom, self.scenario_fresh_arena) {
+        if !scn.place_track_mut().probes_live {
             return;
         }
-        let display = scn.display_name().to_string();
+        let before = scn.objective_progress();
+        let halfway = step(scn, &self.bloom, self.scenario_fresh_arena);
+        let finished = scn.is_ended();
+        let progressed = scn.objective_progress() > before;
+        let display = halfway.then(|| scn.display_name().to_string());
+        if finished {
+            self.trial_cue(crate::game_sounds::Cue::WIN);
+        } else if halfway || progressed {
+            self.trial_cue(crate::game_sounds::Cue::STEP);
+        }
+        let Some(display) = display else { return };
         let hint = crate::scenario::trial_satoshi_halfway_for_display(&display);
         if !hint.is_empty() {
             let title = crate::trials_loop::trial_title(&display).to_string();

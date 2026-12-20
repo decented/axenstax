@@ -5,6 +5,34 @@
 
 use winit::window::Window;
 
+/// Choose at most one cue per UI pass. Egui records real widget interactions
+/// for mouse, keyboard, touch and injected controller keys alike. In particular,
+/// a slider dragged (or scrolled past) for many frames must not retrigger audio.
+fn ui_cue_for_events(events: &[egui::output::OutputEvent], dial_key: bool) -> Option<bool> {
+    use egui::{WidgetType, output::OutputEvent};
+    let mut changed = false;
+    for event in events {
+        let info = event.widget_info();
+        if !info.enabled {
+            continue;
+        }
+        let choice = matches!(info.typ,
+            WidgetType::Button | WidgetType::Checkbox | WidgetType::RadioButton |
+            WidgetType::SelectableLabel | WidgetType::ComboBox | WidgetType::ColorButton |
+            WidgetType::CollapsingHeader | WidgetType::Link
+        );
+        let dial = matches!(info.typ, WidgetType::Slider | WidgetType::DragValue);
+        match event {
+            OutputEvent::Clicked(_) | OutputEvent::DoubleClicked(_) if choice => return Some(true),
+            OutputEvent::Clicked(_) if dial => changed = true,
+            OutputEvent::FocusGained(_) if choice || dial || info.typ == WidgetType::TextEdit => changed = true,
+            OutputEvent::ValueChanged(_) if dial && dial_key => changed = true,
+            _ => {}
+        }
+    }
+    changed.then_some(false)
+}
+
 /// winit reports Android Back as BrowserBack. Give egui the same press and
 /// release that the game's Escape handler sees, including when a text field or
 /// an inner lobby page owns the key. Desktop and browser navigation stay native.
@@ -266,7 +294,16 @@ impl EguiIntegration {
         screen_descriptor: egui_wgpu::ScreenDescriptor,
         window: &Window,
     ) {
+        let dial_key = self.ctx.input(|i| i.events.iter().any(|event| matches!(
+            event, egui::Event::Key {
+                key: egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::ArrowUp | egui::Key::ArrowDown,
+                pressed: true, repeat: false, ..
+            }
+        )));
         let mut output = self.ctx.end_pass();
+        if let Some(confirm) = ui_cue_for_events(&output.platform_output.events, dial_key) {
+            crate::audio::ui_cue(confirm);
+        }
         if let Some(state) = &mut self.state {
             state.handle_platform_output(window, std::mem::take(&mut output.platform_output));
         }
@@ -582,6 +619,33 @@ pub(crate) mod touch_events {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ui_pass_emits_at_most_one_cue_and_confirmation_takes_precedence() {
+        use egui::{WidgetInfo, WidgetType, output::OutputEvent};
+        let enabled = WidgetInfo::labeled(WidgetType::Button, true, "Play");
+        let disabled = WidgetInfo::labeled(WidgetType::Button, false, "Play");
+        assert_eq!(ui_cue_for_events(&[], false), None);
+        assert_eq!(ui_cue_for_events(&[OutputEvent::Clicked(disabled)], false), None);
+        assert_eq!(ui_cue_for_events(&[OutputEvent::FocusGained(enabled.clone())], false), Some(false));
+        assert_eq!(ui_cue_for_events(&[
+            OutputEvent::FocusGained(enabled.clone()),
+            OutputEvent::Clicked(enabled),
+        ], false), Some(true));
+    }
+
+    #[test]
+    fn held_audio_dials_and_text_edits_do_not_emit_continuous_cues() {
+        use egui::{WidgetInfo, WidgetType, output::OutputEvent};
+        let dial = WidgetInfo::slider(true, 60.0, "Music");
+        let typing = WidgetInfo::labeled(WidgetType::TextEdit, true, "Name");
+        for _ in 0..60 {
+            assert_eq!(ui_cue_for_events(&[OutputEvent::ValueChanged(dial.clone())], false), None);
+        }
+        assert_eq!(ui_cue_for_events(&[OutputEvent::ValueChanged(typing)], true), None);
+        assert_eq!(ui_cue_for_events(&[OutputEvent::ValueChanged(dial.clone())], true), Some(false));
+        assert_eq!(ui_cue_for_events(&[OutputEvent::Clicked(dial)], false), Some(false));
+    }
 
     /// Leaving a Trial on the frame its postcard is visible used to destroy
     /// the image while the recorded draw was still waiting to be submitted.

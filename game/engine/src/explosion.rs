@@ -9,7 +9,7 @@
 //! §"Proof-of-Play integrity" and `reference_proof_of_play_is_proof_of_work`.
 //!
 //! Implements the Spec 05 §6.3/§11 `Explosion` damage hook (the particle + sound
-//! hooks land at the call site: `audio::play_explosion`; a richer particle pass
+//! hooks land at the call site: `game_sounds::Cue`; a richer particle pass
 //! is deferred until the engine grows a particle framework).
 
 use crate::block::{self, BlockId};

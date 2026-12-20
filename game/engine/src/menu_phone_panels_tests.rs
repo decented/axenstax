@@ -223,17 +223,84 @@ fn a_dial_still_changes_in_the_scrolling_panel() {
 #[test]
 fn a_tall_window_keeps_the_settings_panel_unscrolled() {
     // Forced off at a phone size, and a tall desktop window: no scroll area, the version
-    // line is drawn at once (the panel is as tall as its content, as before).
+    // line is drawn at once (the panel is as tall as its content).
     let last = crate::menu::version_line();
-    // 1480 tall: the panel grew two rows in 2026-12 (Smooth lighting, Classic look).
-    let rig = SettingsRig::new(egui::vec2(1280.0, 1480.0), None);
+    // Allow the extra mix sliders, audio quality row and help text.
+    let rig = SettingsRig::new(egui::vec2(1280.0, 1680.0), None);
     assert!(rig.on_screen(&last) && rig.on_screen("Back"), "{:?}", texts(&rig.output));
-    let content = SettingsRig::new(egui::vec2(1280.0, 1480.0), Some(false)).window();
+    let content = SettingsRig::new(egui::vec2(1280.0, 1680.0), Some(false)).window();
     assert_eq!(rig.window(), content);
     let forced = SettingsRig::new(PIXEL_PORTRAIT, Some(false));
     // Its content is taller than a phone, but the dials scroll now: the panel stays inside the screen.
     assert!(screen_of(PIXEL_PORTRAIT).contains_rect(forced.window()), "the uncompact panel runs off the phone: {:?}", forced.window());
     assert!(forced.on_screen("Back"), "{:?}", texts(&forced.output));
+}
+
+#[test]
+fn trial_audio_quality_can_be_changed_by_touch() {
+    for size in [SMALL_PORTRAIT, SMALL_LANDSCAPE] {
+        let mut rig = SettingsRig::build(phone_ctx(), size, Some(true), true, true);
+        rig.scroll_to_end();
+        for (label, quality) in [("Lightweight", 0), ("Ultra", 2), ("Standard", 1)] {
+            assert!(rig.on_screen(label), "{label} clipped at {size:?}");
+            let point = placed(&rig.output, label).unwrap().0.center();
+            let mut expected = rig.gfx.clone();
+            expected.audio_quality = quality;
+            rig.changed_seen = false;
+            rig.play(touch_events::tap(point));
+            assert!(rig.changed_seen, "missing persistence action at {size:?}");
+            assert_eq!(rig.gfx, expected, "{size:?}");
+        }
+        assert!(rig.on_screen("Back"));
+    }
+}
+
+#[test]
+fn trial_music_slider_responds_to_touch_without_changing_the_rest_of_the_mix() {
+    for size in [SMALL_PORTRAIT, SMALL_LANDSCAPE] {
+        let mut rig = SettingsRig::build(phone_ctx(), size, Some(true), true, true);
+        settings_reach(&mut rig, "Music");
+        let y = row_y(&rig, "Music");
+        let original = rig.gfx.clone();
+        rig.play(touch_events::tap(egui::pos2(rail_x(&rig, 30.0), y)));
+        assert!(rig.changed_seen && rig.gfx.music_volume < original.music_volume, "{size:?}");
+        let mut expected = original;
+        expected.music_volume = rig.gfx.music_volume;
+        assert_eq!(rig.gfx, expected);
+        assert!(rig.on_screen("Back"));
+    }
+}
+
+#[test]
+fn trial_audio_slider_supports_keyboard_and_controller_direction_keys() {
+    let mut rig = SettingsRig::build(egui::Context::default(), DESKTOP, Some(false), false, true);
+    // Use the same directional key events as gamepad navigation.
+    let press = |key| {
+        [true, false].into_iter().map(|pressed| egui::Event::Key {
+            key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE,
+        }).collect()
+    };
+    let mut found_music = false;
+    for _ in 0..24 {
+        rig.frame(press(egui::Key::Tab));
+        if rig.output.platform_output.events.iter().any(|event| matches!(
+            event, egui::output::OutputEvent::FocusGained(info)
+                if info.typ == egui::WidgetType::Slider && info.label.as_deref() == Some("Music")
+        )) {
+            found_music = true;
+            break;
+        }
+    }
+    assert!(found_music, "music slider did not take keyboard focus");
+    rig.changed_seen = false;
+    let original = rig.gfx.clone();
+    rig.frame(vec![]);
+    rig.frame(press(egui::Key::ArrowLeft));
+    assert!(rig.changed_seen);
+    assert!(rig.gfx.music_volume < original.music_volume);
+    let mut expected = original;
+    expected.music_volume = rig.gfx.music_volume;
+    assert_eq!(rig.gfx, expected);
 }
 
 /// Desktop window sizes, from just over the compact threshold up to a big monitor.

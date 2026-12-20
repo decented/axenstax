@@ -6,6 +6,7 @@ use web_time::{Duration, Instant};
 
 use crate::block;
 use crate::camera::CameraUniform;
+use crate::game_sounds::{BlockAction, Cue, Motion};
 use crate::mesh::build_chunk_meshes;
 use crate::raycast::cast_ray;
 use crate::world::World;
@@ -2692,7 +2693,7 @@ impl super::GameState {
         // session sends its current one in every input).
         crate::remote_client::set_join_render_distance(self.graphics.render_distance);
         // Master volume + mute (audio.rs) — both targets, applied live.
-        self.audio.set_master(self.graphics.master_volume, self.graphics.audio_muted);
+        self.audio.configure(&self.graphics);
         // Mipmaps (Spec 39 A6) — opt-in; flipping the dial rebuilds the block
         // atlas + sampler in place (no restart, no re-mesh). Pass the Workshop's
         // appended override layers so a reskin survives the rebuild.
@@ -3870,6 +3871,7 @@ impl super::GameState {
         // Watch for a step finishing so we can nudge the player to the next one
         // in words. The bundled font lacks a tick on some devices. Only for stepped
         // trials (Sequence/Checklist); single-action trials would spam per event.
+        let mut cue = None;
         let nudge: Option<String> = if let Some(scenario) = &mut self.scenario {
             let stepped = matches!(
                 scenario.def().objective,
@@ -3878,8 +3880,14 @@ impl super::GameState {
                     | crate::scenario::Objective::AnyOf { .. }
             );
             let before = scenario.objective_progress().map(|(d, _)| d).unwrap_or(0);
+            let running = !scenario.is_ended();
             scenario.on_event(ev);
             let after = scenario.objective_progress().map(|(d, _)| d).unwrap_or(0);
+            if running && scenario.is_ended() {
+                cue = Some(Cue::WIN);
+            } else if stepped && after > before {
+                cue = Some(Cue::STEP);
+            }
             if stepped && after > before && !scenario.is_ended() {
                 let display = scenario.display_name().to_string();
                 let tasks = crate::scenario::trial_tasks_for_display(&display);
@@ -3893,6 +3901,9 @@ impl super::GameState {
         } else {
             None
         };
+        if let Some(cue) = cue {
+            self.trial_cue(cue);
+        }
         if let Some(msg) = nudge {
             self.toast = Some((msg, Instant::now() + Duration::from_secs(4)));
         }
@@ -6271,7 +6282,7 @@ impl super::GameState {
         }
         self.push_use_edit(pos, block::AIR, tag, Some(stack), unfit);
         self.rebuild_chunk_at(pos[0], pos[1], pos[2]);
-        self.audio.play_place();
+        self.seat_cue(pidx, Cue::SPLASH.scaled(0.72, 1.14));
         self.players[pidx].place_cooldown = 8;
         true
     }
@@ -7807,6 +7818,7 @@ impl super::GameState {
             if finished {
                 let mut at = self.active_trial.take().unwrap();
                 if let Some(ticks) = at.run.finish() {
+                    self.trial_cue(Cue::WIN);
                     let ghost = std::mem::take(&mut at.run.recording);
                     let had_prev = self.trial_bests.best(&at.id).is_some();
                     // Practice (not the pinned course) is timed, never kept.
@@ -8789,16 +8801,16 @@ impl super::GameState {
             // streamed in held (the server judges it), as the replay of the same input does.
             let intent = crate::prediction::live_step_intent(intent, grapple_fire, i == 0 && joined);
             let rope_before = slot.player.rope.is_some();
+            let motion = Motion::before(&slot.player);
             slot.player.tick(&intent, &slot.camera, &self.world, &self.registry, self.play_mode);
+            slot.sounds.moved(motion, &slot.player, &intent);
             #[cfg(test)]
             crate::sim_lend::order::mark(crate::sim_lend::order::Mark::Physics);
             if grapple_fire && slot.player.rope.is_some() {
                 slot.grapple_flight = crate::grapple::FLIGHT_TICKS;
             }
             // Trials: the hook took (a missed shot leaves no rope and fires nothing).
-            if crate::scenario::stand_on::hook_took(rope_before, grapple_fire, slot.player.rope.is_some()) {
-                hooks_taken += 1;
-            }
+            let attached = crate::scenario::stand_on::hook_took(rope_before, grapple_fire, slot.player.rope.is_some());
             // A joiner's small corrections glide (the body is already
             // corrected; only the camera eases over) — zero otherwise.
             let glide = if i == 0 { self.own_prediction.visual_offset() } else { glam::Vec3::ZERO };
@@ -8819,6 +8831,10 @@ impl super::GameState {
                 let steering = i == 0 && self.input.action_held(crate::keybindings::Action::FreeLook);
                 let speed = glam::Vec2::new(slot.player.velocity.x, slot.player.velocity.z).length();
                 slot.camera.tick_auto_recenter(steering, speed, tick_dt);
+            }
+            if attached {
+                hooks_taken += 1;
+                self.seat_cue(i, Cue::HOOK);
             }
         }
 
@@ -8850,7 +8866,7 @@ impl super::GameState {
             // A shield that blocked since the last tick clacks (once, however
             // many blocked): a wearing block on a local body.
             if self.players[i].take_shield_clacks() > 0 {
-                self.audio.play_place();
+                self.seat_cue(i, Cue::SHIELD);
             }
             let entry = self.local_swing.entry(i).or_insert(0);
             if main_acts && intent.cursor_captured && *entry == 0 {
@@ -9098,8 +9114,10 @@ impl super::GameState {
                     {
                         self.particles.burst_splash(at, 10, self.tick_counter ^ ((i as u64) << 9));
                     }
+                    if rod_here {
+                        self.seat_cue(i, Cue::new("splash", crate::audio::Sound::Footstep, "Fish bites"));
+                    }
                     if i == 0 {
-                        self.audio.play_place();
                         self.toast = Some((
                             "A bite! Right-click to reel it in.".to_string(),
                             Instant::now() + Duration::from_secs(3),
@@ -9376,6 +9394,14 @@ impl super::GameState {
             // Client sim picks up everything (the wire-eligibility filter is a
             // server-path concern); local inventories were mutated in place.
             let _grants = crate::entity::tick_item_pickups(&mut self.ecs, &mut alive, |_| true);
+            // One pickup per seat for a whole pile, even if a chest broke open.
+            if !_grants.is_empty() {
+                for seat in 0..self.players.len() {
+                    if _grants.iter().any(|(recipient, _)| *recipient == seat) {
+                        self.seat_cue(seat, Cue::COLLECT);
+                    }
+                }
+            }
             // Tier 3 S11 H3b-1 (decision 8) — a Plan picked up (a gift) enters the folio of the seat that
             // picked it up. A joined client's world keeps no tables (S6b).
             #[cfg(not(target_arch = "wasm32"))]
@@ -9457,6 +9483,8 @@ impl super::GameState {
             // we only ever MOVE items (to a grave, to keep-inventory, or, as a
             // last resort, scatter); never destroy or charge.
             if self.players[i].combat.just_died {
+                let running = self.active_trial.is_some() || self.scenario.as_ref().is_some_and(|s| !s.is_ended());
+                self.seat_cue(i, if running { Cue::FALL } else { Cue::HURT });
                 // Tier 3 S8g (S8g-1 diff review, major 4) — a death lets go of a grapple
                 // rope in the tick that kills, however late in it (a landing after the step's
                 // physics), before any frame draws the body.
@@ -10291,6 +10319,7 @@ impl super::GameState {
     }
 
     fn update_and_render_frame(&mut self) {
+        self.update_soundscape();
         #[cfg(target_arch = "wasm32")]
         if self.poll_web_save() {
             return;
@@ -11564,7 +11593,7 @@ impl super::GameState {
                     self.graphics.save();
                     // Volume / mute are world-independent: apply them live in
                     // the lobby too (the rest is pushed on world entry).
-                    self.audio.set_master(self.graphics.master_volume, self.graphics.audio_muted);
+                    self.audio.configure(&self.graphics);
                 }
                 if plan.apply_display {
                     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -13550,6 +13579,7 @@ impl super::GameState {
             // click handler's end-card gate keeps it free while the card holds.
             // Done outside the &mut self.scenario borrow above.
             if end_card_just_appeared {
+                self.trial_cue(Cue::WIN);
                 self.release_cursor();
             }
             // Advance remote-avatar swing windows once per simulation tick (not
@@ -13624,10 +13654,6 @@ impl super::GameState {
         // A Great Work, Gate Arch or Hearth window takes its seat's Back first.
         self.place_windows_back(&mut frame_intents);
         self.pad_view_presses();
-
-        if crate::audio::footstep_due(&mut self.players, &frame_intents, now) {
-            self.audio.play_footstep();
-        }
 
         // The Workshop has one shared mannequin even with several seats.
         let mut workshop_dt = frame_time.controls;
@@ -14426,6 +14452,7 @@ impl super::GameState {
                 && intent.cursor_captured
                 && self.world.workshop.pick_locked_cell(eye.to_array(), dir.to_array()).is_some();
             let should_break = intent.break_block && intent.cursor_captured && !workshop_owns_break;
+            let new_swing = self.players[pidx].sounds.swing_started(should_break);
             // Owner-inbox #1/2/3 — releasing the break button clears the peel
             // latch, so the NEXT press breaks the now-bare block (one strike =
             // one stage). Without this a held click would peel then instantly
@@ -14592,6 +14619,13 @@ impl super::GameState {
                     hit
                 };
 
+                if attacked {
+                    let swing = joined_target.is_some() || villager_grace
+                        || matches!(peek, Some((_, Some(crate::mob::MobType::Blimp))));
+                    self.seat_cue(pidx, if swing { Cue::SWING } else { Cue::HIT });
+                } else if new_swing && self.players[pidx].target_block.is_none() && joined_target.is_none() && peek.is_none() {
+                    self.seat_cue(pidx, Cue::SWING);
+                }
                 if attacked && joined_target.is_none() {
                     let info = self.players[pidx].inventory.use_hotbar_tool(hotbar);
                     self.handle_tool_use(info);
@@ -15372,7 +15406,7 @@ impl super::GameState {
                                     self.rebuild_chunk_at(sx, sy, sz);
                                 }
                                 self.rebuild_chunk_at(pos[0], pos[1], pos[2]);
-                                self.audio.play_break();
+                                self.block_sound(pidx, pos, blk, BlockAction::Break);
 
                                 // A joiner runs no leaf decay of its own: the
                                 // server decays a remote break's canopy, rolls
@@ -15424,6 +15458,11 @@ impl super::GameState {
                                         self.players[pidx].breaking_pos = Some(pos);
                                         self.players[pidx].break_progress = ticks_run;
                                     }
+                                }
+
+                                let progress = self.players[pidx].break_progress;
+                                if progress < break_time && crate::game_sounds::strike_due(progress, ticks_run) {
+                                    self.block_sound(pidx, pos, blk, BlockAction::Strike);
                                 }
 
                                 // C3d run 9 — a Strict client's mined break is
@@ -15839,7 +15878,7 @@ impl super::GameState {
                                             material: gem_material,
                                         });
                                         if self.maybe_claim_genesis_block() {
-                                            self.audio.play_genesis_block();
+                                            self.trial_cue(Cue::new("find", crate::audio::Sound::GenesisBlock, "Genesis Block rings").scaled(0.64, 1.0));
                                             // Moonshot Phase A — the Genesis Block is the
                                             // FOUNDING EVENT of this world's story, not a
                                             // loot pickup. Copy only; trigger/flag/audio/
@@ -15849,7 +15888,7 @@ impl super::GameState {
                                                 Instant::now() + std::time::Duration::from_secs(8),
                                             ));
                                         } else {
-                                            self.audio.play_gem_pickup();
+                                            self.seat_cue(pidx, Cue::new("collect", crate::audio::Sound::GemPickup, "Gem chimes").scaled(0.44, 1.0));
                                             self.toast = Some((
                                                 "+1 Satori".to_string(),
                                                 Instant::now() + std::time::Duration::from_secs(3),
@@ -15883,7 +15922,7 @@ impl super::GameState {
                                         }
                                     };
                                     self.handle_tool_use(info);
-                                    self.audio.play_break();
+                                    self.block_sound(pidx, pos, blk, BlockAction::Break);
                                     self.players[pidx].breaking_pos = None;
                                     self.players[pidx].break_progress = 0;
 
@@ -16665,7 +16704,7 @@ impl super::GameState {
                                     crate::fishing::FishingLine::cast(self.tick_counter, self.tick_counter + wait, Some(target))
                                         .with_rod(hand, hot),
                                 );
-                                self.audio.play_place();
+                                self.seat_cue(pidx, Cue::SPLASH.scaled(0.55, 1.13));
                                 self.players[pidx].place_cooldown = 10;
                                 fished = true;
                                 if pidx == 0 {
@@ -16711,7 +16750,7 @@ impl super::GameState {
                                     crate::entity::spawn_item(&mut self.ecs, at, leftover, (self.tick_counter as u32).wrapping_mul(2_654_435_761));
                                 }
                                 self.handle_tool_use(reeled.wear);
-                                self.audio.play_place();
+                                self.seat_cue(pidx, Cue::COLLECT);
                                 if pidx == 0 {
                                     let msg = if full {
                                         "Caught something — but your bag is full! It dropped at your feet.".to_string()
@@ -17179,6 +17218,7 @@ impl super::GameState {
                             let dir = self.players[pidx].camera.forward();
                             let shot = crate::shot::launch(weapon, eye, dir, crate::shot::max_charge(weapon));
                             crate::shot::spawn(&mut self.ecs, &shot, Some(crate::entity::Shooter::local(pidx)));
+                            self.seat_cue(pidx, Cue::BOW);
                             // Weapon durability + the shot's cadence.
                             let info = self.players[pidx].use_tool_for(hand);
                             self.handle_tool_use(info);
@@ -17495,6 +17535,8 @@ impl super::GameState {
                         };
                         let record = !self.joined();
                         if let Some(rule) = rule {
+                            let closing = crate::block_shape::is_open(self.world.meta_at(pos[0], pos[1], pos[2]));
+                            self.seat_cue(pidx, if closing { Cue::CLOSE } else { Cue::OPEN });
                             for (c, m) in crate::strict_doors::toggle_metas(&self.world, pos, rule) {
                                 self.world.set_meta((c[0], c[1], c[2]), m);
                                 if record {
@@ -17752,6 +17794,7 @@ impl super::GameState {
                             pos_key,
                             self.tick_counter,
                         ) {
+                            self.seat_cue(pidx, Cue::LEVER);
                             if outcome.remesh {
                                 // Re-mesh so the handle shape flips this frame
                                 // (the power scheduler only re-evaluates wiring).
@@ -17857,7 +17900,7 @@ impl super::GameState {
                                     let info = self.players[pidx].use_tool_for(hand);
                                     self.handle_tool_use(info);
                                 }
-                                self.audio.play_place();
+                                self.seat_cue(pidx, Cue::use_block(used.effect));
                                 if pidx == 0
                                     && let Some(msg) = crate::block_use::effect_toast(&used.effect)
                                 {
@@ -17951,13 +17994,12 @@ impl super::GameState {
                             held.as_ref(),
                             &|_| true,
                         ) {
+                            self.seat_cue(pidx, Cue::use_block(used.effect));
                             if used.pay > 0 {
                                 let _ = self.players[pidx].take_one_for(hand);
-                                self.audio.play_place();
                             }
                             for stack in used.gain {
                                 let _ = self.players[pidx].inventory.add_item(stack);
-                                self.audio.play_gem_pickup();
                             }
                         }
                         self.players[pidx].place_cooldown = 8;
@@ -18062,9 +18104,11 @@ impl super::GameState {
                             crate::block_use::UseKind::ItemFrame,
                             held.as_ref(),
                             &|_| true,
-                        ) && used.pay > 0
-                        {
-                            let _ = self.players[pidx].take_one_for(hand);
+                        ) {
+                            if used.pay > 0 {
+                                let _ = self.players[pidx].take_one_for(hand);
+                            }
+                            self.seat_cue(pidx, Cue::use_block(used.effect));
                         }
                         self.rebuild_chunk_at(pos[0], pos[1], pos[2]);
                         self.players[pidx].place_cooldown = 8;
@@ -18598,7 +18642,7 @@ impl super::GameState {
                                         for stack in used.gain {
                                             let _ = self.players[pidx].inventory.add_item(stack);
                                         }
-                                        self.audio.play_place();
+                                        self.seat_cue(pidx, Cue::use_block(used.effect));
                                         self.players[pidx].place_cooldown = crate::player_slot::PLACE_COOLDOWN_TICKS;
                                         if used.effect == crate::block_use::Effect::OnTheFire {
                                             // Immediate feedback so meat-on-fire is
@@ -18663,7 +18707,7 @@ impl super::GameState {
                                 for stack in used.gain {
                                     let _ = self.players[pidx].inventory.add_item(stack);
                                 }
-                                self.audio.play_place();
+                                self.seat_cue(pidx, Cue::use_block(used.effect));
                                 self.players[pidx].place_cooldown = crate::player_slot::PLACE_COOLDOWN_TICKS;
                                 if let Some(msg) = crate::block_use::effect_toast(&used.effect) {
                                     self.toast = Some((msg.to_string(), Instant::now() + Duration::from_secs(2)));
@@ -18813,7 +18857,7 @@ impl super::GameState {
                         self.rebuild_chunk_at(pos[0], pos[1], pos[2]);
                         let info = self.players[pidx].use_tool_for(hand);
                         self.handle_tool_use(info);
-                        self.audio.play_place();
+                        self.seat_cue(pidx, Cue::DIG);
                         self.players[pidx].place_cooldown = 8;
                     } else if crate::tool_uses::seeds_sown(Some(target_blk), self.players[pidx].target_face)
                         && !self.players[pidx].biting()
@@ -18857,7 +18901,7 @@ impl super::GameState {
                                 }
                                 self.push_use_edit(above, stage_0, tag, None, 0);
                                 self.rebuild_chunk_at(above[0], above[1], above[2]);
-                                self.audio.play_place();
+                                self.seat_cue(pidx, Cue::LEAF);
                                 self.players[pidx].place_cooldown = 8;
                                 // UX polish sweep Task 1 — small green poof so
                                 // planting a seed reads as a success beat.
@@ -18913,7 +18957,7 @@ impl super::GameState {
                                 crate::works::garden::grow_crop(&mut self.world, (pos[0], pos[1], pos[2]), next, self.tick_counter);
                                 self.push_use_edit(pos, next, tag, None, 0);
                                 self.rebuild_chunk_at(pos[0], pos[1], pos[2]);
-                                self.audio.play_place();
+                                self.seat_cue(pidx, Cue::LEAF);
                                 self.players[pidx].place_cooldown = 8;
                                 // UX polish sweep Task 1 — a green poof at the
                                 // crop so the accelerator's effect reads.
@@ -18958,7 +19002,7 @@ impl super::GameState {
                             }
                             self.push_use_edit(reed_cell, block::PAPYRUS_STAGE_0, tag, None, 0);
                             self.rebuild_chunk_at(pos[0], pos[1] + 1, pos[2]);
-                            self.audio.play_place();
+                            self.seat_cue(pidx, Cue::LEAF);
                             self.players[pidx].place_cooldown = 8;
                         }
                     } else if self.play_mode.can_edit_world()
@@ -18999,7 +19043,7 @@ impl super::GameState {
                             }
                             self.push_use_edit(pos, block::RUBBER_LOG_TAPPED, tag, Some(rubber), unfit);
                             self.rebuild_chunk_at(pos[0], pos[1], pos[2]);
-                            self.audio.play_place();
+                            self.seat_cue(pidx, Cue::COLLECT);
                             self.players[pidx].place_cooldown = 8;
                             if pidx == 0 {
                                 self.toast = Some((
@@ -19057,7 +19101,7 @@ impl super::GameState {
                                 }
                                 self.push_use_edit([dx, dy, dz], liquid, tag, Some(empty), unfit);
                                 self.rebuild_chunk_at(dx, dy, dz);
-                                self.audio.play_place();
+                                self.seat_cue(pidx, Cue::SPLASH);
                                 // Emptying a bucket is a fluids action too — fire
                                 // UseBucket so the "fill then empty" Plumber trial
                                 // (and any future fluids coverage) counts both ends,
@@ -19089,7 +19133,7 @@ impl super::GameState {
                             self.world.set_block(pos[0], pos[1], pos[2], block::SALT_PATH);
                             self.push_use_edit(pos, block::SALT_PATH, tag, None, 0);
                             self.rebuild_chunk_at(pos[0], pos[1], pos[2]);
-                            self.audio.play_place();
+                            self.seat_cue(pidx, Cue::DIG);
                             self.players[pidx].place_cooldown = 8;
                         }
                     } else if target_blk == block::BED {
@@ -20122,7 +20166,7 @@ impl super::GameState {
                                         self.pending_block_changes.push(broadcast_change(&self.world, hx, hy, hz, block::BED));
                                     }
                                     self.rebuild_chunk_at(place_x, place_y, place_z);
-                                    self.audio.play_place();
+                                    self.block_sound(pidx, [place_x, place_y, place_z], block_to_place, BlockAction::Place);
                                     self.players[pidx].place_cooldown = BLOCK_PLACE_COOLDOWN_TICKS;
 
                                     if block_to_place == block::WATER {
@@ -20225,6 +20269,7 @@ impl super::GameState {
             self.lightning_flash = (self.lightning_flash - dt * 3.5).max(0.0);
             // Living world: the shader clock and birdsong / insects by local level.
             self.bloom_ambient_sound(dt);
+            self.present_seat_sounds();
             let raining = self.present_ambience(dt);
             if self.particles.is_enabled() {
                 // Splash: a player crossing INTO water this frame (edge
@@ -20241,7 +20286,6 @@ impl super::GameState {
                             10,
                             self.tick_counter ^ (pidx as u64) << 17,
                         );
-                        self.audio.play_place();
                     }
                     self.players[pidx].was_in_water = now_in;
                 }
@@ -25167,6 +25211,7 @@ impl super::GameState {
                         });
                     }
                     if crafted {
+                        self.seat_cue(pidx, Cue::CRAFT);
                         // First-craft trigger for the three non-obvious pet-kit
                         // items — cheapest clean single site (a craft always
                         // happens here regardless of which panel/pinned recipe
@@ -27103,11 +27148,7 @@ impl super::GameState {
             UseKind::Hive if out.wear_held => Effect::Sheared,
             UseKind::Hive => Effect::Scooped,
         };
-        match effect {
-            Effect::Collected => self.audio.play_gem_pickup(),
-            Effect::Framed | Effect::Rotated => {}
-            _ => self.audio.play_place(),
-        }
+        self.seat_cue(0, Cue::use_block(effect));
         let msg = match effect {
             Effect::OnTheFire => Some(crate::block_use::on_the_fire_toast(&self.world, cell)),
             ref e => crate::block_use::effect_toast(e),
@@ -27149,7 +27190,7 @@ impl super::GameState {
         }
         line.request = None;
         line.catch_at_tick = now + u64::from(bite_after);
-        self.audio.play_place();
+        self.seat_cue(0, Cue::SPLASH.scaled(0.55, 1.13));
         self.toast = Some(("Line cast. Wait for a bite…".to_string(), Instant::now() + Duration::from_secs(2)));
     }
 
@@ -27227,10 +27268,11 @@ impl super::GameState {
                 crate::joiner_actions::Asked::UseBlock { .. } => self.block_use_feedback(&request, out),
                 crate::joiner_actions::Asked::Light { lighter, .. } => self.light_feedback(lighter, note),
                 crate::joiner_actions::Asked::Cast => self.line_cast(out.seq, out.bite_after),
+                crate::joiner_actions::Asked::Shoot { .. } => self.seat_cue(0, Cue::BOW),
                 crate::joiner_actions::Asked::Reel => {
                     // The catch itself arrives as an `InventoryGrant`.
                     self.fire_challenge(crate::scenario::ChallengeEvent::CatchFish);
-                    self.audio.play_place();
+                    self.seat_cue(0, Cue::COLLECT);
                     self.toast = Some(("You landed a catch!".to_string(), Instant::now() + Duration::from_secs(3)));
                 }
                 // C3c-3b — the sounds single-player's paint and peel make;
@@ -27294,6 +27336,9 @@ impl super::GameState {
         if out.accepted {
             use crate::joiner_actions::Asked;
             use crate::protocol::InteractKind;
+            if request.kind == Asked::Swing {
+                self.seat_cue(0, Cue::HIT);
+            }
             let challenge = match request.kind {
                 Asked::Interact(InteractKind::Shear | InteractKind::Milk) => {
                     Some(crate::scenario::ChallengeEvent::ShearOrMilk)
@@ -27751,7 +27796,7 @@ impl super::GameState {
                 crate::window_events::InboxItem::ShieldWorn { slot, hand, durability, amount, .. } => {
                     let p = &mut self.players[0];
                     crate::shield::wear_blocking(&mut p.inventory, slot as usize, &mut p.offhand, hand, durability, amount);
-                    self.audio.play_place();
+                    self.seat_cue(0, Cue::SHIELD);
                 }
             }
             if let Some(client) = self.remote_client.as_mut() {
@@ -28346,8 +28391,12 @@ impl super::GameState {
             };
             let Some((ride, pos, holds)) = local.or(mirrored) else {
                 self.players[i].ride_watch.clear();
+                self.players[i].sounds.rail_joint(None);
                 continue;
             };
+            if self.players[i].sounds.rail_joint(Some((ride,pos))) {
+                self.seat_cue(i, crate::game_sounds::Cue::new("rail", crate::audio::Sound::Place, "Cart clacks").scaled(0.43,1.0));
+            }
             let layouts = layouts.get_or_insert_with(|| match self.remote_client.as_ref() {
                 Some(client) => client
                     .remote_gates()

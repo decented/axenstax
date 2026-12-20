@@ -106,3 +106,50 @@ fn game_harness_sound_captions_in_silence_and_after_focus_changes() {
     hg.state.present_ambience(0.05);
     assert_eq!(caption(&hg.state), None);
 }
+
+/// Exercise the same renderer, input and menu transitions as a player.
+/// A virtual output can capture this run without access to the microphone.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_audio_world_lobby_and_trials() {
+    use winit::keyboard::KeyCode;
+    isolate_saves();
+    let mut hg=HeadlessGame::boot_into_world("harness-sound-walk");
+    let state=&mut hg.state;
+    state.graphics.audio_quality=1;
+    state.graphics.audio_muted=false;
+    state.graphics.master_volume=0.85;
+    state.graphics.music_volume=1.;
+    state.graphics.ambience_volume=1.;
+    state.graphics.effects_volume=1.;
+    state.audio.configure(&state.graphics);
+    let listen=std::env::var_os("AXENSTAX_LISTEN").is_some();
+    let play=|hg:&mut HeadlessGame,seconds:u64|{
+        let until=Instant::now()+Duration::from_secs(if listen{seconds}else{0});
+        loop{
+            hg.frames(2);
+            if Instant::now()>=until{break}
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    hg.state.input.key_pressed(KeyCode::KeyW);
+    play(&mut hg,6);
+    hg.state.input.key_released(KeyCode::KeyW);
+    assert!(matches!(hg.state.audio.test_theme(),Some("woodland"|"cave_music")));
+    hg.state.weather_rain_until=hg.state.tick_counter+360;
+    play(&mut hg,3);
+    for quality in [0,2,1]{
+        hg.state.graphics.audio_quality=quality;
+        hg.state.audio.configure(&hg.state.graphics);
+        hg.frames(2);
+    }
+    assert!(hg.state.leave_world(crate::world_exit::SaveChoice::Save,crate::world_exit::ExitTo::Lobby));
+    play(&mut hg,6);
+    assert_eq!(hg.state.audio.test_theme(),Some("lobby"));
+    super::trials_island::play_from_lobby(&mut hg,crate::scenario::trials_island_def());
+    play(&mut hg,6);
+    assert_eq!(hg.state.audio.test_theme(),Some("trials"));
+    hg.state.graphics.audio_muted=true;
+    hg.state.audio.configure(&hg.state.graphics);
+    assert!(!hg.state.audio.ambience_enabled());
+}

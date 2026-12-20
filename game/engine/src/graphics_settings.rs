@@ -195,6 +195,10 @@ pub const CHAT_TEXT_SCALE_STEP: f32 = 0.25;
 pub const MASTER_VOLUME_MIN: f32 = 0.0;
 pub const MASTER_VOLUME_MAX: f32 = 1.0;
 pub const DEFAULT_MASTER_VOLUME: f32 = 1.0;
+/// Each audio channel has its own gain on top of master volume and mute.
+pub const DEFAULT_CHANNEL_VOLUME: f32 = 1.0;
+/// Audio quality is independent of the graphics preset.
+pub const DEFAULT_AUDIO_QUALITY: u8 = 1;
 /// Thunder slider range. It multiplies with the master volume and mute (and the
 /// distance fall-off), and is squared like the master slider
 /// (`audio::effective_gain`). `1.0` = the new, softer thunder as authored.
@@ -546,13 +550,20 @@ pub struct GraphicsSettings {
     /// familiar `protocol::SERVER_PORT`.
     #[serde(default = "default_online_port")]
     pub online_port: u16,
-    /// Master volume for every sound effect, `MASTER_VOLUME_MIN..=MASTER_VOLUME_MAX`.
+    /// Master volume for all audio, `MASTER_VOLUME_MIN..=MASTER_VOLUME_MAX`.
     /// Per-device (native `settings.json`, web localStorage) and applied on
     /// BOTH targets via `AudioEngine::set_master`. Personal pref, excluded from
     /// preset detection. Clamped on load.
     pub master_volume: f32,
     /// Mute switch — silences all sound without losing the volume setting.
     pub audio_muted: bool,
+    /// Music, effects and ambience gains, each in the same range as the master.
+    /// Older settings files get the default gain on each channel.
+    pub music_volume: f32,
+    pub effects_volume: f32,
+    pub ambience_volume: f32,
+    /// 0 = Lightweight, 1 = Standard, 2 = Ultra. Personal audio preference.
+    pub audio_quality: u8,
     /// Thunder volume, `THUNDER_VOLUME_MIN..=THUNDER_VOLUME_MAX` (Settings,
     /// Sound). Multiplies with `master_volume` and `audio_muted`; changes only
     /// thunder. A settings file written before this existed loads 100% through
@@ -786,6 +797,10 @@ impl GraphicsSettings {
             online_port: DEFAULT_ONLINE_PORT,
             master_volume: DEFAULT_MASTER_VOLUME,
             audio_muted: false,
+            music_volume: DEFAULT_CHANNEL_VOLUME,
+            effects_volume: DEFAULT_CHANNEL_VOLUME,
+            ambience_volume: DEFAULT_CHANNEL_VOLUME,
+            audio_quality: DEFAULT_AUDIO_QUALITY,
             thunder_volume: DEFAULT_THUNDER_VOLUME,
             controls_card_seen: false,
             grownup_panel: false,
@@ -899,6 +914,15 @@ impl GraphicsSettings {
         self.minimap_zoom = self.minimap_zoom.clamp(MINIMAP_ZOOM_MIN, MINIMAP_ZOOM_MAX);
         // Master volume — a hand-edited file can't amplify or go negative.
         self.master_volume = self.master_volume.clamp(MASTER_VOLUME_MIN, MASTER_VOLUME_MAX);
+        for gain in [&mut self.music_volume, &mut self.effects_volume, &mut self.ambience_volume] {
+            if !gain.is_finite() {
+                *gain = DEFAULT_CHANNEL_VOLUME;
+            }
+            *gain = gain.clamp(MASTER_VOLUME_MIN, MASTER_VOLUME_MAX);
+        }
+        if self.audio_quality > 2 {
+            self.audio_quality = DEFAULT_AUDIO_QUALITY;
+        }
         if !self.thunder_volume.is_finite() {
             self.thunder_volume = DEFAULT_THUNDER_VOLUME;
         }
@@ -1524,6 +1548,60 @@ mod tests {
         assert_eq!(back.master_volume, 0.4);
         assert!(back.audio_muted);
         assert!(back.controls_card_seen);
+    }
+
+    #[test]
+    fn new_audio_channels_and_quality_default_for_legacy_settings() {
+        let old = load_json(r#"{ "master_volume": 0.4, "audio_muted": true, "thunder_volume": 0.2 }"#);
+        assert_eq!(old.master_volume, 0.4);
+        assert!(old.audio_muted);
+        assert_eq!(old.thunder_volume, 0.2);
+        for settings in std::iter::once(old).chain(GraphicsPreset::ALL.map(GraphicsSettings::from_preset)) {
+            assert_eq!(settings.music_volume, DEFAULT_CHANNEL_VOLUME);
+            assert_eq!(settings.effects_volume, DEFAULT_CHANNEL_VOLUME);
+            assert_eq!(settings.ambience_volume, DEFAULT_CHANNEL_VOLUME);
+            assert_eq!(settings.audio_quality, DEFAULT_AUDIO_QUALITY);
+        }
+    }
+
+    #[test]
+    fn audio_mix_and_quality_survive_presets_and_persistence() {
+        for quality in 0..=2 {
+            let mut settings = GraphicsSettings {
+                audio_quality: quality,
+                music_volume: 0.2,
+                effects_volume: 0.5,
+                ambience_volume: 0.75,
+                ..Default::default()
+            };
+            assert_eq!(settings.preset(), GraphicsPreset::High);
+            settings.apply_preset(GraphicsPreset::Potato);
+            let restored = load_json(&serde_json::to_string(&settings).unwrap());
+            assert_eq!(restored.preset(), GraphicsPreset::Potato);
+            assert_eq!(restored.audio_quality, quality);
+            assert_eq!(restored.music_volume, 0.2);
+            assert_eq!(restored.effects_volume, 0.5);
+            assert_eq!(restored.ambience_volume, 0.75);
+        }
+    }
+
+    #[test]
+    fn invalid_audio_gains_and_quality_are_repaired() {
+        let settings = load_json(r#"{ "music_volume": -0.2, "effects_volume": 3.5, "ambience_volume": 1.5, "audio_quality": 7 }"#);
+        assert_eq!(settings.music_volume, MASTER_VOLUME_MIN);
+        assert_eq!(settings.effects_volume, MASTER_VOLUME_MAX);
+        assert_eq!(settings.ambience_volume, MASTER_VOLUME_MAX);
+        assert_eq!(settings.audio_quality, DEFAULT_AUDIO_QUALITY);
+        let mut settings = GraphicsSettings {
+            music_volume: f32::NAN,
+            effects_volume: f32::INFINITY,
+            ambience_volume: f32::NEG_INFINITY,
+            ..Default::default()
+        };
+        settings.clamp();
+        assert_eq!(settings.music_volume, DEFAULT_CHANNEL_VOLUME);
+        assert_eq!(settings.effects_volume, DEFAULT_CHANNEL_VOLUME);
+        assert_eq!(settings.ambience_volume, DEFAULT_CHANNEL_VOLUME);
     }
 
     /// Living world S5 (D16) — the grown-up panel switch is off by default, an

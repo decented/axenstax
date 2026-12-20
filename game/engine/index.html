@@ -41,6 +41,10 @@
             z-index: 100;
         }
         #loading > * { flex-shrink: 0; }
+        #ls-credits {
+            position: absolute; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left));
+            padding: 6px; color: #E6E0D1; font-size: .84rem; text-underline-offset: .2em;
+        }
         #loading.hidden { display: none; }
         #loading #status { color: rgba(230, 224, 209, .6); font-size: 0.95rem; margin-top: 0.9rem; }
 
@@ -199,9 +203,14 @@
          static fetch. Provides window.axenstax_{list_texture_packs,fetch_pack_file},
          called by the engine's texture_packs_web.rs. -->
     <script src="/static/texturepacks.js"></script>
+    <!-- Only the bridge ships in the offline shell. The optional sound
+         packs have their own, player-controlled offline storage. -->
+    <script src="/static/audio-pack.js"></script>
+    <script src="/static/audio-mixer.js"></script>
 </head>
 <body>
     <div id="loading">
+        <a id="ls-credits" href="/static/audio/v1/credits.txt" target="_blank" rel="noopener">Audio credits</a>
         <div id="ls-hero" aria-hidden="true">
             <svg id="ls-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 440" role="img" aria-hidden="true" focusable="false"><polygon points="68,370 178,172 228,243 307,74 508,370" fill="#1F3F2E"/><polygon points="307,74 328,188 308,204 386,370 508,370" fill="#2E6B43"/><polygon points="178,172 131,257 157,245 174,260 180,234 212,258 228,243" fill="#E6E0D1"/><polygon points="307,74 247,203 279,185 307,207 309,174 352,211" fill="#E6E0D1"/><rect x="371" y="309" width="44" height="64" fill="#0D1B1E"/><path d="M365 375V303H421V375H409V317H377V375Z" fill="#7A6E59" /><rect x="388" y="329" width="10" height="23" fill="#F4C16F"/><path d="M294 215C373 246 241 255 220 278C184 304 341 308 339 350C338 374 300 398 278 414H182C236 390 304 372 287 352C270 331 158 335 160 297C162 260 340 250 294 215Z" fill="#D27B3E" /></svg>
         </div>

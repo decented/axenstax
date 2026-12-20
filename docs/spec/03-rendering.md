@@ -3960,7 +3960,9 @@ mouse-look `0.003` is replaced by `graphics.mouse_sensitivity`. Render scale
 
 **Comfort controls.** Settings starts with Reduce motion, Sound captions and Large guide text.
 Touch devices also have Left-handed controls. Trial Pause appends Settings
-after Performance and offers only these controls. Back or Escape returns to
+after Performance. It also offers the Sound sliders, mute and quality
+selector described in Spec 05 §11.4. The full web settings panel includes
+the optional offline audio download. Back or Escape returns to
 the same Pause. A change applies on the next draw. Presets, the governor
 and loading another world leave these per-device preferences alone. Each
 defaults to off on a new device or a file missing the key. The settings

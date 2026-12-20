@@ -19,6 +19,7 @@ const RUMBLE: Duration = Duration::from_secs(2);
 struct Seat {
     rain: Option<(Sound, Instant)>,
     wheel: Option<Instant>,
+    event: Option<(&'static str, bool, Instant)>,
 }
 
 impl Seat {
@@ -60,6 +61,19 @@ impl Captions {
         self.thunder_until = None;
     }
 
+    /// A single slot, never a backlog. Damage and Trial cues outlast ordinary
+    /// actions. A repeated impact does not keep extending the same line.
+    pub(crate) fn event(&mut self, seat: usize, words: &'static str, important: bool, now: Instant) {
+        if self.seats.len() <= seat {
+            self.seats.resize(seat + 1, Seat::default());
+        }
+        let event = &mut self.seats[seat].event;
+        if event.is_some_and(|(old, priority, until)| now < until && (old == words || (priority && !important))) {
+            return;
+        }
+        *event = Some((words, important, now + Duration::from_millis(if important { 1900 } else { 1150 })));
+    }
+
     /// The same delayed mono rumble reaches every local player. No
     /// distance or bearing is inferred for a second player.
     pub(crate) fn thunder(&mut self, now: Instant) {
@@ -84,7 +98,11 @@ impl Captions {
         if self.thunder_until.is_some_and(|until| now < until) {
             return Some("Thunder rolls");
         }
-        listener.line(now, effect, touch_input::is_touch_device())
+        let event = listener.event.filter(|&(_, _, until)| now < until);
+        if let Some((words, true, _)) = event {
+            return Some(words);
+        }
+        listener.line(now, effect, touch_input::is_touch_device()).or_else(|| event.map(|(words, _, _)| words))
     }
 }
 

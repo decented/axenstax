@@ -84,7 +84,7 @@ impl crate::GameState {
         };
         let seed = crate::postcard::now_ms();
         self.particles.burst_confetti(at, 70, seed);
-        self.audio.play_gem_pickup();
+        // The finish edge already played the Trial chime, with or without a postcard.
         self.postcard = PostcardFlow::Moment { token, at: Instant::now() + MOMENT, aim };
     }
 

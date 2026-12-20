@@ -5147,6 +5147,79 @@ pub(crate) fn dialog_scroll_cap(available: f32, floor: f32) -> f32 {
     (available - 8.0).max(floor)
 }
 
+fn draw_sound_settings(
+    ui: &mut egui::Ui,
+    gfx: &mut crate::graphics_settings::GraphicsSettings,
+    text_scale: f32,
+    touch_controls: bool,
+) -> bool {
+    let mut changed = false;
+    ui.scope(|ui| {
+        if touch_controls {
+            ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.max(44.0);
+        }
+        ui.label(egui::RichText::new("Sound").size(14.0 * text_scale).color(TITLE_COLOR));
+        ui.add_space(4.0);
+        // Display each channel as a percentage. All gains are applied on top
+        // of master volume and mute, so muting need not reset the mix.
+        for (label, gain) in [
+            ("Master volume", &mut gfx.master_volume),
+            ("Music", &mut gfx.music_volume),
+            ("Sound effects", &mut gfx.effects_volume),
+            ("Ambience", &mut gfx.ambience_volume),
+            ("Thunder", &mut gfx.thunder_volume),
+        ] {
+            let mut percent = *gain * 100.0;
+            if touch_slider(ui, &mut percent, |v| {
+                egui::Slider::new(v, 0.0..=100.0)
+                    .fixed_decimals(0)
+                    .suffix("%")
+                    .text(label)
+            }) {
+                *gain = percent / 100.0;
+                changed = true;
+            }
+        }
+        changed |= ui.checkbox(&mut gfx.audio_muted, "Mute all sound").changed();
+        ui.label("Audio quality");
+        ui.horizontal_wrapped(|ui| {
+            for (quality, label) in [(0, "Lightweight"), (1, "Standard"), (2, "Ultra")] {
+                changed |= ui.radio_value(&mut gfx.audio_quality, quality, label).changed();
+            }
+        });
+        ui.add(egui::Label::new(
+            "Lightweight uses local synthesised sounds only. Standard adds compressed recordings. Ultra uses higher fidelity recordings and more memory.",
+        ).wrap());
+        ui.collapsing("Audio credits", |ui| {
+            ui.add(egui::Label::new(include_str!("../../../tools/sites/game/static/audio/v1/credits.txt")).wrap());
+        });
+    });
+    changed
+}
+
+#[cfg(target_arch = "wasm32")]
+fn draw_offline_audio(ui: &mut egui::Ui, touch_controls: bool) {
+    ui.add_space(8.0);
+    ui.strong("Offline audio");
+    ui.add(egui::Label::new(crate::audio::offline_status()).wrap());
+    ui.horizontal_wrapped(|ui| {
+        for (label, action) in [
+            ("Download all", "download"),
+            ("Cancel", "cancel"),
+            ("Retry", "retry"),
+            ("Clear", "clear"),
+        ] {
+            let mut button = egui::Button::new(label);
+            if touch_controls {
+                button = button.min_size(egui::vec2(0.0, 44.0));
+            }
+            if ui.add(button).clicked() {
+                crate::audio::offline_action(action);
+            }
+        }
+    });
+}
+
 /// Draw Settings, limited to comfort controls in a Trial. Mutates `gfx` in place and returns
 /// `Changed` when any dial/preset moved (caller applies live + persists), or
 /// `Back` when the player closes it. Pure egui, mirrors `draw_skin_panel`.
@@ -5163,7 +5236,7 @@ pub fn draw_settings_panel(
         FREELOOK_SENS_MIN, RENDER_DISTANCE_MAX, RENDER_DISTANCE_MIN, RENDER_SCALE_MAX,
         RENDER_SCALE_MIN, SENSITIVITY_MAX, SENSITIVITY_MIN, TP_DISTANCE_MAX, TP_DISTANCE_MIN,
         ZOOM_FOV_MAX, ZOOM_FOV_MIN, BRIGHTNESS_MAX, BRIGHTNESS_MIN, MINIMAP_ZOOM_MAX,
-        MINIMAP_ZOOM_MIN, MASTER_VOLUME_MAX, MASTER_VOLUME_MIN, THUNDER_VOLUME_MAX, THUNDER_VOLUME_MIN, CHAT_TEXT_SCALE_MAX,
+        MINIMAP_ZOOM_MIN, CHAT_TEXT_SCALE_MAX,
         CHAT_TEXT_SCALE_MIN, CHAT_TEXT_SCALE_STEP,
     };
     // The grown-ups page takes the panel's place while it is open (Tier 3 S10a G4a).
@@ -5277,6 +5350,8 @@ pub fn draw_settings_panel(
             // A Trial has the same comfort controls but no route into the
             // rest of Settings (including the machine's admin page).
             if trial {
+                section_break(ui);
+                changed |= draw_sound_settings(ui, gfx, ts, touch_controls);
                 ui.add_space(6.0);
                 ui.add(egui::Label::new("More settings are on the home screen.").wrap());
                 return;
@@ -5630,39 +5705,11 @@ pub fn draw_settings_panel(
                     .color(egui::Color32::from_rgb(196, 196, 212)),
             );
 
-            // Sound — master volume + mute. Persisted per-device on both targets
-            // and applied live (`AudioEngine::set_master`). The slider is shown
-            // as a percentage; the audio engine squares it for a usable curve.
+            // Sound — the mix, mute and quality apply live and persist per device.
             section_break(ui);
-            ui.label(
-                egui::RichText::new("Sound")
-                    .size(14.0 * ts)
-                    .color(TITLE_COLOR),
-            );
-            ui.add_space(4.0);
-            let mut volume_pct = gfx.master_volume * 100.0;
-            if touch_slider(ui, &mut volume_pct, |v| egui::Slider::new(v, 0.0..=100.0).fixed_decimals(0)
-                        .suffix("%")
-                        .text("Volume"))
-            {
-                gfx.master_volume = (volume_pct / 100.0)
-                    .clamp(MASTER_VOLUME_MIN, MASTER_VOLUME_MAX);
-                changed = true;
-            }
-            if ui.checkbox(&mut gfx.audio_muted, "Mute all sound").changed() {
-                changed = true;
-            }
-            // Thunder only: on top of Volume and Mute. Read when each rumble
-            // plays, so it applies live with no engine call.
-            let mut thunder_pct = gfx.thunder_volume * 100.0;
-            if touch_slider(ui, &mut thunder_pct, |v| egui::Slider::new(v, 0.0..=100.0).fixed_decimals(0)
-                        .suffix("%")
-                        .text("Thunder"))
-            {
-                gfx.thunder_volume = (thunder_pct / 100.0)
-                    .clamp(THUNDER_VOLUME_MIN, THUNDER_VOLUME_MAX);
-                changed = true;
-            }
+            changed |= draw_sound_settings(ui, gfx, ts, touch_controls);
+            #[cfg(target_arch = "wasm32")]
+            draw_offline_audio(ui, touch_controls);
 
             // Phase 6 — third-person camera section. Defaults preserve the
             // approved feel; these are the live dials the playtest tunes.

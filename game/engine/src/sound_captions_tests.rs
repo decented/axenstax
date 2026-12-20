@@ -241,3 +241,16 @@ fn split_screen_captions_stay_in_their_own_view_and_yield_to_a_crowded_clock() {
         words_fit(&out, rect, line);
     }
 }
+
+#[test]
+fn action_captions_are_local_and_damage_takes_precedence_without_a_backlog() {
+    let mut captions = Captions::default();
+    let now = Instant::now();
+    captions.event(1, "Steps on wood", false, now);
+    assert_eq!(captions.line(0, now, Effect::Drops), None);
+    assert_eq!(captions.line(1, now, Effect::Drops), Some("Steps on wood"));
+    captions.event(1, "You take damage", true, now);
+    captions.event(1, "Soft footsteps", false, now);
+    assert_eq!(captions.line(1, now, Effect::Drops), Some("You take damage"));
+    assert_eq!(captions.line(1, now + ONSET, Effect::Drops), None);
+}

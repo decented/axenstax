@@ -32,7 +32,7 @@ pub struct PlayerSlot {
     /// Player physics (position, velocity, on_ground, flying).
     pub player: Player,
     /// Local cadence follows this seat through a change of screen order.
-    pub(crate) last_footstep: Option<web_time::Instant>,
+    pub(crate) sounds: crate::game_sounds::SeatSounds,
     /// Camera for this player's viewport.
     pub camera: Camera,
     /// Input state (keyboard/mouse or gamepad). Vestigial — never written; all
@@ -479,6 +479,7 @@ impl PlayerSlot {
     /// Start the player at `pos`, at rest, and make it the respawn point: what a
     /// new world does with the spawn the search chose.
     pub fn start_at(&mut self, pos: Vec3) {
+        self.sounds = Default::default();
         self.player.pos = pos;
         self.player.velocity = Vec3::ZERO;
         self.player.reset_fall();
@@ -657,7 +658,7 @@ impl PlayerSlot {
     pub fn new(index: usize, spawn: Vec3, aspect: f32) -> Self {
         Self {
             player: Player::new(spawn),
-            last_footstep: None,
+            sounds: Default::default(),
             camera: Camera::new(spawn, aspect),
             input: InputState::new(),
             inventory: Inventory::new_client(),

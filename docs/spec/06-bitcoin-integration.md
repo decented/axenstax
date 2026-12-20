@@ -194,7 +194,7 @@ The principle was implicit in the original March 2025 brainstorm ("payments batc
 
 ### 2.1 Core Principle
 
-> **AS BUILT (verified 2026-11-08).** Only the gem-vein path hashes. A strike hashes only when `break_drops::satori_drop` runs on a pure-deepslate block, below the depth gate, with a Diamond or better pickaxe, on a block no player placed (`break_drops::satori_drop`, called from `break_drops::break_yield`). Then `proof_of_play::block_is_vein_member` and `proof_of_play::proof_hash` (the HMAC-SHA-256) decide the Satori. Strikes on grass, dirt and plain stone run no hash, and plain-stone rare drops are seeded by tick and cell (`break_drops::drop_seed`), not by this hash. There is no per-strike hash in the HUD (no HUD or UI code reads a proof hash). The only player-facing trace is the Genesis Block sound on a world's first Satori (`maybe_claim_genesis_block` and `audio.play_genesis_block` in `game_loop.rs`). Layers 1 and 3 below are design, not build. The text that follows is the design as first written.
+> **AS BUILT (verified 2026-11-08).** Only the gem-vein path hashes. A strike hashes only when `break_drops::satori_drop` runs on a pure-deepslate block, below the depth gate, with a Diamond or better pickaxe, on a block no player placed (`break_drops::satori_drop`, called from `break_drops::break_yield`). Then `proof_of_play::block_is_vein_member` and `proof_of_play::proof_hash` (the HMAC-SHA-256) decide the Satori. Strikes on grass, dirt and plain stone run no hash, and plain-stone rare drops are seeded by tick and cell (`break_drops::drop_seed`), not by this hash. There is no per-strike hash in the HUD (no HUD or UI code reads a proof hash). The only player-facing trace is the Genesis Block sound on a world's first Satori (`maybe_claim_genesis_block` and the `find` cue in `game_loop.rs`). Layers 1 and 3 below are design, not build. The text that follows is the design as first written.
 
 Every pickaxe strike — on any block, including grass and dirt — runs an HMAC-SHA-256 over the block coordinates and server-held secrets. **One hash, three layers stacked on it:**
 
@@ -461,7 +461,7 @@ Two distinct celebration tiers fire when a gem drops, keyed on whether this is t
 
 - `WorldMeta.genesis_block_found: bool` field added (defaults false; persists in `world_meta.json` with `#[serde(default)]`).
 - World forking (`save::fork_world`) starts the fork with `genesis_block_found: false` — the fork is a new world, the source's claim doesn't transfer.
-- `audio.rs` ships `play_gem_pickup()` (routine chime) + `play_genesis_block()` (fanfare arpeggio). Procedural synthesis matches the rest of the audio engine.
+- The routine `collect` chime and the first discovery’s `find` fanfare are distinct. The synthesis fallback retains a single chime and an arpeggio respectively (Spec 05 §11.3).
 - `game_loop.rs` strike-time wiring uses `GameState::maybe_claim_genesis_block` to atomically claim the world's Genesis Block; the helper returns true exactly once per world. On claim, the flag is written through to `WorldMeta`.
 - HUD toasts use the existing `self.toast` slot; particle effects deferred to a polish wave with the tester's UX input.
 

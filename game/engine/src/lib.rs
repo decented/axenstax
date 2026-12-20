@@ -137,6 +137,7 @@ mod dispenser;
 mod particles;
 mod rain;
 mod sound_captions;
+mod game_sounds;
 mod postcard;
 mod postcard_flow;
 mod fluids;
@@ -2558,7 +2559,7 @@ impl GameState {
         }
         // Persisted master volume + mute (per-device, native and web).
         {
-            audio.set_master(graphics.master_volume, graphics.audio_muted);
+            audio.configure(&graphics);
             // B2a — every JoinRequest announces this machine's render distance.
             crate::remote_client::set_join_render_distance(graphics.render_distance);
         }
@@ -3360,6 +3361,7 @@ impl ApplicationHandler for App {
         log::info!("Android: suspended — dropping the wgpu surface");
         if let Some(state) = self.state.as_mut() {
             state.release_unfocused_inputs();
+            state.audio.suspend_pack(true);
             state.silence_ambience();
             state.renderer.surface = None;
         }
@@ -3601,6 +3603,7 @@ impl ApplicationHandler for App {
 
             WindowEvent::Focused(focused) => {
                 if !focused {
+                    state.audio.suspend_pack(true);
                     state.silence_ambience();
                     // Focus lost (alt-tab / switching windows or tabs). The OS/browser
                     // silently drops the pointer grab and stops sending key-up events, so:

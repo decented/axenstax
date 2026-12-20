@@ -1,6 +1,7 @@
 //! Local policy and presentation consumers for the shared machine facts.
 use crate::{
     GameState,
+    game_sounds::Cue,
     sim_lend::SimSystem,
     sim_machines::{LocalMachineState, MachineBatch, MachineFact, MachineRules},
 };
@@ -185,11 +186,10 @@ impl GameState {
             self.fire_challenge(ev);
         }
         for ejection in batch.ejections {
-            match ejection.effect {
-                crate::dispenser::EjectEffect::Poured { .. }
-                | crate::dispenser::EjectEffect::Ignited { .. } => self.audio.play_place(),
+            let sound = match ejection.effect {
+                crate::dispenser::EjectEffect::Poured { .. } => Cue::SPLASH,
+                crate::dispenser::EjectEffect::Shot => Cue::BOW,
                 crate::dispenser::EjectEffect::Bonemealed { cell, seed } => {
-                    self.audio.play_place();
                     self.particles.poof_green(
                         glam::Vec3::new(
                             cell.0 as f32 + 0.5,
@@ -199,16 +199,17 @@ impl GameState {
                         4,
                         seed,
                     );
+                    Cue::LEAF
                 }
-                _ => {}
-            }
+                _ => Cue::new("lever", crate::audio::Sound::Place, "Machine clicks"),
+            };
+            self.nearby_cue(ejection.spawn, sound);
             self.particles.puff(
                 ejection.spawn,
                 ejection.dir,
                 4,
                 self.tick_counter ^ ((ejection.pos.0 as u64) << 16) ^ ejection.pos.2 as u64,
             );
-            self.audio.play_place();
         }
         for (x, y, z) in batch.saplings {
             self.particles.poof_green(
@@ -245,12 +246,11 @@ impl GameState {
             .burst_chips(centre, [0.95, 0.55, 0.15], 12, seed ^ 0xFEED);
         self.particles.burst_smoke(centre, 8, seed ^ 0x51);
         self.particles.burst_embers(centre, 10, seed ^ 0xE0);
-        self.audio.play_explosion();
+        self.nearby_cue(centre, Cue::BLAST);
     }
     fn machine_furnace_completed(&mut self, pos: crate::sim_machines::Cell) {
-        // Audio cue on recipe completion. Tied into the
-        // campfire's existing play_place hook for consistency.
-        self.audio.play_place();
+        let centre = glam::Vec3::new(pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+        self.nearby_cue(centre, Cue::new("craft", crate::audio::Sound::Place, "Furnace ready"));
 
         // Spec 20 Phase 10 — Proof-of-Play sats trickle.
         // Find the closest player within

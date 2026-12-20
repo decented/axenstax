@@ -1,26 +1,21 @@
-//! Audio engine — procedural sound effects for block interaction and movement.
-//!
-//! Twelve synthesised one-shots and three ambient loops. The one-shots are block break,
-//! block place, footstep, explosion, thunder, gem pickup, Genesis Block
-//! fanfare, a bite of food and the living world's ambience (three birdsong chirps, a cricket
-//! trill). Each is a short recipe of tone / noise layers ([`layers`]) rendered
-//! to mono PCM by the pure [`render_mix`] — the SAME samples on every target.
-//!
-//! - **Native** (incl. Android): rodio `play_raw` of the rendered buffer.
-//! - **WASM**: Web Audio. The rendered PCM is copied into an `AudioBuffer`
-//!   (cached per sound) and played through a master `GainNode`. Nothing is
-//!   fetched and nothing is `include_bytes!`'d, so the bundle-size gate is
-//!   untouched (code only). The `AudioContext` starts suspended under every
-//!   browser's autoplay policy; [`AudioEngine::new`] registers a capture-phase
-//!   `pointerdown` / `keydown` / `touchend` / `click` listener on `window` that
-//!   calls `resume()`, and sounds requested before the context is running are
-//!   dropped (never queued — a queue would burst out on unlock).
-//!
-//! Master volume + mute live in `GraphicsSettings` (per-device, persisted on
-//! both targets) and reach the engine through [`AudioEngine::set_master`]
-//! (world entry, the settings panel, the lobby settings panel).
-//!
-//! Spec 05 §11. Footsteps every 0.45 s walking, 0.35 s sprinting.
+//! Device audio. Recorded cues have synchronous procedural fallbacks.
+//! Native builds carry local Vorbis packs. Browsers load same-origin
+//! recordings separately, after user interaction. See Spec 05.
+
+#[cfg(not(target_arch = "wasm32"))]
+mod catalogue;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_pack;
+#[cfg(target_arch = "wasm32")]
+mod web_pack;
+mod mix;
+#[cfg(not(target_arch = "wasm32"))]
+use mix::Mix;
+pub(crate) use mix::ui_cue;
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn offline_status() -> String { web_pack::offline_status() }
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn offline_action(action: &str) { web_pack::offline_action(action); }
 
 mod ambience;
 pub(crate) mod wheel;
@@ -306,44 +301,20 @@ pub(crate) fn effective_gain(volume: f32, muted: bool) -> f32 {
     v * v
 }
 
-/// The step sound is one mono sample. Mix coincident footsteps once per
-/// frame, but advance every due seat so a walker cannot silence a runner.
-pub(crate) fn footstep_due(
-    seats: &mut [crate::player_slot::PlayerSlot],
-    inputs: &[crate::player_intent::PlayerIntent],
-    now: web_time::Instant,
-) -> bool {
-    let mut due = false;
-    for (seat, input) in seats.iter_mut().zip(inputs) {
-        let player = &seat.player;
-        if seat.combat.dead || seat.seated() || !player.on_ground || player.flying || player.in_water
-            || player.velocity.x.hypot(player.velocity.z) <= 0.01
-        {
-            continue;
-        }
-        let sprinting = input.sprint && seat.shield_ticks == 0 && !seat.sighting;
-        let interval = web_time::Duration::from_millis(if sprinting { 350 } else { 450 });
-        if seat.last_footstep.is_none_or(|t| now.saturating_duration_since(t) >= interval) {
-            seat.last_footstep = Some(now);
-            due = true;
-        }
-    }
-    due
-}
-
 // ─── Native audio (rodio) ────────────────────────────────────────────────────
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::{effective_gain, render_mix, Sound, SAMPLE_RATE};
-    use rodio::Source;
 
     pub struct AudioEngine {
         _stream: Option<rodio::OutputStream>,
-        stream_handle: Option<rodio::OutputStreamHandle>,
+        pub(super) pack: std::cell::RefCell<super::native_pack::Pack>,
+        pub(super) stream_handle: Option<rodio::OutputStreamHandle>,
         ambience: super::ambience::Player,
         ambient_levels: [f32; 3],
         /// Linear gain from the master volume / mute setting.
-        gain: f32,
+        pub(super) gain: f32,
+        pub(super) scene: super::mix::Scene,
     }
 
     impl AudioEngine {
@@ -359,7 +330,7 @@ mod native {
         }
 
         pub fn new_silent() -> Self {
-            Self { _stream: None, stream_handle: None, gain: 1.0, ambience: Default::default(), ambient_levels: [0.0; 3] }
+            Self { scene: Default::default(), pack: Default::default(), _stream: None, stream_handle: None, gain: 1.0, ambience: Default::default(), ambient_levels: [0.0; 3] }
         }
 
         /// Apply the persisted master volume (`0..=1`) and mute switch.
@@ -374,44 +345,45 @@ mod native {
 
         pub(crate) fn set_ambience(&mut self, levels: [f32; 3]) {
             self.ambient_levels = levels;
-            self.ambience.set(self.stream_handle.as_ref(), levels.map(|g| g * self.gain));
+            let mut levels = levels;
+            if self.bed("rain", levels[0] * 0.32) { levels[0] = 0.0; }
+            self.ambience.set(self.stream_handle.as_ref(), levels.map(|g| g * self.gain * self.scene.mix.ambience));
         }
 
-        pub fn play_break(&self) { self.play(Sound::Break); }
-        pub fn play_place(&self) { self.play(Sound::Place); }
-        /// Spec 49 (Explosives) — the Blasting Keg "boom".
-        pub fn play_explosion(&self) { self.play(Sound::Explosion); }
+        pub fn play_break(&self) { self.cue("break", Sound::Break, 0.58, 0., 1.); }
+        pub fn play_place(&self) { self.cue("place", Sound::Place, 0.55, 0., 1.); }
         /// Thunder — fired by a lightning strike during a thunderstorm.
         /// `gain` is the per-strike factor (distance fall-off times the
         /// Thunder slider, `thunder.rs`); it multiplies the master volume.
         pub fn play_thunder(&self, gain: f32) { self.play_scaled(Sound::Thunder, gain); }
         /// Routine Satori pickup — small bright chime.
-        pub fn play_gem_pickup(&self) { self.play(Sound::GemPickup); }
-        /// Genesis Block fanfare — the *first* Satori found in this world.
-        pub fn play_genesis_block(&self) { self.play(Sound::GenesisBlock); }
+        pub fn play_gem_pickup(&self) { self.cue("collect", Sound::GemPickup, 0.44, 0., 1.); }
         /// Living-world ambience: a bird (one of three chirps, by `seed`).
-        pub fn play_birdsong(&self, seed: u64) { self.play(Sound::birdsong_variant(seed)); }
+        pub fn play_birdsong(&self, seed: u64) {
+            let pan = ((seed >> 8) % 151) as f32 * 0.01 - 0.75;
+            let gain = 0.31 - 0.13 * pan.abs();
+            self.cue(if seed & 1 == 0 { "bird1" } else { "bird2" }, Sound::birdsong_variant(seed), gain, pan, 1.);
+        }
         /// Living-world ambience: a soft cricket trill.
         pub fn play_insects(&self) { self.play(Sound::Insects); }
         /// One bite of food (the eating presentation, `eating.rs`).
         pub fn play_munch(&self) { self.play(Sound::Munch); }
-
-        pub fn play_footstep(&self) { self.play(Sound::Footstep); }
 
         fn play(&self, sound: Sound) {
             self.play_scaled(sound, 1.0);
         }
 
         /// Play `sound` at the master gain times `scale` (`0..=1`).
-        fn play_scaled(&self, sound: Sound, scale: f32) {
+        pub(super) fn play_scaled(&self, sound: Sound, scale: f32) {
+            if self.scene.paused { return; }
             let Some(handle) = &self.stream_handle else { return };
-            let gain = self.gain * scale.clamp(0.0, 1.0);
+            let gain = self.gain * self.scene.mix.group(sound) * scale.clamp(0.0, 1.0);
             if gain <= 0.0 || !gain.is_finite() {
                 return;
             }
-            let samples = render_mix(sound, gain);
+            let samples = render_mix(sound, 1.0);
             let source = rodio::buffer::SamplesBuffer::new(1, SAMPLE_RATE, samples);
-            let _ = handle.play_raw(source.convert_samples());
+            self.pack.borrow_mut().procedural(handle, source, gain, scale, sound);
         }
     }
 }
@@ -424,14 +396,15 @@ mod wasm {
     use wasm_bindgen::JsCast;
 
     pub struct AudioEngine {
-        ctx: Option<web_sys::AudioContext>,
+        pub(super) ctx: Option<web_sys::AudioContext>,
         /// Master gain node every sound is routed through (volume + mute).
-        master: Option<web_sys::GainNode>,
+        pub(super) master: Option<web_sys::GainNode>,
         /// Rendered `AudioBuffer`s, one slot per [`Sound`] (filled lazily).
         buffers: RefCell<Vec<Option<web_sys::AudioBuffer>>>,
         ambience: super::ambience::Player,
         /// Linear gain from the master volume / mute setting.
-        gain: f32,
+        pub(super) gain: f32,
+        pub(super) scene: super::mix::Scene,
     }
 
     /// Resume the context on the first user gesture (browser autoplay policy).
@@ -470,10 +443,12 @@ mod wasm {
             });
             if let Some(c) = &ctx {
                 install_unlock_listeners(c);
+                super::web_pack::attach(c);
             }
             Self {
                 ctx,
                 master,
+                scene: Default::default(),
                 buffers: RefCell::new(vec![None; Sound::ALL.len()]),
                 ambience: Default::default(),
                 gain: 1.0,
@@ -485,6 +460,7 @@ mod wasm {
             Self {
                 ctx: None,
                 master: None,
+                scene: Default::default(),
                 buffers: RefCell::new(vec![None; Sound::ALL.len()]),
                 ambience: Default::default(),
                 gain: 1.0,
@@ -507,30 +483,33 @@ mod wasm {
         }
 
         pub(crate) fn set_ambience(&mut self, levels: [f32; 3]) {
+            let mut levels = levels;
+            if self.bed("rain", levels[0] * 0.32) { levels[0] = 0.0; }
+            let levels = levels.map(|g| g * self.scene.mix.ambience);
             let output = self.ctx.as_ref().zip(self.master.as_ref()).filter(|(ctx, _)| {
                 self.gain > 0.0 && levels != [0.0; 3] && ctx.state() == web_sys::AudioContextState::Running
             });
             self.ambience.set(output, levels);
         }
 
-        pub fn play_break(&self) { self.play(Sound::Break); }
-        pub fn play_place(&self) { self.play(Sound::Place); }
-        pub fn play_explosion(&self) { self.play(Sound::Explosion); }
+        pub fn play_break(&self) { self.cue("break", Sound::Break, 0.58, 0., 1.); }
+        pub fn play_place(&self) { self.cue("place", Sound::Place, 0.55, 0., 1.); }
         /// Thunder at `gain` (distance fall-off times the Thunder slider,
         /// `thunder.rs`), on top of the master node. The buffer is the same
         /// synthesised, cached one as on native; the per-play gain is a
         /// throwaway `GainNode` between the source and the master.
         pub fn play_thunder(&self, gain: f32) { self.play_scaled(Sound::Thunder, gain); }
-        pub fn play_gem_pickup(&self) { self.play(Sound::GemPickup); }
-        pub fn play_genesis_block(&self) { self.play(Sound::GenesisBlock); }
+        pub fn play_gem_pickup(&self) { self.cue("collect", Sound::GemPickup, 0.44, 0., 1.); }
         /// Living-world ambience: a bird (one of three chirps, by `seed`).
-        pub fn play_birdsong(&self, seed: u64) { self.play(Sound::birdsong_variant(seed)); }
+        pub fn play_birdsong(&self, seed: u64) {
+            let pan = ((seed >> 8) % 151) as f32 * 0.01 - 0.75;
+            let gain = 0.31 - 0.13 * pan.abs();
+            self.cue(if seed & 1 == 0 { "bird1" } else { "bird2" }, Sound::birdsong_variant(seed), gain, pan, 1.);
+        }
         /// Living-world ambience: a soft cricket trill.
         pub fn play_insects(&self) { self.play(Sound::Insects); }
         /// One bite of food (the eating presentation, `eating.rs`).
         pub fn play_munch(&self) { self.play(Sound::Munch); }
-
-        pub fn play_footstep(&self) { self.play(Sound::Footstep); }
 
         /// The cached `AudioBuffer` for `sound`, rendering it on first use.
         fn buffer_for(&self, ctx: &web_sys::AudioContext, sound: Sound) -> Option<web_sys::AudioBuffer> {
@@ -556,9 +535,10 @@ mod wasm {
 
         /// Play `sound` through a per-play `GainNode` of `scale` (`0..=1`)
         /// feeding the master node (so volume and mute still apply).
-        fn play_scaled(&self, sound: Sound, scale: f32) {
+        pub(super) fn play_scaled(&self, sound: Sound, scale: f32) {
+            if self.scene.paused { return; }
             let (Some(ctx), Some(master)) = (&self.ctx, &self.master) else { return };
-            let scale = scale.clamp(0.0, 1.0);
+            let scale = self.scene.mix.group(sound) * scale.clamp(0.0, 1.0);
             if self.gain <= 0.0 || scale <= 0.0 || !scale.is_finite() {
                 return;
             }
@@ -599,33 +579,6 @@ pub use wasm::AudioEngine;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn staggered_seats_keep_their_own_walk_and_sprint_rhythm() {
-        use crate::{player_intent::PlayerIntent, player_slot::PlayerSlot};
-        let mut seats = [PlayerSlot::new(0, glam::Vec3::ZERO, 1.0), PlayerSlot::new(1, glam::Vec3::ZERO, 1.0)];
-        let inputs = [PlayerIntent::default(), PlayerIntent { sprint: true, ..Default::default() }];
-        for slot in &mut seats {
-            slot.player.on_ground = true;
-            slot.player.flying = false;
-        }
-        let start = web_time::Instant::now();
-        let at = |ms| start + web_time::Duration::from_millis(ms);
-        seats[0].player.velocity.x = 0.2;
-        assert!(footstep_due(&mut seats, &inputs, start));
-        seats[1].player.velocity.z = 0.3;
-        assert!(footstep_due(&mut seats, &inputs, at(100)));
-        assert!(!footstep_due(&mut seats, &inputs, at(449)));
-        assert!(footstep_due(&mut seats, &inputs, at(450)), "both are due");
-        assert!(seats.iter().all(|s| s.last_footstep == Some(at(450))));
-        seats[0].player.velocity.x = 0.0;
-        assert!(footstep_due(&mut seats, &inputs, at(800)), "runner only");
-        assert!(!footstep_due(&mut seats, &inputs, at(900)), "walker has stopped");
-        seats[1].sighting = true;
-        assert!(!footstep_due(&mut seats, &inputs, at(1150)), "sighting prevents a sprint");
-        seats[1].player.on_ground = false;
-        assert!(!footstep_due(&mut seats, &inputs, at(1350)), "airborne");
-    }
 
     #[test]
     fn every_sound_has_a_recipe_and_renders_audible_samples() {

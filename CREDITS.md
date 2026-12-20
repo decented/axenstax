@@ -4,6 +4,18 @@ Axe'n'Stax is a full custom build — engine, client, and server code are all
 original to this project. This file tracks non-code creative assets that
 aren't ours to begin with.
 
+## Audio
+
+The [audio credits](tools/sites/game/static/audio/v1/credits.txt) and
+[asset manifest](tools/sites/game/static/audio/v1/manifest.json) identify the
+works, authors, sources, licences and edits for each cue. The original music,
+recordings and effects owned by AxeNStax are by **decented**, licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). When reusing them,
+credit decented, name the work, link its source and licence and identify changes.
+The input samples and field recordings listed under
+[CC0](https://creativecommons.org/publicdomain/zero/1.0/) retain that dedication.
+The MIT licence continues to apply to the code.
+
 ## Art gallery
 
 The art Gallery is an **optional external world pack** (a `.axeworld` file you

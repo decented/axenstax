@@ -1,0 +1,129 @@
+AxeNStax audio · version 1
+
+Original compositions and synthesis by decented · CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+
+Source: AxeNStax audio/v1 original masters. Arranged, mixed, faded and encoded to Ogg Vorbis.
+
+The MIT code licence is unchanged. Source recordings below retain CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+
+Piano, flute, viola and cello · VSCO 2 CE · Sam Gossner / Versilian Studios, Simon Dalzell / Ivy Audio, Elan Hickler / Soundemote https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e
+
+cave_music · Depths · decented · AxeNStax original master / cave_music.wav · https://creativecommons.org/licenses/by/4.0/ · Original arrangement or synthesis, mixed, faded and encoded to Ogg Vorbis
+
+lobby · Lintel · decented · AxeNStax original master / lobby.wav · https://creativecommons.org/licenses/by/4.0/ · Original arrangement or synthesis, mixed, faded and encoded to Ogg Vorbis
+
+trials · High Pass · decented · AxeNStax original master / trials.wav · https://creativecommons.org/licenses/by/4.0/ · Original arrangement or synthesis, mixed, faded and encoded to Ogg Vorbis
+
+woodland · First Light · decented · AxeNStax original master / woodland.wav · https://creativecommons.org/licenses/by/4.0/ · Original arrangement or synthesis, mixed, faded and encoded to Ogg Vorbis
+
+blast · Blast · decented · AxeNStax original master / blast.wav · https://creativecommons.org/licenses/by/4.0/ · Original arrangement or synthesis, mixed, faded and encoded to Ogg Vorbis
+
+bow · bow · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+break · break · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+checkpoint · Checkpoint · decented · AxeNStax original master / checkpoint.wav · https://creativecommons.org/licenses/by/4.0/ · Original arrangement or synthesis, mixed, faded and encoded to Ogg Vorbis
+
+close · close · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+collect · Collect · decented · AxeNStax original master / collect.wav · https://creativecommons.org/licenses/by/4.0/ · Original arrangement or synthesis, mixed, faded and encoded to Ogg Vorbis
+
+confirm · confirm · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+craft · craft · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+dig · dig · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+fail · Fail · decented · AxeNStax original master / fail.wav · https://creativecommons.org/licenses/by/4.0/ · Original arrangement or synthesis, mixed, faded and encoded to Ogg Vorbis
+
+find · Quartz Bloom · decented · AxeNStax original master / find.wav · https://creativecommons.org/licenses/by/4.0/ · Original arrangement or synthesis, mixed, faded and encoded to Ogg Vorbis
+
+hit · hit · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+hook · hook · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+hurt · hurt · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+jump · Jump · decented · AxeNStax original master / jump.wav · https://creativecommons.org/licenses/by/4.0/ · Original arrangement or synthesis, mixed, faded and encoded to Ogg Vorbis
+
+leaf · leaf · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+lever · lever · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+mine · mine · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+open · open · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+place · place · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+rail · rail · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+split · split · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+swing · Swing · decented · AxeNStax original master / swing.wav · https://creativecommons.org/licenses/by/4.0/ · Original arrangement or synthesis, mixed, faded and encoded to Ogg Vorbis
+
+ui · ui · rubberduck · rubberduck https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+win · Win · decented · AxeNStax original master / win.wav · https://creativecommons.org/licenses/by/4.0/ · Original arrangement or synthesis, mixed, faded and encoded to Ogg Vorbis
+
+bird1 · bird1 · JohnsonBrandEditing · JohnsonBrandEditing https://freesound.org/people/JohnsonBrandEditing/sounds/434024/ · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+bird2 · bird2 · D4XX · D4XX https://freesound.org/people/D4XX/sounds/607242/ · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+cave · cave · nomadas · nomadas https://freesound.org/people/nomadas/sounds/609161/ · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+forest · forest · Magnesus · Magnesus https://freesound.org/people/Magnesus/sounds/723913/ · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+rain · rain · o_ciz · o_ciz https://freesound.org/people/o_ciz/sounds/475636/ · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+stream · stream · SamsterBirdies · SamsterBirdies https://freesound.org/people/SamsterBirdies/sounds/584269/ · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+grass1 · grass1 · Kenney · Kenney https://kenney.nl/assets/impact-sounds + TinyWorlds https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud + Fantozzi / qubodup https://opengameart.org/content/fantozzis-footsteps-grasssand-stone · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+grass2 · grass2 · Kenney · Kenney https://kenney.nl/assets/impact-sounds + TinyWorlds https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud + Fantozzi / qubodup https://opengameart.org/content/fantozzis-footsteps-grasssand-stone · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+grass3 · grass3 · Kenney · Kenney https://kenney.nl/assets/impact-sounds + TinyWorlds https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud + Fantozzi / qubodup https://opengameart.org/content/fantozzis-footsteps-grasssand-stone · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+gravel1 · gravel1 · Ali_6868 / congusbongus (gravel folder CC0) · Ali_6868 / congusbongus (gravel folder CC0) https://freesound.org/people/Ali_6868/packs/21608/ · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+gravel2 · gravel2 · Ali_6868 / congusbongus (gravel folder CC0) · Ali_6868 / congusbongus (gravel folder CC0) https://freesound.org/people/Ali_6868/packs/21608/ · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+gravel3 · gravel3 · Ali_6868 / congusbongus (gravel folder CC0) · Ali_6868 / congusbongus (gravel folder CC0) https://freesound.org/people/Ali_6868/packs/21608/ · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+snow1 · snow1 · Iwan Gabovitch · Iwan Gabovitch https://opengameart.org/content/4-dry-snow-steps · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+snow2 · snow2 · Iwan Gabovitch · Iwan Gabovitch https://opengameart.org/content/4-dry-snow-steps · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+snow3 · snow3 · Iwan Gabovitch · Iwan Gabovitch https://opengameart.org/content/4-dry-snow-steps · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+stone1 · stone1 · Fantozzi / qubodup · Fantozzi / qubodup https://opengameart.org/content/fantozzis-footsteps-grasssand-stone · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+stone2 · stone2 · Fantozzi / qubodup · Fantozzi / qubodup https://opengameart.org/content/fantozzis-footsteps-grasssand-stone · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+stone3 · stone3 · Fantozzi / qubodup · Fantozzi / qubodup https://opengameart.org/content/fantozzis-footsteps-grasssand-stone · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+water1 · water1 · Peludo · Peludo https://opengameart.org/content/water-splash-and-sand-footsteps + TinyWorlds https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+water2 · water2 · Peludo · Peludo https://opengameart.org/content/water-splash-and-sand-footsteps + TinyWorlds https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+water3 · water3 · Peludo · Peludo https://opengameart.org/content/water-splash-and-sand-footsteps + TinyWorlds https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+wood1 · wood1 · TinyWorlds · TinyWorlds https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+wood2 · wood2 · TinyWorlds · TinyWorlds https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+wood3 · wood3 · TinyWorlds · TinyWorlds https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+cat · cat · Joseph SARDIN · Joseph SARDIN https://bigsoundbank.com/meow-cat-5-s1893.html · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+chicken · chicken · Joseph SARDIN · Joseph SARDIN https://bigsoundbank.com/hens-worried-s1039.html · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+cow · cow · Joseph SARDIN · Joseph SARDIN https://bigsoundbank.com/cow-moos-3-s2383.html · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+pig · pig · JarredGibb · JarredGibb https://freesound.org/s/233169/ · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+sheep · sheep · Joseph SARDIN · Joseph SARDIN https://bigsoundbank.com/sheep-1-s2343.html · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+wolf · wolf · betchkal · betchkal https://freesound.org/people/betchkal/sounds/500646/ · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+splash · splash · Peludo · Peludo https://opengameart.org/content/water-splash-and-sand-footsteps + TinyWorlds https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
