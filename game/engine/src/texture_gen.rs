@@ -727,6 +727,8 @@ pub fn generate_textures() -> Vec<Vec<u8>> {
             textures[layer as usize] = quarter;
         }
     }
+    // Layer 614 — its parked rotor, drawn under a solid block: the same in both looks.
+    textures[crate::block::TEX_TURBINE_ROTOR_PARKED as usize] = crate::turbine_art::parked();
 
     // Layers 64-65 — the other tall grass tufts (`look_art::TALL_GRASS`): copies of
     // tall grass procedurally, so the classic meadow is unchanged.

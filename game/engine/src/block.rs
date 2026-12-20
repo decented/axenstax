@@ -1810,6 +1810,9 @@ pub const TEX_TURBINE_ROTOR_TURNING: [u32; 4] = [
     layer_of("blocks/wind_turbine_rotor_turning_2"),
     layer_of("blocks/wind_turbine_rotor_turning_3"),
 ];
+/// The Wind Turbine's parked rotor, drawn inside the cell when a solid block
+/// stands straight over it (`turbine_art::parked`, `turbine_shape::parked_quads`).
+pub const TEX_TURBINE_ROTOR_PARKED: u32 = layer_of("blocks/wind_turbine_rotor_parked");
 pub const TEX_GATE_ARCH: u32 = layer_of("blocks/gate_arch");
 pub const TEX_COMMONS_STONE_TOP: u32 = layer_of("blocks/commons_stone_top");
 pub const TEX_COMMONS_STONE_SIDE: u32 = layer_of("blocks/commons_stone_side");
