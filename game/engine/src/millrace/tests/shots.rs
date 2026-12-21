@@ -20,8 +20,12 @@ fn boot() -> HeadlessGame {
 }
 
 fn from_menu(folder: &str, pref: SpawnPref) -> HeadlessGame {
+    from_menu_at(folder, pref, 1280, 720)
+}
+
+fn from_menu_at(folder: &str, pref: SpawnPref, width: u32, height: u32) -> HeadlessGame {
     let mut hg = HeadlessGame {
-        state: pollster::block_on(crate::GameState::new_headless(1280, 720)),
+        state: pollster::block_on(crate::GameState::new_headless(width, height)),
     };
     hg.state.mode = crate::GameMode::Menu(Box::new(crate::menu::MenuState::new()));
     hg.state.graphics.controls_card_seen = true;
@@ -198,3 +202,48 @@ fn game_harness_millrace_shots() {
 }
 
 mod contact_shading;
+
+/// Look back up the cutting with and without the wheel light. The cable
+/// and the walkable steps converge here, particularly in a narrow view.
+#[test]
+#[ignore = "art review, needs a GPU adapter and AXENSTAX_VALLEY_SHOTS"]
+fn game_harness_millrace_quarry_return() {
+    use crate::graphics_settings::GraphicsPreset;
+    let Some(dir) = std::env::var_os("AXENSTAX_VALLEY_SHOTS").filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let out = Path::new(&dir);
+    std::fs::create_dir_all(out).unwrap();
+    let _worlds = save::WorldsRootGuard::new("millrace-quarry-return");
+    let (mut meta, pref) = new_world();
+    meta.mobs_enabled = false;
+    save::save_world_meta("quarry-return", &meta).unwrap();
+    let mut hg = from_menu_at("quarry-return", pref, 960, 720);
+    hg.state.graphics.apply_preset(GraphicsPreset::Potato);
+    hg.state.graphics.auto_quality = false;
+    hg.state.graphics.reduce_motion = true;
+    hg.state.graphics.audio_muted = true;
+    hg.state.graphics.brightness = 1.0;
+    hg.state.sync_graphics_to_engine();
+    hg.ticks(2);
+    for (state, wheel) in [("stopped", block::WATER_WHEEL), ("running", block::WATER_WHEEL_TURNING)] {
+        if state == "running" {
+            hg.state.write_weather(crate::weather::Weather::CLEAR);
+            edit(&mut hg, STOPPER, block::AIR);
+            hg.ticks(144);
+            assert!(hg.state.world.chest_at(cell(OUTPUT)).unwrap().occupied() > 0);
+        }
+        assert_eq!(read(&hg.state.world, WHEEL), wheel);
+        for (sky, time, wet) in [("day", 12_000, false), ("rain", 22_400, true)] {
+            hg.state.write_clock(time, 0);
+            for (view, from, at) in [
+                ("climb", (11, -1, 17), (11, 0, 14)),
+                ("descent", (11, 2, 12), OUTPUT),
+                ("bend", (13, 1, 9), (11, 1, 4)),
+            ] {
+                let name = format!("{state}-{sky}-{view}");
+                in_weather(&mut hg, out, &name, (from, at), wet);
+            }
+        }
+    }
+}

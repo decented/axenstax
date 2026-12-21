@@ -912,7 +912,19 @@ pub fn draw_toast_box(ctx: &egui::Context, msg: &str) {
         let lift = toast_lift(screen.width(), screen.height());
         (screen.center_bottom() - egui::vec2(0.0, lift), egui::Align2::CENTER_BOTTOM, (screen.width() - 64.0).clamp(240.0, 560.0))
     };
-    egui::Area::new(egui::Id::new("toast"))
+    draw_toast_at(ctx, egui::Id::new("toast"), msg, anchor, pivot, wrap_w);
+}
+
+pub(crate) fn draw_seat_toast_box(ctx: &egui::Context, viewport: &ViewportRect, seat: usize, msg: &str) {
+    let screen = crate::craft_ui::viewport_points(ctx, viewport);
+    let lift = toast_lift(screen.width(), screen.height());
+    let anchor = screen.center_bottom() - egui::vec2(0.0, lift);
+    let wrap_w = (screen.width() - 64.0).clamp(80.0, 560.0);
+    draw_toast_at(ctx, egui::Id::new(("tool_warning", seat)), msg, anchor, egui::Align2::CENTER_BOTTOM, wrap_w);
+}
+
+fn draw_toast_at(ctx: &egui::Context, id: egui::Id, msg: &str, anchor: egui::Pos2, pivot: egui::Align2, wrap_w: f32) {
+    egui::Area::new(id)
         .fixed_pos(anchor)
         .pivot(pivot)
         .order(egui::Order::Tooltip)

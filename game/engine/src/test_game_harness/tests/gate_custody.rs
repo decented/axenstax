@@ -84,9 +84,158 @@ fn check_site(world: &World, anchor: Cell) {
     assert_eq!(built, 2);
 }
 
+/// Leave one of the rider's thirteen blocks with the host. Only the joined
+/// window may make this transfer, so the world and the visitor record must
+/// agree after both the restart and the final departure.
+fn deposit_one(
+    h: &mut Home,
+    hs: &mut HostedServer,
+    host: &mut OwnedSimParts,
+    cell: Cell,
+    slot: usize,
+) {
+    use crate::container_window::{ContainerClick, ContainerData};
+    use crate::handover_game::TestHudClick;
+    use winit::keyboard::KeyCode;
+
+    // The riding input path cannot use a chest. Hop off the parked arrival
+    // cart through normal input before asking to open the station's chest.
+    let rider = joined_seat(hs);
+    assert!(hs.server.players[rider].seated());
+    assert!(h.hg.state.players[0].seated());
+    h.hg.state.input.key_pressed(KeyCode::Space);
+    until(
+        h,
+        Some((&mut *hs, &mut *host)),
+        "the rider hops off the parked cart",
+        |s| !s.players[0].seated(),
+    );
+    h.hg.state.input.key_released(KeyCode::Space);
+    assert!(!hs.server.players[rider].seated());
+    until(
+        h,
+        Some((&mut *hs, &mut *host)),
+        "the rider can open the station chest",
+        |s| {
+            s.remote_client.as_ref().is_some_and(|c| c.personal_ready())
+                && s.world.get_block(cell.0, cell.1, cell.2) == block::CHEST
+                && crate::container_window::container_in_reach(
+                    s.players[0].player.eye_pos(),
+                    cell.into(),
+                )
+        },
+    );
+    assert!(crate::container_window::container_in_server_reach(
+        hs.server.players[rider].player.eye_pos(),
+        cell.into(),
+    ));
+    h.hg.state.request_shared_open(0, cell.into());
+    until(
+        h,
+        Some((&mut *hs, &mut *host)),
+        "the host opens the station chest",
+        |s| s.players[0].open_chest == Some(cell) && s.players[0].shared_container.is_some(),
+    );
+    // Let the host apply the numbered open event before the HUD click. The
+    // real chest and the acknowledged view must both name this station.
+    for _ in 0..40 {
+        step(h, Some((&mut *hs, &mut *host)));
+        if hs.server.players[rider]
+            .container_sent
+            .seen
+            .as_ref()
+            .is_some_and(|v| v.cell == <[i32; 3]>::from(cell))
+        {
+            break;
+        }
+    }
+    assert_eq!(hs.server.players[rider].open_container, Some(cell.into()));
+    assert_eq!(
+        hs.server.players[rider]
+            .container_sent
+            .seen
+            .as_ref()
+            .map(|v| v.cell),
+        Some(cell.into()),
+        "the host received the rider's acknowledgement of the opened view"
+    );
+    assert_eq!(h.hg.state.players[0].open_chest, Some(cell));
+    assert_eq!(
+        h.hg.state.players[0].inventory.slot(slot),
+        Some(&ItemStack::new_block(block::OBSIDIAN, 13))
+    );
+    assert_eq!(
+        hs.server.players[rider].inventory.slot(slot),
+        Some(&ItemStack::new_block(block::OBSIDIAN, 13)),
+        "the host has folded the original grant before the click"
+    );
+    let refused_before = hs.server.players[rider].possession.container_refused;
+    let believed_before = hs.server.players[rider].possession.container_believed;
+    h.hg.state.test_hud_click = Some(TestHudClick::Chest(ContainerClick::Deposit {
+        slot,
+        all: false,
+    }));
+    for _ in 0..40 {
+        step(h, Some((&mut *hs, &mut *host)));
+        if host.world.chest_at(cell).unwrap().occupied() > 0
+            && matches!(h.hg.state.players[0].shared_container.as_ref().map(|v| &v.contents),
+                Some(ContainerData::Chest(c)) if c.occupied() == 1)
+        {
+            break;
+        }
+    }
+    assert!(
+        h.hg.state.test_hud_click.is_none(),
+        "the joined chest HUD consumed the deposit click"
+    );
+    assert_eq!(
+        hs.server.players[rider].possession.container_refused, refused_before,
+        "the host accepted the joined deposit"
+    );
+    assert_eq!(
+        hs.server.players[rider].possession.container_believed, believed_before,
+        "the host paid the deposit out of the acknowledged grant"
+    );
+    check_deposit(&host.world, cell, "after the joined deposit");
+    let Some(ContainerData::Chest(mirror)) = h.hg.state.players[0]
+        .shared_container
+        .as_ref()
+        .map(|m| &m.contents)
+    else {
+        panic!("the joined chest stays open through the deposit");
+    };
+    assert_eq!(mirror, host.world.chest_at(cell).unwrap());
+    h.hg.state.players[0].open_chest = None;
+    for _ in 0..40 {
+        step(h, Some((&mut *hs, &mut *host)));
+        if hs.server.players[rider].open_container.is_none() {
+            break;
+        }
+    }
+    assert!(h.hg.state.players[0].shared_container.is_none());
+    assert_eq!(hs.server.players[rider].open_container, None);
+}
+
+fn check_deposit(world: &World, cell: Cell, when: &str) {
+    let chest = world.chest_at(cell).expect("the far station chest");
+    assert_eq!(chest.occupied(), 1, "{when}: one occupied station slot");
+    assert_eq!(
+        chest.slots[0],
+        Some(ItemStack::new_block(block::OBSIDIAN, 1)),
+        "{when}: the station holds exactly the one deposited block"
+    );
+}
+
+fn saved_chest(saved: &save::WorldSave, cell: Cell) -> &crate::chest::ChestData {
+    let mut rows = saved.chests.iter().filter(|c| (c.x, c.y, c.z) == cell);
+    let chest = &rows.next().expect("saved chest").data;
+    assert!(rows.next().is_none(), "duplicate saved chest at {cell:?}");
+    chest
+}
+
 /// The lending host publishes the disconnected seat in the same save as
 /// the far arch. No test helper writes a joiner record on its own.
-fn save_far(hs: &HostedServer, host: &OwnedSimParts, away: &[SavedSlot]) {
+fn save_far(hs: &HostedServer, host: &OwnedSimParts, station: Cell, away: &[SavedSlot]) {
     let _owner = save::signed_in_as(Some(&hex::encode(persona_of(OTHER))));
     let s = &hs.server;
     let seats = [crate::player_slot::PlayerSlot::new(
@@ -124,12 +273,21 @@ fn save_far(hs: &HostedServer, host: &OwnedSimParts, away: &[SavedSlot]) {
         },
     )
     .expect("save the far world with its departed rider");
+    assert!(!s.departures.pending());
+    let world = std::fs::read(save::world_dir(&s.world_name).join("world.dat")).unwrap();
+    let saved = save::read_world_save(&world).unwrap();
+    assert_eq!(
+        saved_chest(&saved, station),
+        host.world.chest_at(station).unwrap()
+    );
     let bytes = std::fs::read(s.joiner_path(persona_of(RIDER))).unwrap();
     let window = crate::joiner_save::JoinerSave::decode(&bytes)
         .unwrap()
         .window()
         .unwrap();
     assert_eq!(save::serialize_inventory_raw(&window.inv), away);
+    assert!(window.offhand.is_none() && window.cursor.is_none());
+    assert!(window.grid.iter().flatten().all(Option::is_none));
 }
 
 fn fresh_lobby() -> HeadlessGame {
@@ -148,9 +306,9 @@ fn fresh_lobby() -> HeadlessGame {
     HeadlessGame { state }
 }
 
-/// Call the contact from a new lobby. This time the ride home can only
-/// recognise the station by its saved line, without an outward crossing.
-fn rejoin(h: &mut Home, hs: &mut HostedServer, host: &mut OwnedSimParts) -> usize {
+/// Both calls use the lobby's ordinary contact join, without a fresh
+/// outward crossing. Only the saved line can identify the way home.
+fn call_contact(h: &mut Home, hs: &mut HostedServer, binding: u8) {
     let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
     h.hg.state.test_prep = Some(Ok(finished_prep()));
     h.hg.state.test_relay = Some(Box::new(hub.client()));
@@ -160,7 +318,7 @@ fn rejoin(h: &mut Home, hs: &mut HostedServer, host: &mut OwnedSimParts) -> usiz
     });
     until(h, None, "plain contact call", |s| s.online_join.is_some());
     h.hg.state.test_join_keys = Some(rider_keys());
-    let binding = [0xA2; 32];
+    let binding = [binding; 32];
     let transport = BoundClient {
         inner: hs.attach_test_remote_with_binding(Some(binding)),
         binding,
@@ -168,6 +326,45 @@ fn rejoin(h: &mut Home, hs: &mut HostedServer, host: &mut OwnedSimParts) -> usiz
     let (join, _) = h.hg.state.online_join.as_mut().unwrap();
     assert!(!join.via_gate());
     join.answered_for_test("Far world", persona_of(OTHER), Box::new(transport));
+}
+
+/// Refuse the signed rider after restoring their record but before handing
+/// it to a seat. Retry in this very lobby, without resetting either end.
+fn refuse_rejoin(h: &mut Home, hs: &mut HostedServer, host: &mut OwnedSimParts) {
+    use crate::hosted_server::gate_join::REFUSE_BEFORE_ACCEPT;
+
+    let record = hs.server.joiner_path(persona_of(RIDER));
+    let before = std::fs::read(&record).unwrap();
+    call_contact(h, hs, 0xA2);
+    REFUSE_BEFORE_ACCEPT.set(true);
+    until(
+        h,
+        Some((&mut *hs, host)),
+        "the refused rider reaches the lobby",
+        |s| {
+            !REFUSE_BEFORE_ACCEPT.get()
+                && matches!(s.mode, GameMode::Menu(_))
+                && s.remote_client.is_none()
+        },
+    );
+    let GameMode::Menu(menu) = &h.hg.state.mode else {
+        unreachable!()
+    };
+    assert_eq!(
+        menu.notice.as_deref(),
+        Some("refused before the accept (test)")
+    );
+    assert_eq!(hs.remote_connections(), 0);
+    assert!(!hs.server.departures.pending(), "no phantom departure");
+    assert_eq!(
+        std::fs::read(record).unwrap(),
+        before,
+        "the visitor record is intact"
+    );
+}
+
+fn rejoin(h: &mut Home, hs: &mut HostedServer, host: &mut OwnedSimParts) -> usize {
+    call_contact(h, hs, 0xA3);
     until(h, Some((&mut *hs, host)), "the ordinary join lands", |s| {
         matches!(s.mode, GameMode::Playing)
             && s.remote_client.as_ref().is_some_and(|c| {
@@ -208,12 +405,28 @@ fn game_harness_railway_restart_keeps_paid_stone_and_the_mark_in_the_second_impo
     let mut h = in_home(worlds, copy);
     let design = equip(&mut h);
     let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    host_home_online(&mut h, &hub);
     queue_the_ride_out(&mut h, &hub);
     // Pin the first paid beat immediately before the frame that takes the
     // trigger. The second beat must not run while the world is closed.
     let (anchor, chest) = start_work(&mut h, &design);
     let goods = save::serialize_inventory_raw(&h.hg.state.players[0].inventory);
+    assert_eq!(
+        goods
+            .iter()
+            .filter(|s| !matches!(s, SavedSlot::Empty))
+            .count(),
+        2
+    );
+    assert!(goods.contains(&SavedSlot::Plan {
+        data: design.clone()
+    }));
+    assert!(goods.contains(&SavedSlot::Block {
+        block_id: block::STONE,
+        count: 14
+    }));
     h.hg.frames(1);
+    assert!(h.hg.state.hosted_server.is_none() && h.hg.state.online_host.is_none());
     let departure = read(&h.home);
     let saved = save::read_world_save(&departure).unwrap();
     assert_eq!(saved.players[0].inventory, goods);
@@ -224,12 +437,23 @@ fn game_harness_railway_restart_keeps_paid_stone_and_the_mark_in_the_second_impo
         .unwrap();
     let lock = vec![ItemStack::new_block(block::STONE, 1)];
     assert_eq!(job.data.locked_materials, lock);
+    assert_eq!(job.data.plan, design);
+    assert_eq!(job.data.placed_index, 2);
+    assert_eq!(saved_chest(&saved, chest).occupied(), 0);
 
     let tag = "gate-custody-far";
     let (mut hs, mut host, far) = {
         let _owner = save::signed_in_as(Some(&hex::encode(persona_of(OTHER))));
         far_host(tag)
     };
+    // Within reach but outside the depot. Dispatch loads adjacent chests into the cart.
+    let (x, y, z) = gates::buffer_of(far);
+    let station = (x - 2, y, z - 16);
+    assert!(!crate::rail::h_neighbours((x, y, z - 16)).contains(&station));
+    host.world
+        .set_block(station.0, station.1, station.2, block::CHEST);
+    host.world
+        .insert_chest(station, crate::chest::ChestData::new());
     let slot = arrive_far(&mut h, &mut hs, &mut host, far, 0xA1);
     let bag = |h: &Home| save::serialize_inventory_raw(&h.hg.state.players[0].inventory);
     let far_bag = |hs: &HostedServer, slot: usize| {
@@ -271,8 +495,22 @@ fn game_harness_railway_restart_keeps_paid_stone_and_the_mark_in_the_second_impo
         host.ecs.get::<&crate::cart::CartData>(cart).unwrap().speed,
         0.0
     );
-    let away = bag(&h);
-    assert!(away.contains(&grant));
+    let granted = bag(&h);
+    let in_bag = granted
+        .iter()
+        .position(|s| s == &grant)
+        .expect("the grant arrived");
+    let mut away = initial;
+    assert_eq!(away[in_bag], SavedSlot::Empty);
+    away[in_bag] = grant;
+    assert_eq!(granted, away);
+    assert_eq!(far_bag(&hs, slot), away);
+    deposit_one(&mut h, &mut hs, &mut host, station, in_bag);
+    away[in_bag] = SavedSlot::Block {
+        block_id: block::OBSIDIAN,
+        count: 12,
+    };
+    assert_eq!(bag(&h), away);
     assert_eq!(far_bag(&hs, slot), away);
     let Home {
         hg,
@@ -282,7 +520,7 @@ fn game_harness_railway_restart_keeps_paid_stone_and_the_mark_in_the_second_impo
     } = h;
     drop(hg);
     rider_left(&mut hs, &mut host, "rider shut down");
-    save_far(&hs, &host, &away);
+    save_far(&hs, &host, station, &away);
     drop((hs, host, hub));
 
     let (mut hs, mut host) = {
@@ -308,16 +546,32 @@ fn game_harness_railway_restart_keeps_paid_stone_and_the_mark_in_the_second_impo
             .world,
         h.home
     );
+    check_deposit(&host.world, station, "after reopening the host");
+    refuse_rejoin(&mut h, &mut hs, &mut host);
+    assert_eq!(read(&h.home), departure);
+    assert_eq!(read(&first), untouched);
+    assert_eq!(
+        crate::home_lines::home_at(&path, &persona_of(OTHER))
+            .unwrap()
+            .world,
+        h.home
+    );
+    check_deposit(&host.world, station, "after the late join refusal");
     let slot = rejoin(&mut h, &mut hs, &mut host);
     assert_eq!(bag(&h), away);
     assert_eq!(far_bag(&hs, slot), away);
     assert_eq!(read(&h.home), departure);
+    check_deposit(&host.world, station, "after the retried join");
     ride_home_from_far(&mut h, &mut hs, &mut host, far, slot);
     assert_eq!(bag(&h), goods);
+    check_deposit(&host.world, station, "after the ride home");
+    assert!(hs.server.departures.waiting(persona_of(RIDER)));
+    save_far(&hs, &host, station, &away);
     let s = &mut h.hg.state;
     check_mark(&s.world, &design);
     check_site(&s.world, anchor);
     assert_eq!(s.world.construction_anchors[&anchor].locked_materials, lock);
+    assert_eq!(s.world.construction_anchors[&anchor].plan, design);
     assert_eq!(s.world.chest_at(chest).unwrap().occupied(), 0);
     s.players[0].open_chest = Some(chest);
     let job = s.local_stop_choices(0, chest)[0];
@@ -330,12 +584,7 @@ fn game_harness_railway_restart_keeps_paid_stone_and_the_mark_in_the_second_impo
     let saved = save::read_world_save(&read(&h.home)).unwrap();
     assert_eq!(saved.players[0].inventory, goods);
     assert!(saved.construction_anchors.is_empty());
-    let returns = &saved
-        .chests
-        .iter()
-        .find(|c| (c.x, c.y, c.z) == chest)
-        .unwrap()
-        .data;
+    let returns = saved_chest(&saved, chest);
     assert_eq!(returns.occupied(), 1);
     assert_eq!(
         returns.slots[0],

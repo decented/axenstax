@@ -679,6 +679,12 @@ impl crate::GameState {
     /// A size measurement belongs to a committed local save. It tells us
     /// nothing about available disk space or the browser's storage quota.
     pub(crate) fn saved_size(&mut self, bytes: u64, background: bool) {
+        // Browser saves commit asynchronously. This is the completion site,
+        // and its request identifies manual saves (including save-and-leave).
+        #[cfg(target_arch = "wasm32")]
+        if !background {
+            self.trial_cue(crate::game_sounds::events::SAVE_OK);
+        }
         if let Some(message) = self.session_saves.committed_size(bytes, background) {
             self.toast = Some((
                 message,
@@ -756,8 +762,12 @@ impl crate::GameState {
     pub(crate) fn pause_save(&mut self) {
         if self.persists_locally() {
             #[cfg(not(target_arch = "wasm32"))]
-            if let Err(why) = self.save_live_world() {
-                self.show_save_failed(&why);
+            match self.save_live_world() {
+                Ok(()) => self.trial_cue(crate::game_sounds::events::SAVE_OK),
+                Err(why) => {
+                    self.show_save_failed(&why);
+                    self.trial_cue(crate::game_sounds::events::SAVE_FAILED);
+                }
             }
             #[cfg(target_arch = "wasm32")]
             self.request_web_save(crate::web_save::Request::InPlace);
@@ -840,9 +850,15 @@ impl crate::GameState {
         let joined = self.remote_client.is_some();
         let saved = should_save_on_leave(save, live, joined);
         #[cfg(not(target_arch = "wasm32"))]
-        if saved && let Err(why) = self.save_live_world() {
-            self.show_save_failed(&why);
-            return false;
+        if saved {
+            match self.save_live_world() {
+                Ok(()) => self.trial_cue(crate::game_sounds::events::SAVE_OK),
+                Err(why) => {
+                    self.show_save_failed(&why);
+                    self.trial_cue(crate::game_sounds::events::SAVE_FAILED);
+                    return false;
+                }
+            }
         }
         self.live_world = None;
         #[cfg(target_arch = "wasm32")]

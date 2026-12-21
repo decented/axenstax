@@ -195,6 +195,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "sound_captions.rs"]
     mod sound_captions;
+    mod creature_audio;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "quest_baseline.rs"]
     mod quest_baseline;

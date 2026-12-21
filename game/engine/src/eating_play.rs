@@ -49,7 +49,11 @@ impl GameState {
                 let colours = eating::crumb_colours(eat.held.item, bite);
                 let seed = self.tick_counter.wrapping_add((pidx as u64) << 40) ^ ((bite as u64 + 1) << 20);
                 self.particles.burst_crumbs(mouth, &colours, eating::CRUMBS_PER_BITE, seed);
-                self.audio.play_munch();
+                let material = match eat.held.item {
+                    crate::protocol::ItemRef::Material(id) => crate::item::MaterialId::try_from(id).ok(),
+                    _ => None,
+                };
+                self.seat_cue(pidx, crate::game_sounds::actions::bite(material));
             }
             if !eat.finished() {
                 self.eating.insert(pidx, eat);

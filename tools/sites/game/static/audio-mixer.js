@@ -5,6 +5,7 @@
     const music = new Set(['lobby', 'woodland', 'trials', 'cave_music']);
     const menu = new Set(['ui', 'confirm', 'lobby']);
     const wildlife = new Set(['bird1', 'bird2', 'cow', 'pig', 'sheep', 'chicken', 'wolf', 'cat']);
+    const isWildlife = name => wildlife.has(name) || name.startsWith('creature_');
     const clamp = n => Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
     const pcmBytes = b => b.length * b.numberOfChannels * 4;
     const buffers = new Map();
@@ -208,7 +209,7 @@
             if (pending.size || pack.job || !audible('effects') || navigator.connection?.saveData) return;
             while (warmList.length) {
                 const name = warmList.shift();
-                if (buffers.has(name) || (wildlife.has(name) && !audible('ambience'))) continue;
+                if (buffers.has(name) || (isWildlife(name) && !audible('ambience'))) continue;
                 sample(name);
                 if (pending.size) break;
             }
@@ -242,7 +243,7 @@
     }
 
     window.axenstax_audio_play = (name, gain, pan, rate) => {
-        const group = wildlife.has(name) ? 'ambience' : 'effects';
+        const group = isWildlife(name) ? 'ambience' : 'effects';
         const level = clamp(gain);
         if (!level || !audible(group)) return false;
         const buffer = sample(name);

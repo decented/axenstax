@@ -12,8 +12,8 @@
 //!   does not count: the Create dialog (and the dedicated server's bootstrap)
 //!   write it before the world's first save.
 //! - **A world is here** → it loads, or the caller gets `Err(reason)` and must
-//!   not generate, not mark the world live and not write anything. Every loader
-//!   it calls is all or nothing, so on `Err` the folder is byte-for-byte as it was.
+//!   not generate, not mark the world live and not write anything. A refusal
+//!   during recovery can leave preserved records and sections in the folder.
 //!
 //! The client opens the crash-recovery autosave first only when it is newer than
 //! `world.dat` (by modification time, [`autosave_is_newer`]); the other copy is
@@ -104,7 +104,7 @@ impl OpenedFrom {
             )),
             Self::AutosaveAfterLastSaveFailed { why, kept_as } => Some(format!(
                 "Your last save couldn't be opened ({why}), so this is your older \
-                 crash-recovery autosave. A copy of that save is kept as {kept_as}."
+                 crash-recovery autosave. The damaged record is kept as {kept_as}. Keep the whole folder, including earlier recovery copies."
             )),
         }
     }
@@ -120,10 +120,9 @@ impl OpenedFrom {
 /// Open the world saved in `worlds/<name>/` into `world` (see the module docs).
 ///
 /// `Err` is a short, file-naming reason; wrap it with
-/// `save_format::unopenable_message` for the player. On `Err` the folder is
-/// untouched and `world` must be discarded (it is untouched too, except in the
-/// one case where the last save loaded but the damaged autosave could not be
-/// moved aside).
+/// `save_format::unopenable_message` for the player. On `Err` discard `world`,
+/// which may contain sections loaded for verification. A failed recovery
+/// can leave a snapshot and isolated sections. Keep the entire folder.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn open_world(
     name: &str,
@@ -234,12 +233,19 @@ pub(crate) fn open_world(
         // copy that opens. The damaged world.dat is copied aside first — the
         // session's next save overwrites it.
         log::error!("world '{name}': world.dat failed to load ({world_dat_err}); opening the older autosave");
-        let (save, chunks) = crate::save::load_autosave(name, world).map_err(|e| {
-            format!("{world_dat_err}; its older crash-recovery autosave failed too ({e})")
-        })?;
-        let kept = crate::save::copy_damaged_aside(&dir.join("world.dat")).map_err(|e| {
-            format!("world.dat couldn't be opened ({world_dat_err}) or kept aside ({e})")
-        })?;
+        // Once recovery starts, even a failure settling records or repairing
+        // metadata can leave a snapshot and isolated sections. Never append
+        // the ordinary refusal's assurance that nothing changed.
+        let recovery_error = |e: String| {
+            format!(
+                "{}{world_dat_err}. Recovery from the older autosave failed too ({e}). \
+                 Keep the entire world folder, including earlier recovery copies. \
+                 Restore a complete backup into a separate folder.",
+                crate::save_format::UNOPENABLE_PREFIX
+            )
+        };
+        let (save, chunks, kept) = crate::save_transaction::fallback::open(name, world)
+            .map_err(recovery_error)?;
         let kept_as = kept
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -247,8 +253,8 @@ pub(crate) fn open_world(
         return repaired(OpenedWorld::Loaded {
             save: Box::new(save),
             chunks,
-            from: OpenedFrom::AutosaveAfterLastSaveFailed { why: world_dat_err, kept_as },
-        });
+            from: OpenedFrom::AutosaveAfterLastSaveFailed { why: world_dat_err.clone(), kept_as },
+        }).map_err(recovery_error);
     }
 
     // Nothing to load. Is anything else of a saved world here?

@@ -213,6 +213,7 @@ impl crate::GameState {
     pub(crate) fn silence_ambience(&mut self) {
         self.rain.levels = [0.0; 2];
         self.wheel_sound = Default::default();
+        self.creature_sounds = Default::default();
         self.sound_captions.clear();
         self.audio.set_ambience([0.0; 3]);
     }

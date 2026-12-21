@@ -4,6 +4,10 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod catalogue;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn test_has_recording(name: &str, ultra: bool) -> bool {
+    catalogue::recording(name, ultra).is_some()
+}
 #[cfg(not(target_arch = "wasm32"))]
 mod native_pack;
 #[cfg(target_arch = "wasm32")]
@@ -11,7 +15,7 @@ mod web_pack;
 mod mix;
 #[cfg(not(target_arch = "wasm32"))]
 use mix::Mix;
-pub(crate) use mix::ui_cue;
+pub(crate) use mix::{CueStatus, ui_cue};
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn offline_status() -> String { web_pack::offline_status() }
 #[cfg(target_arch = "wasm32")]
@@ -350,8 +354,6 @@ mod native {
             self.ambience.set(self.stream_handle.as_ref(), levels.map(|g| g * self.gain * self.scene.mix.ambience));
         }
 
-        pub fn play_break(&self) { self.cue("break", Sound::Break, 0.58, 0., 1.); }
-        pub fn play_place(&self) { self.cue("place", Sound::Place, 0.55, 0., 1.); }
         /// Thunder — fired by a lightning strike during a thunderstorm.
         /// `gain` is the per-strike factor (distance fall-off times the
         /// Thunder slider, `thunder.rs`); it multiplies the master volume.
@@ -366,8 +368,6 @@ mod native {
         }
         /// Living-world ambience: a soft cricket trill.
         pub fn play_insects(&self) { self.play(Sound::Insects); }
-        /// One bite of food (the eating presentation, `eating.rs`).
-        pub fn play_munch(&self) { self.play(Sound::Munch); }
 
         fn play(&self, sound: Sound) {
             self.play_scaled(sound, 1.0);
@@ -492,8 +492,6 @@ mod wasm {
             self.ambience.set(output, levels);
         }
 
-        pub fn play_break(&self) { self.cue("break", Sound::Break, 0.58, 0., 1.); }
-        pub fn play_place(&self) { self.cue("place", Sound::Place, 0.55, 0., 1.); }
         /// Thunder at `gain` (distance fall-off times the Thunder slider,
         /// `thunder.rs`), on top of the master node. The buffer is the same
         /// synthesised, cached one as on native; the per-play gain is a
@@ -508,8 +506,6 @@ mod wasm {
         }
         /// Living-world ambience: a soft cricket trill.
         pub fn play_insects(&self) { self.play(Sound::Insects); }
-        /// One bite of food (the eating presentation, `eating.rs`).
-        pub fn play_munch(&self) { self.play(Sound::Munch); }
 
         /// The cached `AudioBuffer` for `sound`, rendering it on first use.
         fn buffer_for(&self, ctx: &web_sys::AudioContext, sound: Sound) -> Option<web_sys::AudioBuffer> {

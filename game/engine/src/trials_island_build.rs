@@ -17,8 +17,12 @@ use crate::trials_island_layout::{District, IslandLayout, SlotInput, SlotState};
 use crate::world::World;
 
 /// The world folder of the island (`ArenaMode::Resume`: one persistent world).
-pub fn island_folder() -> String {
-    crate::scenario::experience_world_slug(&crate::scenario::trials_island_def().display_name)
+pub fn island_folder() -> &'static str {
+    // The bundled definition is immutable. Both frames and ticks check the folder.
+    static FOLDER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        crate::scenario::experience_world_slug(&crate::scenario::trials_island_def().display_name)
+    });
+    FOLDER.as_str()
 }
 
 /// Which district a trial stands in (the gallery's rows).

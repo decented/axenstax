@@ -875,6 +875,18 @@ pub fn tick_projectiles(
     registry: &BlockRegistry,
     shooter_sneaking: &std::collections::HashMap<usize, bool>,
 ) -> u32 {
+    tick_projectiles_observed(ecs, world, registry, shooter_sneaking, |_, _| {})
+}
+
+/// Report physical contacts before removal. No hit, damage or ownership data
+/// is inferred from a vanished body, and the observer cannot change the ECS.
+pub(crate) fn tick_projectiles_observed(
+    ecs: &mut hecs::World,
+    world: &World,
+    registry: &BlockRegistry,
+    shooter_sneaking: &std::collections::HashMap<usize, bool>,
+    mut contact: impl FnMut(Vec3, Option<crate::block::BlockId>),
+) -> u32 {
     // Pass 1: snapshot projectiles + mob targets so we can mutate without
     // overlapping borrows in the second pass.
     let projectiles: Vec<(hecs::Entity, Vec3, Vec3, f32, bool, Option<Shooter>)> = ecs
@@ -907,6 +919,7 @@ pub fn tick_projectiles(
         let by = new_pos.y.floor() as i32;
         let bz = new_pos.z.floor() as i32;
         if world.is_solid(bx, by, bz, registry) {
+            contact(new_pos, Some(world.get_block(bx, by, bz)));
             to_despawn.push(proj_id);
             continue;
         }
@@ -931,6 +944,7 @@ pub fn tick_projectiles(
             }
         }
         if let Some(mob_id) = hit_mob {
+            contact(new_pos, None);
             hits.push((mob_id, damage, is_blunt, owner));
             to_despawn.push(proj_id);
             hit_count += 1;
@@ -1901,7 +1915,11 @@ mod tests {
             .map(|(id, _)| id)
             .unwrap();
         let before = ecs.get::<&crate::combat::Health>(cow_id).unwrap().current;
-        let hits = tick_projectiles(&mut ecs, &world, &registry, &Default::default());
+        let mut contacts = Vec::new();
+        let hits = tick_projectiles_observed(&mut ecs, &world, &registry, &Default::default(),
+            |pos, block| contacts.push((pos, block)));
+        assert_eq!(contacts.len(), 1);
+        assert!(contacts[0].1.is_none());
         let after = ecs.get::<&crate::combat::Health>(cow_id).unwrap().current;
         assert_eq!(hits, 1);
         assert!(after < before, "cow should have taken damage (before={before}, after={after})");

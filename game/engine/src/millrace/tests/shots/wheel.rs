@@ -20,11 +20,14 @@ pub(super) fn compare(hg: &mut HeadlessGame, out: &Path) {
             .crop_imm(image.width() / 2 - 80, image.height() / 2 - 80, 160, 160)
             .to_rgb8()
     };
+    // The built-in wheel has four spokes and eight paddle beats per
+    // turn. Two beats repeat both stock faces, including the classic one.
+    let stroke = crate::audio::wheel::PADDLE_TICKS as u64;
     let a = capture("06a-stroke", 0, false);
-    let b = capture("06b-stroke", 8, false);
-    let next = capture("06c-next", 17, false);
-    let static_a = capture("06d-reduced", 17, true);
-    let static_b = capture("06e-reduced", 25, true);
+    let b = capture("06b-stroke", stroke / 2, false);
+    let next = capture("06c-next", 2 * stroke, false);
+    let static_a = capture("06d-reduced", 2 * stroke, true);
+    let static_b = capture("06e-reduced", 2 * stroke + stroke / 2, true);
     s.tick_counter = time;
     s.graphics.reduce_motion = reduce;
     s.present_ambience(0.25);
@@ -33,7 +36,7 @@ pub(super) fn compare(hg: &mut HeadlessGame, out: &Path) {
         changed > 120 && changed < 160 * 160 / 2,
         "expected a moving paddle face, got {changed} changed pixels"
     );
-    assert!(a == next, "one stroke should return to the same picture");
+    assert!(a == next, "two strokes should return to the same picture");
     assert!(
         a != static_a && b != static_a,
         "restore the still face when motion is reduced"

@@ -599,6 +599,346 @@
       "source": "Peludo https://opengameart.org/content/water-splash-and-sand-footsteps + TinyWorlds https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud",
       "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
       "changes": "Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis"
+    },
+    "wind": {
+      "path": "/static/audio/v1/wind.0f229ed923814073.ogg",
+      "bytes": 47715,
+      "sha256": "0f229ed9238140735ffbc73aa08ad37f4255b30c6405375c1782181fbb387645",
+      "title": "Wind through the pass",
+      "creator": "decented",
+      "source": "AxeNStax original master / wind.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Original stereo synthesis, mixed, looped and encoded to Ogg Vorbis"
+    },
+    "surf": {
+      "path": "/static/audio/v1/surf.b8338bcd887b0899.ogg",
+      "bytes": 71740,
+      "sha256": "b8338bcd887b08990deae0078a01f6f03c13273413953e4f8e80f745598d7908",
+      "title": "Breaking shore",
+      "creator": "decented",
+      "source": "AxeNStax original master / surf.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Original stereo synthesis, mixed, looped and encoded to Ogg Vorbis"
+    },
+    "submerged": {
+      "path": "/static/audio/v1/submerged.d2218307190d269b.ogg",
+      "bytes": 29617,
+      "sha256": "d2218307190d269b757ac347c0f9c0fd1469ac4aefddb219b4fe2e3e61e44c5e",
+      "title": "Below the surface",
+      "creator": "decented",
+      "source": "AxeNStax original master / submerged.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Original stereo synthesis, mixed, looped and encoded to Ogg Vorbis"
+    },
+    "embers": {
+      "path": "/static/audio/v1/embers.7e2e6dcd88eba43b.ogg",
+      "bytes": 120349,
+      "sha256": "7e2e6dcd88eba43b7877c4ff58bc446c27eaa4fea7b848d4ade640e5cd7a1d37",
+      "title": "Banked coals",
+      "creator": "decented",
+      "source": "AxeNStax original master / embers.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Original stereo synthesis, mixed, looped and encoded to Ogg Vorbis"
+    },
+    "creature_horse": {
+      "path": "/static/audio/v1/creature_horse.39e32a7d5fe5c5f3.ogg",
+      "bytes": 15123,
+      "sha256": "39e32a7d5fe5c5f372b707d8dd5f346a4b0dc3ce3bed81891d4828be23d62d8b",
+      "title": "Neighing of a Horse#1",
+      "creator": "DenisChardonnet",
+      "source": "https://bigsoundbank.com/neighing-of-a-horse-1-s0284.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "CC0 source excerpt 0.140\u20131.470s, mono, high-pass 70Hz, edge fades, level adjusted, Vorbis encoded"
+    },
+    "creature_goat": {
+      "path": "/static/audio/v1/creature_goat.193564972d6c65b4.ogg",
+      "bytes": 13598,
+      "sha256": "193564972d6c65b4f96066671e366d59248bfd74bc58d8dbf01db5bb6de0e1c0",
+      "title": "Goat#1",
+      "creator": "Joseph SARDIN",
+      "source": "https://bigsoundbank.com/goat-1-s1380.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "CC0 source excerpt 0.045\u20131.190s, mono, high-pass 70Hz, edge fades, level adjusted, Vorbis encoded"
+    },
+    "creature_donkey": {
+      "path": "/static/audio/v1/creature_donkey.231ee93e06549ed3.ogg",
+      "bytes": 20624,
+      "sha256": "231ee93e06549ed328ea1c1e5e2bf36528fcc5e65543802bd590e85467bf2e4e",
+      "title": "Donkey, braying#2",
+      "creator": "Joseph SARDIN",
+      "source": "https://bigsoundbank.com/donkey-braying-2-s1550.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "CC0 source excerpt 2.480\u20134.520s, mono, high-pass 70Hz, edge fades, level adjusted, Vorbis encoded"
+    },
+    "creature_parrot": {
+      "path": "/static/audio/v1/creature_parrot.47712aa3cc538842.ogg",
+      "bytes": 10666,
+      "sha256": "47712aa3cc538842f76338f9f0751cb29329ab54e41eaf45d163ecd265665f4f",
+      "title": "Cockatiel parakeet#1",
+      "creator": "Joseph SARDIN",
+      "source": "https://bigsoundbank.com/cockatiel-parakeet-1-s2769.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "CC0 source excerpt 0.180\u20131.060s, mono, high-pass 70Hz, edge fades, level adjusted, Vorbis encoded"
+    },
+    "creature_hoof": {
+      "path": "/static/audio/v1/creature_hoof.a0544225ddc0da12.ogg",
+      "bytes": 6438,
+      "sha256": "a0544225ddc0da126cb888bf4d17672a624ad8339ce8ef0a928c640407c5bf48",
+      "title": "Horse Walking on a Path",
+      "creator": "Joseph SARDIN",
+      "source": "https://bigsoundbank.com/horse-walking-on-a-path-s1854.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "CC0 source excerpt 31.240\u201331.540s, mono, high-pass 95Hz, edge fades, level adjusted, Vorbis encoded"
+    },
+    "creature_wing": {
+      "path": "/static/audio/v1/creature_wing.cfab4504699b1623.ogg",
+      "bytes": 10402,
+      "sha256": "cfab4504699b16238f68c07f8098032adab15fb908088c5923663dbcb00ad04e",
+      "title": "Flight Bird#1",
+      "creator": "Joseph SARDIN",
+      "source": "https://bigsoundbank.com/flight-bird-1-s2891.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "CC0 source excerpt 0.570\u20131.210s, mono, high-pass 100Hz, edge fades, level adjusted, Vorbis encoded"
+    },
+    "creature_mule": {
+      "path": "/static/audio/v1/creature_mule.defae7cf9f00d3ef.ogg",
+      "bytes": 9518,
+      "sha256": "defae7cf9f00d3ef3c2bd8e2332344ed7b1acd6142acfd4c46af656d553381d8",
+      "title": "Mule\u2019s short hybrid snort",
+      "creator": "DenisChardonnet; Joseph SARDIN",
+      "source": "Breath of a horse#2 https://bigsoundbank.com/breath-of-a-horse-2-s0286.html; Donkey, braying#2 https://bigsoundbank.com/donkey-braying-2-s1550.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "Designed from CC0 horse snort and shortened, pitched donkey syllable; trimmed, overlapped, high-passed, faded, level adjusted and encoded; simulated hybrid, no mule field recording"
+    },
+    "creature_rabbit": {
+      "path": "/static/audio/v1/creature_rabbit.3cb3ca8cd8adecf8.ogg",
+      "bytes": 5337,
+      "sha256": "3cb3ca8cd8adecf82f541691ad2d626374dd5d05b8511331107b80f6e4feba4a",
+      "title": "Rabbit thump",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_rabbit.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Two short dry pad contacts and soil rustle; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_bee": {
+      "path": "/static/audio/v1/creature_bee.6870ce50f204bdf9.ogg",
+      "bytes": 11819,
+      "sha256": "6870ce50f204bdf9baa0ea33761d4ac812e4298c1f9900c1816d747becc1197a",
+      "title": "Bee wingbeat",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_bee.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Modulated insect wing pulses, air flutter and fly-by envelope; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_villager": {
+      "path": "/static/audio/v1/creature_villager.0361a589972830c4.ogg",
+      "bytes": 7164,
+      "sha256": "0361a589972830c41fb21bbbcc1c17e2d0781d35f92a0ad2b04571f84c6771f3",
+      "title": "Villager linen rustle",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_villager.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Linen and leather friction; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_peddler": {
+      "path": "/static/audio/v1/creature_peddler.eb999a246e5349a9.ogg",
+      "bytes": 8957,
+      "sha256": "eb999a246e5349a9a889196b4a72a3d4c2723edceab48b84a5d0f3cde0182ae6",
+      "title": "Peddler pack and wares",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_peddler.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Pack cloth and small carried objects; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_brigand": {
+      "path": "/static/audio/v1/creature_brigand.e5b0af8b79bd681a.ogg",
+      "bytes": 7501,
+      "sha256": "e5b0af8b79bd681a51aaeca958044791041a6d8ed58757d4a23bd0fb5fa39d49",
+      "title": "Brigand leather gear",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_brigand.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Rough strap friction with muted buckle knocks; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_marauder": {
+      "path": "/static/audio/v1/creature_marauder.e7dd2483442f84e0.ogg",
+      "bytes": 8828,
+      "sha256": "e7dd2483442f84e070dff1e92ee6fc9965fec4bd528d170354b76afabc4a1205",
+      "title": "Marauder steel and straps",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_marauder.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Irregular weapon and buckle contacts; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_berserker": {
+      "path": "/static/audio/v1/creature_berserker.9cda5473eaaae6ed.ogg",
+      "bytes": 9087,
+      "sha256": "9cda5473eaaae6ed60bda2150414fff96ea86c2cacb10f63826bab2aafc6821e",
+      "title": "Berserker strained breath",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_berserker.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Low uneven respiratory turbulence through a resonant throat, no language; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_knight": {
+      "path": "/static/audio/v1/creature_knight.4bf71a07e5050eb3.ogg",
+      "bytes": 9375,
+      "sha256": "4bf71a07e5050eb311f0750ecdffb2377192dd8455dd8632f612dc70ff0339c1",
+      "title": "Knight armour plates",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_knight.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Overlapping steel plate resonances and cloth-damped joints; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_nostrich": {
+      "path": "/static/audio/v1/creature_nostrich.52b8fe9080fca308.ogg",
+      "bytes": 10623,
+      "sha256": "52b8fe9080fca308de6a7fc12e0e92a83da7eec0704fa47826a6ff3b1f4bb5ea",
+      "title": "Nostrich low boom",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_nostrich.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Original call design with two hollow air-sac notes for the fictional bird; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_bear": {
+      "path": "/static/audio/v1/creature_bear.ef207e45e0d5c316.ogg",
+      "bytes": 10598,
+      "sha256": "ef207e45e0d5c3169b1605d1a41e55b64738adf429219405d421fa34bfcbf7ca",
+      "title": "Brown bear huff",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_bear.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Low irregular throaty huff with rough inhalation/exhalation; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_polar_bear": {
+      "path": "/static/audio/v1/creature_polar_bear.07400643b7610f31.ogg",
+      "bytes": 10520,
+      "sha256": "07400643b7610f31ca5dff5face5863be24dff3ad62daaad3788e3f24243ed57",
+      "title": "Polar bear breath and chuff",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_polar_bear.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Short low chuff followed by a sharper breath; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_hyena": {
+      "path": "/static/audio/v1/creature_hyena.b384d08e6b429b9b.ogg",
+      "bytes": 11264,
+      "sha256": "b384d08e6b429b9b4a331f7a6890d58ca3421ef8dd50cdeb598073e23c8573a3",
+      "title": "Hyena cackle",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_hyena.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Irregular clipped upward cackle syllables with breath and formants; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_fox": {
+      "path": "/static/audio/v1/creature_fox.231b791b07bec980.ogg",
+      "bytes": 7714,
+      "sha256": "231b791b07bec98085bbc8826a6fa446e30c6fbf788f6ff9520ab326edafd496",
+      "title": "Fox short bark",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_fox.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Two intentionally brief, sharp, nasal barking calls; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_reindeer": {
+      "path": "/static/audio/v1/creature_reindeer.ce0f033e84831711.ogg",
+      "bytes": 9459,
+      "sha256": "ce0f033e8483171187a3fddddade23e1c095d01269c9200fb189d836c1039c5d",
+      "title": "Reindeer nasal grunt",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_reindeer.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Nasal low grunt and short breath release; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_fish": {
+      "path": "/static/audio/v1/creature_fish.d481e3d0320f97bb.ogg",
+      "bytes": 5730,
+      "sha256": "d481e3d0320f97bb033154b80c3cae524279b8e1e75add7d97b6d7d425109110",
+      "title": "Fish tail flick",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_fish.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Narrow little tail-vortex movement; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_squid": {
+      "path": "/static/audio/v1/creature_squid.f453dee1856d5054.ogg",
+      "bytes": 7848,
+      "sha256": "f453dee1856d5054960f24502e6f64a49eb367c9641f803c4009502d03f7cdad",
+      "title": "Squid jet",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_squid.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Short underwater propulsive jet and soft bubbles; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_glow_squid": {
+      "path": "/static/audio/v1/creature_glow_squid.43447d35b19534a8.ogg",
+      "bytes": 9114,
+      "sha256": "43447d35b19534a8754a765c58a675558c55323704bdae520a40bfa1ed184e75",
+      "title": "Glow squid slow pulse",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_glow_squid.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Soft dual pulse of water movement, no artificial sparkle voice; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_shark": {
+      "path": "/static/audio/v1/creature_shark.3ed5deabc8287dbe.ogg",
+      "bytes": 9850,
+      "sha256": "3ed5deabc8287dbe7f5d0fd55eef66203eaa4e26eb5f0872af8e25e56bdbc457",
+      "title": "Shark tail displacement",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_shark.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Heavy broad-band low water displacement; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_swim": {
+      "path": "/static/audio/v1/creature_swim.5b105fee956af8e8.ogg",
+      "bytes": 6072,
+      "sha256": "5b105fee956af8e865e829c7a17cfbca8484c76722b20e31bf29ec6d06390be5",
+      "title": "Animal wading",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_swim.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Near-surface animal step through water; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_crab": {
+      "path": "/static/audio/v1/creature_crab.5fd1dba97e6d063a.ogg",
+      "bytes": 6295,
+      "sha256": "5fd1dba97e6d063abbd203c916405a70ec5826833b815c8d657a879508a1c037",
+      "title": "Crab leg scuttle",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_crab.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Small hard alternating leg taps and sand grains; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_blimp": {
+      "path": "/static/audio/v1/creature_blimp.bdba847c65374cc4.ogg",
+      "bytes": 8998,
+      "sha256": "bdba847c65374cc4047024dfecee17bb959a4070872eddd6ffc705f0e6be2397",
+      "title": "Blimp rope and sail creak",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_blimp.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Moving rope under tension, canvas flap and gust; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_paw": {
+      "path": "/static/audio/v1/creature_paw.a400fb0a11695597.ogg",
+      "bytes": 5218,
+      "sha256": "a400fb0a116955972b1787c49da1a794df8471e29fe1c3a9531372e48af02589",
+      "title": "Animal pawstep",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_paw.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Soft pad compression and fur/grit contact; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_foot": {
+      "path": "/static/audio/v1/creature_foot.dca033729532fa81.ogg",
+      "bytes": 5194,
+      "sha256": "dca033729532fa810ce87a7420ee036a6f5b101ddb28d601cece48b38ddc0661",
+      "title": "Creature footfall",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_foot.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Dry sole and dirt impact with a small granular tail; original synthesis, level adjusted, edge faded, Vorbis encoded"
     }
   },
   "ultra": {
@@ -1201,6 +1541,346 @@
       "source": "Peludo https://opengameart.org/content/water-splash-and-sand-footsteps + TinyWorlds https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud",
       "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
       "changes": "Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis"
+    },
+    "wind": {
+      "path": "/static/audio/v1/wind.4ede08ff9f5d1d82.ogg",
+      "bytes": 59485,
+      "sha256": "4ede08ff9f5d1d82397e5623c2bc57e796f60cd296544662f6502e27fef48025",
+      "title": "Wind through the pass",
+      "creator": "decented",
+      "source": "AxeNStax original master / wind.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Original stereo synthesis, mixed, looped and encoded to Ogg Vorbis"
+    },
+    "surf": {
+      "path": "/static/audio/v1/surf.fc30b15156d002b1.ogg",
+      "bytes": 114879,
+      "sha256": "fc30b15156d002b10cc827122bddaee02c5f8d4ece78d67fd59f5c7f4d3a86a5",
+      "title": "Breaking shore",
+      "creator": "decented",
+      "source": "AxeNStax original master / surf.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Original stereo synthesis, mixed, looped and encoded to Ogg Vorbis"
+    },
+    "submerged": {
+      "path": "/static/audio/v1/submerged.cd73207d45df4d17.ogg",
+      "bytes": 42013,
+      "sha256": "cd73207d45df4d1798b57b1a9a55fa69e9e269ad01ca5b251c68ce189deaa752",
+      "title": "Below the surface",
+      "creator": "decented",
+      "source": "AxeNStax original master / submerged.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Original stereo synthesis, mixed, looped and encoded to Ogg Vorbis"
+    },
+    "embers": {
+      "path": "/static/audio/v1/embers.554f262964b807bd.ogg",
+      "bytes": 313693,
+      "sha256": "554f262964b807bdb5bf47bb2ecc92719df4e962ce7c1d92927c41c682bb4ed1",
+      "title": "Banked coals",
+      "creator": "decented",
+      "source": "AxeNStax original master / embers.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Original stereo synthesis, mixed, looped and encoded to Ogg Vorbis"
+    },
+    "creature_horse": {
+      "path": "/static/audio/v1/creature_horse.400da31060cf9d2d.ogg",
+      "bytes": 21049,
+      "sha256": "400da31060cf9d2d37d389356e33950c227f134ad72efc16ec4d46862dc8915a",
+      "title": "Neighing of a Horse#1",
+      "creator": "DenisChardonnet",
+      "source": "https://bigsoundbank.com/neighing-of-a-horse-1-s0284.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "CC0 source excerpt 0.140\u20131.470s, mono, high-pass 70Hz, edge fades, level adjusted, Vorbis encoded"
+    },
+    "creature_goat": {
+      "path": "/static/audio/v1/creature_goat.c0503ce1f1a8eadc.ogg",
+      "bytes": 19741,
+      "sha256": "c0503ce1f1a8eadccc9318009c7f3cd578a6afb3a25e65aec590e5fde65e0c2e",
+      "title": "Goat#1",
+      "creator": "Joseph SARDIN",
+      "source": "https://bigsoundbank.com/goat-1-s1380.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "CC0 source excerpt 0.045\u20131.190s, mono, high-pass 70Hz, edge fades, level adjusted, Vorbis encoded"
+    },
+    "creature_donkey": {
+      "path": "/static/audio/v1/creature_donkey.dedf5ec4f03728e5.ogg",
+      "bytes": 28902,
+      "sha256": "dedf5ec4f03728e5a429babcc210ebbf19fe628057a17caacec53f7af317668d",
+      "title": "Donkey, braying#2",
+      "creator": "Joseph SARDIN",
+      "source": "https://bigsoundbank.com/donkey-braying-2-s1550.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "CC0 source excerpt 2.480\u20134.520s, mono, high-pass 70Hz, edge fades, level adjusted, Vorbis encoded"
+    },
+    "creature_parrot": {
+      "path": "/static/audio/v1/creature_parrot.82d591d03b1d9df5.ogg",
+      "bytes": 14828,
+      "sha256": "82d591d03b1d9df551dd937f37902cc80b256c5748951cfea234d7de568afa45",
+      "title": "Cockatiel parakeet#1",
+      "creator": "Joseph SARDIN",
+      "source": "https://bigsoundbank.com/cockatiel-parakeet-1-s2769.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "CC0 source excerpt 0.180\u20131.060s, mono, high-pass 70Hz, edge fades, level adjusted, Vorbis encoded"
+    },
+    "creature_hoof": {
+      "path": "/static/audio/v1/creature_hoof.aa907239ae6127fa.ogg",
+      "bytes": 8917,
+      "sha256": "aa907239ae6127faaba7a0547c1e71d5c51a90030088e1b9c2c2c8f22bf2331f",
+      "title": "Horse Walking on a Path",
+      "creator": "Joseph SARDIN",
+      "source": "https://bigsoundbank.com/horse-walking-on-a-path-s1854.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "CC0 source excerpt 31.240\u201331.540s, mono, high-pass 95Hz, edge fades, level adjusted, Vorbis encoded"
+    },
+    "creature_wing": {
+      "path": "/static/audio/v1/creature_wing.47ecd7a187c5183b.ogg",
+      "bytes": 17893,
+      "sha256": "47ecd7a187c5183b7ac8a3c682e1d83e565278fc951df148ced12bb36dc94649",
+      "title": "Flight Bird#1",
+      "creator": "Joseph SARDIN",
+      "source": "https://bigsoundbank.com/flight-bird-1-s2891.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "CC0 source excerpt 0.570\u20131.210s, mono, high-pass 100Hz, edge fades, level adjusted, Vorbis encoded"
+    },
+    "creature_mule": {
+      "path": "/static/audio/v1/creature_mule.f6c52334e4294534.ogg",
+      "bytes": 13088,
+      "sha256": "f6c52334e42945346c5b1d2cf4103f525dd0088143a2fc51d8b9c6ccc54568a8",
+      "title": "Mule\u2019s short hybrid snort",
+      "creator": "DenisChardonnet; Joseph SARDIN",
+      "source": "Breath of a horse#2 https://bigsoundbank.com/breath-of-a-horse-2-s0286.html; Donkey, braying#2 https://bigsoundbank.com/donkey-braying-2-s1550.html",
+      "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "changes": "Designed from CC0 horse snort and shortened, pitched donkey syllable; trimmed, overlapped, high-passed, faded, level adjusted and encoded; simulated hybrid, no mule field recording"
+    },
+    "creature_rabbit": {
+      "path": "/static/audio/v1/creature_rabbit.7f9790762f6ae7e3.ogg",
+      "bytes": 6813,
+      "sha256": "7f9790762f6ae7e32c65d85e7cf19a44c5a3cc5ad55c3acbf8b57922edc6c79e",
+      "title": "Rabbit thump",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_rabbit.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Two short dry pad contacts and soil rustle; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_bee": {
+      "path": "/static/audio/v1/creature_bee.0da20835920f6e45.ogg",
+      "bytes": 15931,
+      "sha256": "0da20835920f6e45539859b4503f2ac3a1bf933af35066655135a7eb5fcc3f0b",
+      "title": "Bee wingbeat",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_bee.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Modulated insect wing pulses, air flutter and fly-by envelope; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_villager": {
+      "path": "/static/audio/v1/creature_villager.9a3e2b3ab292ade8.ogg",
+      "bytes": 9558,
+      "sha256": "9a3e2b3ab292ade85a265054d6d07ac61b5b4b928fe36d293d8c2d350a1a9423",
+      "title": "Villager linen rustle",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_villager.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Linen and leather friction; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_peddler": {
+      "path": "/static/audio/v1/creature_peddler.f29037525eb0b36b.ogg",
+      "bytes": 12429,
+      "sha256": "f29037525eb0b36bf27076194e508bfc14df27c1144cafd24a1e747291bdda41",
+      "title": "Peddler pack and wares",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_peddler.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Pack cloth and small carried objects; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_brigand": {
+      "path": "/static/audio/v1/creature_brigand.b46f4dad5569b7d3.ogg",
+      "bytes": 10238,
+      "sha256": "b46f4dad5569b7d389c02d4abe2d5169bc56317daa14675f2329ba7190d5bdc2",
+      "title": "Brigand leather gear",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_brigand.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Rough strap friction with muted buckle knocks; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_marauder": {
+      "path": "/static/audio/v1/creature_marauder.5c7d5a780d17d0eb.ogg",
+      "bytes": 12273,
+      "sha256": "5c7d5a780d17d0eb8b6d7d8988cfd51e3514e4720eee89d58a2785dd15934a73",
+      "title": "Marauder steel and straps",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_marauder.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Irregular weapon and buckle contacts; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_berserker": {
+      "path": "/static/audio/v1/creature_berserker.216cc4aef8ced61b.ogg",
+      "bytes": 12045,
+      "sha256": "216cc4aef8ced61b1978f8cdbe94fe4557d6e4588a545f118a7ff9f3831b27d1",
+      "title": "Berserker strained breath",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_berserker.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Low uneven respiratory turbulence through a resonant throat, no language; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_knight": {
+      "path": "/static/audio/v1/creature_knight.5f3ddb5ba6b4ffdf.ogg",
+      "bytes": 13558,
+      "sha256": "5f3ddb5ba6b4ffdff401ff61041c02d2fc8ece42d32ff36b267e418210661ab1",
+      "title": "Knight armour plates",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_knight.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Overlapping steel plate resonances and cloth-damped joints; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_nostrich": {
+      "path": "/static/audio/v1/creature_nostrich.6f4de2ae9435d844.ogg",
+      "bytes": 15392,
+      "sha256": "6f4de2ae9435d844d4a9ae52567de810cadca30298d15e87db314c568eea0aff",
+      "title": "Nostrich low boom",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_nostrich.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Original call design with two hollow air-sac notes for the fictional bird; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_bear": {
+      "path": "/static/audio/v1/creature_bear.b43ada04555d251a.ogg",
+      "bytes": 13851,
+      "sha256": "b43ada04555d251a8af0c4301ea294b43aafb58ac4cdd72208cd3d97cfb053ef",
+      "title": "Brown bear huff",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_bear.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Low irregular throaty huff with rough inhalation/exhalation; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_polar_bear": {
+      "path": "/static/audio/v1/creature_polar_bear.d7c00bfcb6d5bd8e.ogg",
+      "bytes": 14376,
+      "sha256": "d7c00bfcb6d5bd8e25b822efcae52400f60d66c63ac689d9e1d449293e5f8843",
+      "title": "Polar bear breath and chuff",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_polar_bear.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Short low chuff followed by a sharper breath; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_hyena": {
+      "path": "/static/audio/v1/creature_hyena.0d19c9b7386bfe61.ogg",
+      "bytes": 16043,
+      "sha256": "0d19c9b7386bfe61147e40d1329c5386a1cda19545bbc1287e74f3992cd217ae",
+      "title": "Hyena cackle",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_hyena.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Irregular clipped upward cackle syllables with breath and formants; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_fox": {
+      "path": "/static/audio/v1/creature_fox.7363f4742e00df98.ogg",
+      "bytes": 10340,
+      "sha256": "7363f4742e00df9814eee917494a79c671bb220fdc445a0df43a3a92657a4b0a",
+      "title": "Fox short bark",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_fox.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Two intentionally brief, sharp, nasal barking calls; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_reindeer": {
+      "path": "/static/audio/v1/creature_reindeer.f8f38bc0b4f02cb4.ogg",
+      "bytes": 12293,
+      "sha256": "f8f38bc0b4f02cb4d1326a2e879649ea3e7acd747ab149dac6cb290a87f5c8e1",
+      "title": "Reindeer nasal grunt",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_reindeer.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Nasal low grunt and short breath release; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_fish": {
+      "path": "/static/audio/v1/creature_fish.fd2de3e7804928ba.ogg",
+      "bytes": 7629,
+      "sha256": "fd2de3e7804928baef81ca6592222ae28053a6d180b01e5beabf778a83e4abc0",
+      "title": "Fish tail flick",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_fish.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Narrow little tail-vortex movement; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_squid": {
+      "path": "/static/audio/v1/creature_squid.0271ea012d1f3cb9.ogg",
+      "bytes": 10331,
+      "sha256": "0271ea012d1f3cb9d758568c37795636913eb5537dd03894a6b8c15000776706",
+      "title": "Squid jet",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_squid.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Short underwater propulsive jet and soft bubbles; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_glow_squid": {
+      "path": "/static/audio/v1/creature_glow_squid.4c645ba7370de6e0.ogg",
+      "bytes": 12015,
+      "sha256": "4c645ba7370de6e0271d1db44e111fd424547c2c99ef0f10486a22b26fa21cae",
+      "title": "Glow squid slow pulse",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_glow_squid.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Soft dual pulse of water movement, no artificial sparkle voice; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_shark": {
+      "path": "/static/audio/v1/creature_shark.fa335424a4359291.ogg",
+      "bytes": 12567,
+      "sha256": "fa335424a435929149039f74a79a79843a095e014ae7ae86825dcf6a8cad0fd5",
+      "title": "Shark tail displacement",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_shark.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Heavy broad-band low water displacement; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_swim": {
+      "path": "/static/audio/v1/creature_swim.2cc5b421a336346d.ogg",
+      "bytes": 8062,
+      "sha256": "2cc5b421a336346d504cac2320f615f9a5df7b15abf19568058a070ad3d295c1",
+      "title": "Animal wading",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_swim.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Near-surface animal step through water; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_crab": {
+      "path": "/static/audio/v1/creature_crab.57895dbc4ff73e13.ogg",
+      "bytes": 8711,
+      "sha256": "57895dbc4ff73e13e2e414ad2afad4c9e79701fabf8e834a99cd61814061ddae",
+      "title": "Crab leg scuttle",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_crab.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Small hard alternating leg taps and sand grains; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_blimp": {
+      "path": "/static/audio/v1/creature_blimp.8ffc128f21ce9a45.ogg",
+      "bytes": 12501,
+      "sha256": "8ffc128f21ce9a45275f7791b154045f68fc46ec795f4b86ba0d01369c561ce9",
+      "title": "Blimp rope and sail creak",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_blimp.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Moving rope under tension, canvas flap and gust; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_paw": {
+      "path": "/static/audio/v1/creature_paw.8b42602f7a552053.ogg",
+      "bytes": 6643,
+      "sha256": "8b42602f7a5520538184b3d86c17b788dbfe0af14fd491b1a939254c51b009f8",
+      "title": "Animal pawstep",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_paw.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Soft pad compression and fur/grit contact; original synthesis, level adjusted, edge faded, Vorbis encoded"
+    },
+    "creature_foot": {
+      "path": "/static/audio/v1/creature_foot.f4df6674b0a92e70.ogg",
+      "bytes": 6631,
+      "sha256": "f4df6674b0a92e7051cd75e009d0507338470c0304594b3f6548565daf10c5e2",
+      "title": "Creature footfall",
+      "creator": "decented",
+      "source": "AxeNStax original master / creature_foot.wav",
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "changes": "Dry sole and dirt impact with a small granular tail; original synthesis, level adjusted, edge faded, Vorbis encoded"
     }
   }
 }

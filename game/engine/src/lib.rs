@@ -1475,7 +1475,9 @@ pub(crate) struct GameState {
     /// Local shelter cues and the shared speaker mix, independent of particle quality.
     pub(crate) rain: crate::rain::Rain,
     pub(crate) wheel_sound: crate::audio::wheel::WheelSound,
+    pub(crate) creature_sounds: crate::game_sounds::CreatureSounds,
     pub(crate) sound_captions: crate::sound_captions::Captions,
+    pub(crate) event_sounds: crate::game_sounds::events::EventSounds,
     /// Scratch instance vec reused every frame (no steady-state allocs).
     pub(crate) particle_instances: Vec<crate::mesh::ParticleInstance>,
     /// Frame clock for the particle sim's dt.
@@ -2021,6 +2023,7 @@ pub(crate) struct GameState {
     )>,
     /// Remote player positions received from the server (avatars to render).
     /// Cross-platform — the browser renders other players when joined.
+    pub(crate) peer_sounds: crate::game_sounds::PeerSounds,
     pub(crate) remote_players: Vec<crate::protocol::PlayerState>,
     /// Tier 3 S8g-2 — the other players' ropes as the last valid `player_ropes` list said
     /// (`rope_wire::intake`, on the joined path and the host loopback alike).
@@ -2630,7 +2633,9 @@ impl GameState {
             particles: crate::particles::ParticleSystem::new(),
             rain: Default::default(),
             wheel_sound: Default::default(),
+            creature_sounds: Default::default(),
             sound_captions: Default::default(),
+            event_sounds: Default::default(),
             particle_instances: Vec::new(),
             last_particle_frame: Instant::now(),
             particle_ambient_accum: 0.0,
@@ -2870,6 +2875,7 @@ impl GameState {
             pending_ghost_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]
             pending_mc_import: None,
+            peer_sounds: Default::default(),
             remote_players: Vec::new(),
             peer_ropes: Default::default(),
             host_rope_log: Default::default(),
@@ -3062,21 +3068,22 @@ impl GameState {
     /// 10 % durability. No-op when the tool didn't cross the threshold this
     /// use. Called from every site that invokes `use_hotbar_tool` so the
     /// kid is never surprised by a snapped pickaxe.
-    pub(crate) fn handle_tool_use(&mut self, result: Option<crate::inventory::ToolUseInfo>) {
+    pub(crate) fn handle_tool_use(&mut self, pidx: usize, result: Option<crate::inventory::ToolUseInfo>) {
         const LOW_THRESHOLD: f32 = 0.10;
         let Some(info) = result else { return; };
-        if info.just_broke {
-            self.toast = Some((
-                format!("Your {} broke!", info.display_name),
-                Instant::now() + Duration::from_secs(3),
-            ));
+        let (cue, message) = if info.just_broke {
+            (crate::game_sounds::actions::TOOL_BROKE, format!("Your {} broke!", info.display_name))
+        } else if info.before_pct > LOW_THRESHOLD && info.after_pct <= LOW_THRESHOLD {
+            (crate::game_sounds::actions::TOOL_WORN, format!("Your {} is almost broken — repair or replace soon.", info.display_name))
+        } else {
             return;
-        }
-        if info.before_pct > LOW_THRESHOLD && info.after_pct <= LOW_THRESHOLD {
-            self.toast = Some((
-                format!("Your {} is almost broken — repair or replace soon.", info.display_name),
-                Instant::now() + Duration::from_secs(3),
-            ));
+        };
+        self.seat_cue(pidx, cue);
+        let warning = Some((message, Instant::now() + Duration::from_secs(3)));
+        if self.players.len() == 1 {
+            self.toast = warning;
+        } else {
+            self.players[pidx].tool_warning = warning;
         }
     }
 }

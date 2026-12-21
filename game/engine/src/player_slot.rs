@@ -33,6 +33,8 @@ pub struct PlayerSlot {
     pub player: Player,
     /// Local cadence follows this seat through a change of screen order.
     pub(crate) sounds: crate::game_sounds::SeatSounds,
+    /// Transient durability warning in this seat's split-screen viewport.
+    pub(crate) tool_warning: Option<(String, web_time::Instant)>,
     /// Camera for this player's viewport.
     pub camera: Camera,
     /// Input state (keyboard/mouse or gamepad). Vestigial — never written; all
@@ -659,6 +661,7 @@ impl PlayerSlot {
         Self {
             player: Player::new(spawn),
             sounds: Default::default(),
+            tool_warning: None,
             camera: Camera::new(spawn, aspect),
             input: InputState::new(),
             inventory: Inventory::new_client(),
@@ -884,7 +887,9 @@ impl PlayerSlot {
     /// The shared rule (`window::wear_armour`): the server wears its copy
     /// of a joiner's armour with it too (C3a-2a).
     pub fn wear_armour(&mut self) {
+        let count = self.armour_slots.iter().flatten().count();
         crate::window::wear_armour(&mut self.armour_slots);
+        self.sounds.armour_broke |= self.armour_slots.iter().flatten().count() < count;
     }
 
     /// True when the creative break cooldown has elapsed, so a block may be

@@ -244,7 +244,7 @@ try {
       for (const name of files.keys()) {
         const buf = await library.decode(ctx, name);
         bytes += buf.length * buf.numberOfChannels * 4;
-        if (["lobby", "stream", "rain", "cave", "forest"].includes(name)) {
+        if (["lobby", "stream", "rain", "cave", "forest", "wind", "surf", "submerged", "embers"].includes(name)) {
           if (buf.numberOfChannels !== 2) throw Error(name + " must be stereo");
           for (let c = 0; c < buf.numberOfChannels; ++c) {
             const channel = buf.getChannelData(c);

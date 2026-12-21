@@ -309,9 +309,11 @@ pub fn lobby_escape(menu: &mut MenuState) -> LobbyEscape {
         menu.card_target = None;
         menu.dialog = MenuDialog::None;
         menu.escape_spent = true;
+        crate::audio::ui_cue(false);
         return LobbyEscape::ClosedDialog;
     }
     if menu.trials_gallery.is_open() || menu.page != LobbyPage::Home || menu.popup_open {
+        crate::audio::ui_cue(false);
         return LobbyEscape::LeaveToPage;
     }
     LobbyEscape::Quit

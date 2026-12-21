@@ -16,14 +16,20 @@ fn ui_cue_for_events(events: &[egui::output::OutputEvent], dial_key: bool) -> Op
         if !info.enabled {
             continue;
         }
-        let choice = matches!(info.typ,
-            WidgetType::Button | WidgetType::Checkbox | WidgetType::RadioButton |
-            WidgetType::SelectableLabel | WidgetType::ComboBox | WidgetType::ColorButton |
+        let discrete_value = matches!(info.typ,
+            WidgetType::Checkbox | WidgetType::RadioButton | WidgetType::RadioGroup |
+            WidgetType::SelectableLabel | WidgetType::ComboBox
+        );
+        let choice = discrete_value || matches!(info.typ,
+            WidgetType::Button | WidgetType::ColorButton |
             WidgetType::CollapsingHeader | WidgetType::Link
         );
         let dial = matches!(info.typ, WidgetType::Slider | WidgetType::DragValue);
         match event {
-            OutputEvent::Clicked(_) | OutputEvent::DoubleClicked(_) if choice => return Some(true),
+            OutputEvent::Clicked(_) | OutputEvent::DoubleClicked(_) | OutputEvent::TripleClicked(_) if choice => return Some(true),
+            // Some accessibility actions change a discrete choice directly,
+            // without egui reporting a click. Colour dials and text stay quiet.
+            OutputEvent::ValueChanged(_) if discrete_value => return Some(true),
             OutputEvent::Clicked(_) if dial => changed = true,
             OutputEvent::FocusGained(_) if choice || dial || info.typ == WidgetType::TextEdit => changed = true,
             OutputEvent::ValueChanged(_) if dial && dial_key => changed = true,
@@ -645,6 +651,18 @@ mod tests {
         assert_eq!(ui_cue_for_events(&[OutputEvent::ValueChanged(typing)], true), None);
         assert_eq!(ui_cue_for_events(&[OutputEvent::ValueChanged(dial.clone())], true), Some(false));
         assert_eq!(ui_cue_for_events(&[OutputEvent::Clicked(dial)], false), Some(false));
+    }
+
+    #[test]
+    fn discrete_accessible_choice_changes_confirm_but_continuous_colour_changes_do_not() {
+        use egui::{WidgetInfo, WidgetType, output::OutputEvent};
+        for typ in [WidgetType::Checkbox, WidgetType::RadioButton, WidgetType::RadioGroup,
+            WidgetType::SelectableLabel, WidgetType::ComboBox] {
+            let info = WidgetInfo::labeled(typ, true, "Choice");
+            assert_eq!(ui_cue_for_events(&[OutputEvent::ValueChanged(info)], false), Some(true));
+        }
+        let colour = WidgetInfo::labeled(WidgetType::ColorButton, true, "Colour");
+        assert_eq!(ui_cue_for_events(&[OutputEvent::ValueChanged(colour)], false), None);
     }
 
     /// Leaving a Trial on the frame its postcard is visible used to destroy

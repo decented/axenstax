@@ -12,7 +12,10 @@ Check that a 4 MiB replacement and import both fail with a quota error,
 the old bytes and card survive reloading, and the same visit can save
 after the limit is removed. Two tabs saving the same visit must keep
 both results. An old tab saving after deletion must get a recovered
-copy while the deleted name stays free. This checks the storage bridge.
+copy while the deleted name stays free. The second test aborts a transaction
+after its write request succeeds, then checks a retry and simultaneous imports
+reserving the same name. Reopening must retain both copies independently.
+These tests check the storage bridge.
 Also exercise the compiled game, its refusal message and Save and Quit.
 
 ## Millrace under file size pressure

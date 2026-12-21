@@ -63,6 +63,7 @@ impl GameServer {
         ecs: &mut hecs::World,
         registry: &crate::block::BlockRegistry,
         sneaking: &std::collections::HashMap<usize, bool>,
+        contact: impl FnMut(glam::Vec3, Option<crate::block::BlockId>),
     ) {
         if self.projectile_phase_open {
             log::error!("D4: a second projectile phase in one logical tick was refused");
@@ -70,7 +71,7 @@ impl GameServer {
         }
         self.projectile_phase_open = true;
         world.sim_tally.bump(SimSystem::Projectiles);
-        crate::entity::tick_projectiles(ecs, world, registry, sneaking);
+        crate::entity::tick_projectiles_observed(ecs, world, registry, sneaking, contact);
     }
 }
 

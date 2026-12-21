@@ -3881,6 +3881,13 @@ fn load_chunk_dir(chunks_dir: &std::path::Path, world: &mut World, at_load: AtLo
     Ok(loaded)
 }
 
+/// The fallback preflight holds the save lock and has checked each file.
+/// Do not enter journal recovery again or move any damaged sections aside.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn load_fallback_sections(dir: &std::path::Path, world: &mut World) -> Result<u32, String> {
+    load_chunk_dir(dir, world, AtLoad::WriteNothing)
+}
+
 /// Apply all persisted **world-level** state from a decoded [`WorldSave`] into
 /// `world`. This is the single source of truth for the post-chunk restore step,
 /// shared by `load_world`, `load_autosave`, and the WASM/cloud apply path so they

@@ -152,7 +152,7 @@ impl GameState {
             match plaque::place_ribbon(&mut self.world, pidx, &arm, cell, gate) {
                 Ok(()) => {
                     self.rebuild_chunk_at(cell.0, cell.1, cell.2);
-                    self.audio.play_place();
+                    self.seat_cue(pidx, crate::game_sounds::actions::ATTACH);
                     HUNG_TOAST
                 }
                 Err(why) => why.line(),

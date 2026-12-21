@@ -127,3 +127,71 @@ sheep · sheep · Joseph SARDIN · Joseph SARDIN https://bigsoundbank.com/sheep-
 wolf · wolf · betchkal · betchkal https://freesound.org/people/betchkal/sounds/500646/ · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
 
 splash · splash · Peludo · Peludo https://opengameart.org/content/water-splash-and-sand-footsteps + TinyWorlds https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud · https://creativecommons.org/publicdomain/zero/1.0/ · Extracted, level adjusted, layered or looped and encoded to Ogg Vorbis
+
+wind · Wind through the pass · decented · AxeNStax original master / wind.wav · https://creativecommons.org/licenses/by/4.0/ · Original stereo synthesis, mixed, looped and encoded to Ogg Vorbis
+
+surf · Breaking shore · decented · AxeNStax original master / surf.wav · https://creativecommons.org/licenses/by/4.0/ · Original stereo synthesis, mixed, looped and encoded to Ogg Vorbis
+
+submerged · Below the surface · decented · AxeNStax original master / submerged.wav · https://creativecommons.org/licenses/by/4.0/ · Original stereo synthesis, mixed, looped and encoded to Ogg Vorbis
+
+embers · Banked coals · decented · AxeNStax original master / embers.wav · https://creativecommons.org/licenses/by/4.0/ · Original stereo synthesis, mixed, looped and encoded to Ogg Vorbis
+
+creature_horse · Neighing of a Horse#1 · DenisChardonnet · https://bigsoundbank.com/neighing-of-a-horse-1-s0284.html · https://creativecommons.org/publicdomain/zero/1.0/ · CC0 source excerpt 0.140–1.470s, mono, high-pass 70Hz, edge fades, level adjusted, Vorbis encoded
+
+creature_goat · Goat#1 · Joseph SARDIN · https://bigsoundbank.com/goat-1-s1380.html · https://creativecommons.org/publicdomain/zero/1.0/ · CC0 source excerpt 0.045–1.190s, mono, high-pass 70Hz, edge fades, level adjusted, Vorbis encoded
+
+creature_donkey · Donkey, braying#2 · Joseph SARDIN · https://bigsoundbank.com/donkey-braying-2-s1550.html · https://creativecommons.org/publicdomain/zero/1.0/ · CC0 source excerpt 2.480–4.520s, mono, high-pass 70Hz, edge fades, level adjusted, Vorbis encoded
+
+creature_parrot · Cockatiel parakeet#1 · Joseph SARDIN · https://bigsoundbank.com/cockatiel-parakeet-1-s2769.html · https://creativecommons.org/publicdomain/zero/1.0/ · CC0 source excerpt 0.180–1.060s, mono, high-pass 70Hz, edge fades, level adjusted, Vorbis encoded
+
+creature_hoof · Horse Walking on a Path · Joseph SARDIN · https://bigsoundbank.com/horse-walking-on-a-path-s1854.html · https://creativecommons.org/publicdomain/zero/1.0/ · CC0 source excerpt 31.240–31.540s, mono, high-pass 95Hz, edge fades, level adjusted, Vorbis encoded
+
+creature_wing · Flight Bird#1 · Joseph SARDIN · https://bigsoundbank.com/flight-bird-1-s2891.html · https://creativecommons.org/publicdomain/zero/1.0/ · CC0 source excerpt 0.570–1.210s, mono, high-pass 100Hz, edge fades, level adjusted, Vorbis encoded
+
+creature_mule · Mule’s short hybrid snort · DenisChardonnet; Joseph SARDIN · Breath of a horse#2 https://bigsoundbank.com/breath-of-a-horse-2-s0286.html; Donkey, braying#2 https://bigsoundbank.com/donkey-braying-2-s1550.html · https://creativecommons.org/publicdomain/zero/1.0/ · Designed from CC0 horse snort and shortened, pitched donkey syllable; trimmed, overlapped, high-passed, faded, level adjusted and encoded; simulated hybrid, no mule field recording
+
+creature_rabbit · Rabbit thump · decented · AxeNStax original master / creature_rabbit.wav · https://creativecommons.org/licenses/by/4.0/ · Two short dry pad contacts and soil rustle; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_bee · Bee wingbeat · decented · AxeNStax original master / creature_bee.wav · https://creativecommons.org/licenses/by/4.0/ · Modulated insect wing pulses, air flutter and fly-by envelope; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_villager · Villager linen rustle · decented · AxeNStax original master / creature_villager.wav · https://creativecommons.org/licenses/by/4.0/ · Linen and leather friction; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_peddler · Peddler pack and wares · decented · AxeNStax original master / creature_peddler.wav · https://creativecommons.org/licenses/by/4.0/ · Pack cloth and small carried objects; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_brigand · Brigand leather gear · decented · AxeNStax original master / creature_brigand.wav · https://creativecommons.org/licenses/by/4.0/ · Rough strap friction with muted buckle knocks; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_marauder · Marauder steel and straps · decented · AxeNStax original master / creature_marauder.wav · https://creativecommons.org/licenses/by/4.0/ · Irregular weapon and buckle contacts; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_berserker · Berserker strained breath · decented · AxeNStax original master / creature_berserker.wav · https://creativecommons.org/licenses/by/4.0/ · Low uneven respiratory turbulence through a resonant throat, no language; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_knight · Knight armour plates · decented · AxeNStax original master / creature_knight.wav · https://creativecommons.org/licenses/by/4.0/ · Overlapping steel plate resonances and cloth-damped joints; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_nostrich · Nostrich low boom · decented · AxeNStax original master / creature_nostrich.wav · https://creativecommons.org/licenses/by/4.0/ · Original call design with two hollow air-sac notes for the fictional bird; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_bear · Brown bear huff · decented · AxeNStax original master / creature_bear.wav · https://creativecommons.org/licenses/by/4.0/ · Low irregular throaty huff with rough inhalation/exhalation; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_polar_bear · Polar bear breath and chuff · decented · AxeNStax original master / creature_polar_bear.wav · https://creativecommons.org/licenses/by/4.0/ · Short low chuff followed by a sharper breath; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_hyena · Hyena cackle · decented · AxeNStax original master / creature_hyena.wav · https://creativecommons.org/licenses/by/4.0/ · Irregular clipped upward cackle syllables with breath and formants; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_fox · Fox short bark · decented · AxeNStax original master / creature_fox.wav · https://creativecommons.org/licenses/by/4.0/ · Two intentionally brief, sharp, nasal barking calls; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_reindeer · Reindeer nasal grunt · decented · AxeNStax original master / creature_reindeer.wav · https://creativecommons.org/licenses/by/4.0/ · Nasal low grunt and short breath release; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_fish · Fish tail flick · decented · AxeNStax original master / creature_fish.wav · https://creativecommons.org/licenses/by/4.0/ · Narrow little tail-vortex movement; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_squid · Squid jet · decented · AxeNStax original master / creature_squid.wav · https://creativecommons.org/licenses/by/4.0/ · Short underwater propulsive jet and soft bubbles; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_glow_squid · Glow squid slow pulse · decented · AxeNStax original master / creature_glow_squid.wav · https://creativecommons.org/licenses/by/4.0/ · Soft dual pulse of water movement, no artificial sparkle voice; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_shark · Shark tail displacement · decented · AxeNStax original master / creature_shark.wav · https://creativecommons.org/licenses/by/4.0/ · Heavy broad-band low water displacement; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_swim · Animal wading · decented · AxeNStax original master / creature_swim.wav · https://creativecommons.org/licenses/by/4.0/ · Near-surface animal step through water; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_crab · Crab leg scuttle · decented · AxeNStax original master / creature_crab.wav · https://creativecommons.org/licenses/by/4.0/ · Small hard alternating leg taps and sand grains; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_blimp · Blimp rope and sail creak · decented · AxeNStax original master / creature_blimp.wav · https://creativecommons.org/licenses/by/4.0/ · Moving rope under tension, canvas flap and gust; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_paw · Animal pawstep · decented · AxeNStax original master / creature_paw.wav · https://creativecommons.org/licenses/by/4.0/ · Soft pad compression and fur/grit contact; original synthesis, level adjusted, edge faded, Vorbis encoded
+
+creature_foot · Creature footfall · decented · AxeNStax original master / creature_foot.wav · https://creativecommons.org/licenses/by/4.0/ · Dry sole and dirt impact with a small granular tail; original synthesis, level adjusted, edge faded, Vorbis encoded

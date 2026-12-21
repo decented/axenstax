@@ -204,18 +204,17 @@ fn commit(world: &mut World, staged: Staged) {
 /// One machine step's work for the Works blocks, telling no one what it made.
 #[cfg(test)]
 pub fn tick(world: &mut World, tick_counter: u64, changes: &mut Vec<BlockChange>) {
-    tick_reporting(world, tick_counter, changes, |_| {});
+    tick_reporting(world, tick_counter, changes, |_, _| {});
 }
 
-/// One machine step's work for the Works blocks. `committed` is called with the record kind of every
-/// machine whose beat committed an item output this step, in cell order (the Trials' `WorksOutput`
-/// facts; a Gas Works's charge makes no item and is not reported). Nothing is collected here: the
-/// caller counts what it delivers, and nothing reads it for the world's own rules.
+/// One machine step's work for the Works blocks. `committed` receives the record kind and cell of
+/// each output or gas charge this step, in cell order. The local presentation consumes these beats;
+/// only actual item outputs count towards Trials. Nothing reads them for the world's own rules.
 pub fn tick_reporting(
     world: &mut World,
     tick_counter: u64,
     changes: &mut Vec<BlockChange>,
-    mut committed: impl FnMut(u8),
+    mut committed: impl FnMut(u8, Cell),
 ) {
     works::sweep(world);
     // Tier 3 S6a (decision 4 b) — the plaque bindings' and rows' sweep, in the same place and manner.
@@ -234,12 +233,14 @@ pub fn tick_reporting(
         }
         if kind == BLOOMERY_KIND {
             if bloomery_step(world, &mut memo, cell, timer, tick_counter) {
-                committed(kind);
+                committed(kind, cell);
             }
             continue;
         }
         if kind == GAS_WORKS_KIND {
-            gas_works_step(world, cell, timer, tick_counter);
+            if gas_works_step(world, cell, timer, tick_counter) {
+                committed(kind, cell);
+            }
             continue;
         }
         let timer = timer.saturating_add(MACHINE_BEAT as u32);
@@ -255,7 +256,7 @@ pub fn tick_reporting(
             _ => false,
         };
         if made {
-            committed(kind);
+            committed(kind, cell);
         }
     }
     world.bloomery_feed = memo;
@@ -356,22 +357,24 @@ pub fn gas_works_resting(m: &super::state::Machine, tick_counter: u64) -> bool {
 /// to the record's timer. On the step the timer reaches [`GAS_WORKS_PERIOD`], and only then, the record is
 /// stamped with `tick_counter` (a charge: no item, no destination) and the remainder (`timer - 2000`) kept.
 /// It needs no feed and no room. A charge counts as working for `works::WORKING_TICKS` (the one rule).
-fn gas_works_step(world: &mut World, cell: Cell, timer: u32, tick_counter: u64) {
+fn gas_works_step(world: &mut World, cell: Cell, timer: u32, tick_counter: u64) -> bool {
     if world.places.machines.get(&cell).is_some_and(|m| gas_works_resting(m, tick_counter)) {
-        return;
+        return false;
     }
     let burnt = burn_a_beat(world, cell, PowerDeviceKind::GasWorks);
     if burnt == 0 {
-        return;
+        return false;
     }
     let mut timer = timer.saturating_add(burnt);
-    if timer >= GAS_WORKS_PERIOD {
+    let charged = timer >= GAS_WORKS_PERIOD;
+    if charged {
         stamp(world, cell, tick_counter);
         timer -= GAS_WORKS_PERIOD;
     }
     if let Some(m) = world.places.machines.get_mut(&cell) {
         m.timer = timer;
     }
+    charged
 }
 
 /// Decision 5: a Stone Mill record within [`FEED_REACH`] on every axis and within the sphere of that

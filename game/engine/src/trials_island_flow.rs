@@ -99,6 +99,11 @@ impl crate::GameState {
         self.island.is_some()
     }
 
+    /// The local island world is identifiable before its first simulation tick.
+    pub(crate) fn in_island_world(&self) -> bool {
+        !self.joined() && self.world_name == build::island_folder() && !self.players.is_empty()
+    }
+
     pub(crate) fn island_card_open(&self) -> bool {
         self.island.as_ref().is_some_and(|v| v.card.is_some())
     }
@@ -113,7 +118,7 @@ impl crate::GameState {
     /// entered, then build, place, hang and watch the doorways.
     pub(crate) fn tick_trials_island(&mut self) {
         if self.island.is_none() {
-            if self.joined() || self.world_name != build::island_folder() || self.players.is_empty() {
+            if !self.in_island_world() {
                 return;
             }
             // The island is a place, not a run: no scenario, no race.

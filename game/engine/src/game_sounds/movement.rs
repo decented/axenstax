@@ -7,6 +7,12 @@ use glam::Vec3;
 #[derive(Default)]
 pub(crate) struct SeatSounds {
     stride: f32,
+    climb: f32,
+    reel: f32,
+    seated: Option<bool>,
+    page: Option<usize>,
+    sighting: bool,
+    pub(crate) armour_broke: bool,
     cart: Option<(u64, Vec3, f32)>,
     pending: Option<Contact>,
     last_health: Option<f32>,
@@ -21,6 +27,7 @@ pub(crate) struct Motion {
     ground: bool,
     wet: bool,
     flying: bool,
+    rope: Option<crate::grapple::Rope>,
 }
 
 impl Motion {
@@ -31,6 +38,7 @@ impl Motion {
             ground: p.on_ground,
             wet: p.in_water,
             flying: p.flying,
+            rope: p.rope,
         }
     }
 }
@@ -38,6 +46,10 @@ impl Motion {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Contact {
     Jump,
+    Rung,
+    Reel,
+    Release,
+    TakeOff,
     Splash(f32),
     Landing(f32),
     Stride { running: bool, quiet: bool },
@@ -61,6 +73,46 @@ impl SeatSounds {
     }
     pub(crate) fn swing_started(&mut self, held: bool) -> bool {
         !std::mem::replace(&mut self.swinging, held) && held
+    }
+
+    pub(crate) fn traverse(
+        &mut self,
+        from: Motion,
+        p: &Player,
+        input: &PlayerIntent,
+        world: &crate::world::World,
+    ) {
+        let dy = (p.pos.y - from.pos.y).abs();
+        let feet = p.pos.floor().as_ivec3();
+        let rope = from.rope;
+        let lift = p.flying && !from.flying;
+        self.moved(from, p, input);
+        if lift {
+            self.pending = Some(Contact::TakeOff);
+        }
+        if !p.flying && dy > 0. && dy < 0.5 && world.is_climbable(feet.x, feet.y, feet.z) {
+            self.climb += dy;
+            if self.climb >= 0.85 {
+                self.climb %= 0.85;
+                self.pending = Some(Contact::Rung);
+            }
+        } else {
+            self.climb = 0.;
+        }
+        if let (Some(a), Some(b)) = (rope, p.rope)
+            && a.cell == b.cell
+        {
+            self.reel += (a.length - b.length).abs();
+            if self.reel >= 1.5 && self.pending.is_none() {
+                self.reel %= 1.5;
+                self.pending = Some(Contact::Reel);
+            }
+        } else {
+            self.reel = 0.;
+            if rope.is_some() && p.rope.is_none() && self.pending.is_none() {
+                self.pending = Some(Contact::Release);
+            }
+        }
     }
 
     pub(crate) fn moved(&mut self, from: Motion, p: &Player, input: &PlayerIntent) {
@@ -130,7 +182,7 @@ fn ground(world: &crate::world::World, p: &Player) -> Surface {
     surface(world.get_block(pos.x, pos.y, pos.z))
 }
 
-fn step_name(floor: Surface) -> (&'static str, &'static str) {
+pub(super) fn step_name(floor: Surface) -> (&'static str, &'static str) {
     match floor {
         Surface::Stone => ("stone", "Steps on stone"),
         Surface::Wood => ("wood", "Steps on wood"),
@@ -151,6 +203,13 @@ impl GameState {
                 || slot.open_furnace.is_some()
                 || slot.open_dispenser.is_some();
             let changed = std::mem::replace(&mut slot.sounds.chest, chest) != chest;
+            let page = slot.open_book.as_ref().map(|b| b.page);
+            let turned = std::mem::replace(&mut slot.sounds.page, page)
+                .zip(page)
+                .is_some_and(|(a, b)| a != b);
+            let sight = slot.sighting;
+            let raised = !std::mem::replace(&mut slot.sounds.sighting, sight) && sight;
+            let broke = std::mem::take(&mut slot.sounds.armour_broke);
             let hp = slot.combat.health;
             let hurt = slot
                 .sounds
@@ -158,18 +217,67 @@ impl GameState {
                 .replace(hp)
                 .is_some_and(|old| hp < old);
             let dead = slot.combat.dead;
+            let seated = slot.seated();
+            let boarded = slot
+                .sounds
+                .seated
+                .replace(seated)
+                .is_some_and(|old| old != seated);
             let step = slot
                 .sounds
                 .pending
                 .take()
                 .filter(|_| !slot.seated() && !dead);
+            if turned {
+                self.seat_cue(
+                    i,
+                    Cue::new("leaf", Sound::Footstep, "Page turns").scaled(0.29, 1.14),
+                );
+            }
+            if raised {
+                self.seat_cue(
+                    i,
+                    Cue::new("lever", Sound::Place, "Spyglass opens").scaled(0.23, 1.27),
+                );
+            }
+            if boarded && !dead {
+                self.seat_cue(
+                    i,
+                    if seated {
+                        Cue::new("open", Sound::Place, "Climb aboard").scaled(0.35, 0.77)
+                    } else {
+                        Cue::new("close", Sound::Footstep, "Step down").scaled(0.32, 0.87)
+                    },
+                );
+            }
             if changed && !dead {
                 self.seat_cue(i, if chest { Cue::OPEN } else { Cue::CLOSE });
             }
-            if hurt && !dead {
+            if broke && !dead {
+                self.seat_cue(
+                    i,
+                    Cue::new("split", Sound::Break, "Armour breaks").scaled(0.85, 0.81),
+                );
+            } else if hurt && !dead {
                 self.seat_cue(i, Cue::HURT);
             }
             match step {
+                Some(Contact::Rung) => self.seat_cue(
+                    i,
+                    Cue::new("wood2", Sound::Footstep, "Ladder creaks").scaled(0.33, 0.85),
+                ),
+                Some(Contact::Reel) => self.seat_cue(
+                    i,
+                    Cue::new("rail", Sound::Place, "Rope reels").scaled(0.24, 1.37),
+                ),
+                Some(Contact::Release) => self.seat_cue(
+                    i,
+                    Cue::new("swing", Sound::Footstep, "Rope releases").scaled(0.25, 1.25),
+                ),
+                Some(Contact::TakeOff) => self.seat_cue(
+                    i,
+                    Cue::new("swing", Sound::Footstep, "Lift off").scaled(0.31, 0.67),
+                ),
                 Some(Contact::Jump) => self.seat_cue(
                     i,
                     Cue::new("jump", Sound::Footstep, "Jump").scaled(0.48, 1.0),
@@ -217,6 +325,23 @@ impl GameState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ladder_distance_drives_rungs_and_holding_still_is_quiet() {
+        let mut world = crate::world::World::new();
+        world.set_block(0, 64, 0, crate::block::LADDER);
+        let mut p = Player::new(Vec3::new(0.5, 64., 0.5));
+        let mut sounds = SeatSounds::default();
+        let input = PlayerIntent::default();
+        for _ in 0..9 {
+            let start = Motion::before(&p);
+            p.pos.y += 0.1;
+            sounds.traverse(start, &p, &input, &world);
+        }
+        assert_eq!(sounds.pending.take(), Some(Contact::Rung));
+        sounds.traverse(Motion::before(&p), &p, &input, &world);
+        assert!(sounds.pending.is_none());
+    }
+
     #[test]
     fn distance_sets_the_beat_and_blocked_motion_stays_silent() {
         let count = |distance, sprint| {

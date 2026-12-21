@@ -73,6 +73,30 @@ async function texture(request) {
     return response;
 }
 
+// Installation uses same-origin GETs without Origin. Chromium can send
+// Origin on the anonymous module and WASM loads, missing Vary: Origin even
+// for this site's own verified files. Only reconcile those two requests.
+async function bootAsset(req, path) {
+    const hit = await caches.match(req, { cacheName: CACHE });
+    if (hit) return hit;
+    if (!/^\/axenstax-engine-[a-f0-9]+(?:_bg\.wasm|\.js)$/.test(path) ||
+        req.mode !== 'cors' || req.headers.get('Origin') !== self.location.origin) {
+        return fetch(req);
+    }
+
+    const cache = await caches.open(CACHE);
+    const keys = (await cache.keys()).filter(key => key.url === req.url);
+    if (keys.length !== 1 || keys[0].headers.has('Origin')) return fetch(req);
+    const saved = await cache.match(keys[0]);
+    if (!saved || saved.type !== 'basic' || saved.redirected) return fetch(req);
+    const allow = saved.headers.get('Access-Control-Allow-Origin');
+    if (allow && allow !== self.location.origin && allow !== '*') return fetch(req);
+    const vary = (saved.headers.get('Vary') || '').toLowerCase().split(',').map(h => h.trim());
+    if (!vary.includes('origin') || vary.some(h => !h || h === '*' ||
+        (h !== 'origin' && keys[0].headers.get(h) !== req.headers.get(h)))) return fetch(req);
+    return saved;
+}
+
 self.addEventListener('fetch', event => {
     const req = event.request;
     const url = new URL(req.url);
@@ -85,7 +109,7 @@ self.addEventListener('fetch', event => {
     // lookups, arbitrary same-origin URLs or queries with private data.
     const path = url.pathname + url.search;
     if (path !== '/' && Object.hasOwn(ASSETS, path)) {
-        event.respondWith(caches.match(req, { cacheName: CACHE }).then(hit => hit || fetch(req)));
+        event.respondWith(bootAsset(req, path));
     } else if (/^\/static\/packs\/(?:index\.json|[\w-]+\/[\w/-]+\.png)$/.test(path)) {
         event.respondWith(texture(req));
     }
