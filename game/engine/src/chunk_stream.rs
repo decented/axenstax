@@ -2648,8 +2648,8 @@ mod tests {
     }
 
     /// Review 2026-11-09 — a poured water sheet is flow, not sources, after its
-    /// column streams out and in: an edge cell beside a dug block reaches one
-    /// cell further at most (as it does before the reload), and taking the
+    /// column streams out and in. Opening the seventh cell lets water in,
+    /// but a dig cannot extend the reach of the source. Taking the
     /// source drains the whole sheet. Registration used to make every water
     /// cell a source, so the sheet never drained and every edge re-spread 7.
     #[test]
@@ -2669,14 +2669,40 @@ mod tests {
         assert!(!fx.water.is_source(14, 90, 7), "the rim is flow");
         assert!(!fx.water.is_source(8, 90, 7), "the cell beside the source is flow");
 
-        dig(&mut fx, (15, 90, 7));
+        let sheet = fluid_cells(&fx.world, block::WATER);
+        for p in [(15, 90, 7), (14, 90, 6), (14, 90, 8), (14, 91, 7)] {
+            fx.world.place_player_block(p.0, p.1, p.2, block::STONE);
+            dig(&mut fx, p);
+            run_fluids(&mut fx, 64);
+            assert_eq!(fluid_cells(&fx.world, block::WATER), sheet, "dig at {p:?} extended the rim");
+        }
+        reload(&mut fx);
         run_fluids(&mut fx, 64);
-        assert_eq!(fx.world.get_block(15, 90, 7), block::WATER, "the rim flows into the dug cell");
-        assert_eq!(fx.world.get_block(15, 90, 6), block::AIR, "and no further: it is not a source");
+        assert_eq!(fluid_cells(&fx.world, block::WATER), sheet);
 
         dig(&mut fx, src);
         run_fluids(&mut fx, 64);
         assert_eq!(fluid_cells(&fx.world, block::WATER), Vec::new(), "the whole sheet drained");
+    }
+
+    #[test]
+    fn digging_opens_the_seventh_cell_after_reload_but_never_an_eighth() {
+        let mut fx = fluid_floor();
+        let src = (7, 90, 7);
+        fx.world.place_player_block(14, 90, 7, block::STONE);
+        fx.world.place_player_block(src.0, src.1, src.2, block::WATER);
+        fx.water.add_source(src.0, src.1, src.2);
+        run_fluids(&mut fx, 64);
+        assert_eq!(fluid_cells(&fx.world, block::WATER).len(), 112);
+        reload(&mut fx);
+        dig(&mut fx, (14, 90, 7));
+        run_fluids(&mut fx, 64);
+        assert_eq!(fx.world.get_block(14, 90, 7), block::WATER);
+        assert_eq!(crate::water::level_at(&fx.world, 14, 90, 7), 7);
+        assert_eq!(fx.world.get_block(15, 90, 7), block::AIR);
+        dig(&mut fx, src);
+        run_fluids(&mut fx, 64);
+        assert!(fluid_cells(&fx.world, block::WATER).is_empty());
     }
 
     /// A poured waterfall (a source on a ledge, falling three blocks and

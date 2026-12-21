@@ -2043,7 +2043,10 @@ mod tests {
     #[test]
     fn a_hunting_shark_stops_at_the_swimmers_box() {
         chase_then_shove(MobType::Shark, true, &|ecs, world, players, t| {
-            let _ = dispatch_sharks(ecs, world, players, t);
+            let bites = dispatch_sharks(ecs, world, players, t);
+            if t == 99 {
+                assert!(bites.iter().any(|b| b.target_slot == 0), "the stopped shark must still bite");
+            }
         });
     }
 }

@@ -259,3 +259,15 @@ fn surviving_flow_refills_a_collected_source_and_reaches_past_the_old_rim() {
     settle(&mut w, &mut water);
     assert_dry(&w, Y);
 }
+
+#[test]
+fn a_queued_six_cannot_extend_a_rim_that_is_now_seven() {
+    let mut w = floor();
+    let mut water = WaterSystem::new();
+    pour(&mut w, &mut water, X, Y);
+    settle(&mut w, &mut water);
+    water.spread_queue.push_back((X + 7, Y, Z, 6));
+    settle(&mut w, &mut water);
+    assert_eq!(w.get_block(X + 8, Y, Z), AIR);
+    assert_eq!(w.get_block(X + 7, Y, Z + 1), AIR);
+}
