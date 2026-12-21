@@ -10,8 +10,8 @@ so the process is deliberately light:
 2. **Run `./check.sh` locally before you open a PR.** It's the single
    regression gate (clippy `-D warnings`, build, full test suite, WASM bundle
    build + size gate, the sites' Python tests). GitHub repeats it for every PR
-   to `main`. Resolve review threads and obtain one independent approval on
-   the latest changes. Keep your branch up to date without rewriting shared
+   to `main`. Resolve review threads and record a focused independent review of
+   the latest changes. A second GitHub account is optional. Keep your branch up to date without rewriting shared
    history. See [the release procedure](docs/release-process.md).
 3. **Keep PRs focused.** One change, one PR — easier to review, easier to
    revert if something's wrong.

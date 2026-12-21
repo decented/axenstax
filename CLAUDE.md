@@ -117,7 +117,7 @@ copy one working site venv into the others (e.g.
 
 Flags: `--release` uses the release profile (slower, matches CI). `--smoke` requires the website running on `:8094`.
 
-**CI and releases.** Run `./check.sh` locally. The Check workflow runs it on every pull request to `main` and on manual dispatch. Use feature branches, an independent approving review and a passing up-to-date check. Publication requires separate approval as described in [the release procedure](docs/release-process.md). Bumping the trunk or cargo-deny pin means updating the workflow AND (for cargo-deny) the hint in `check.sh`.
+**CI and releases.** Run `./check.sh` locally. The Check workflow runs it on every pull request to `main` and on manual dispatch. Use feature branches, a recorded, focused independent review and a passing up-to-date check. Publication requires separate approval as described in [the release procedure](docs/release-process.md). Bumping the trunk or cargo-deny pin means updating the workflow AND (for cargo-deny) the hint in `check.sh`.
 
 First-time setup: `(cd tools/smoke && npm install && npx playwright install chromium)`.
 
