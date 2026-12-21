@@ -1139,6 +1139,7 @@ pub fn tick_item_lifetimes(ecs: &mut hecs::World) -> u32 {
 /// grant): the client sim passes `|_| true`; the server passes "survives the
 /// `ItemRef` wire encoding" so a tool drop is never granted remotely as a
 /// wrong-kind/full-durability fabrication.
+#[cfg(test)]
 pub fn tick_item_pickups(
     ecs: &mut hecs::World,
     players: &mut [(usize, Vec3, &mut crate::inventory::Inventory)],
@@ -1155,6 +1156,7 @@ pub fn tick_item_pickups(
 /// tally. The server passes it for a joiner, whose inventory is only a SHADOW
 /// of the client's and fills by drift, so a "full" shadow must not leave the
 /// joiner's own items on the floor.
+#[cfg(test)]
 pub fn tick_item_pickups_with(
     ecs: &mut hecs::World,
     players: &mut [(usize, Vec3, &mut crate::inventory::Inventory)],
@@ -1172,6 +1174,7 @@ pub fn tick_item_pickups_with(
 // C3d makes the server inventory the truth (then only what fits is taken).
 // What the CLIENT can't hold comes back as a real item (`GrantUnfit`), so
 // nothing vanishes from the shared world meanwhile.
+#[cfg(test)]
 pub fn tick_item_pickups_for(
     ecs: &mut hecs::World,
     players: &mut [(usize, Vec3, &mut crate::inventory::Inventory)],

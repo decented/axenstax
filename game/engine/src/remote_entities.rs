@@ -233,6 +233,7 @@ impl RemoteProjectiles {
 /// (unknown byte, zero durability) refuses the grant outright rather than
 /// silently falling back to the lossy pair, which for a tool would mint a
 /// fabricated full-durability item.
+#[cfg(test)]
 pub fn apply_inventory_grant(
     inv: &mut crate::inventory::Inventory,
     grant: &crate::protocol::InventoryGrantPacket,

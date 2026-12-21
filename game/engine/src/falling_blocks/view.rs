@@ -97,7 +97,7 @@ pub(crate) fn record_batch(world: &mut World, changes: &[BlockChange], tick: u64
     if world.is_workshop {
         return;
     }
-    for pair in changes.chunks_exact(2) {
+    for pair in changes.as_chunks::<2>().0 {
         let source = &pair[0];
         let destination = &pair[1];
         let cell = (destination.x, destination.y, destination.z);
