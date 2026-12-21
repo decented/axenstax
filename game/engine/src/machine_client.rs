@@ -1,9 +1,9 @@
 //! Local policy and presentation consumers for the shared machine facts.
 use crate::{
     GameState,
-    game_sounds::Cue,
+    game_sounds::{Cue, actions},
     sim_lend::SimSystem,
-    sim_machines::{LocalMachineState, MachineBatch, MachineFact, MachineRules},
+    sim_machines::{BeatSound, LocalMachineState, MachineBatch, MachineFact, MachineRules},
 };
 use web_time::{Duration, Instant};
 
@@ -129,19 +129,36 @@ impl GameState {
 
     pub(crate) fn tick_projectile_phase(&mut self) {
         let sneaking = self.shooter_sneaking();
-        if self.sim_lent() {
+        let lent = self.sim_lent();
+        let local = !lent && self.sim_runs(SimSystem::Projectiles);
+        let mut nearest = None;
+        let mut range = 18.0_f32.powi(2);
+        let contact = |at: glam::Vec3, block| {
+            for seat in &self.players {
+                let d = seat.player.eye_pos().distance_squared(at);
+                if d < range {
+                    range = d;
+                    nearest = Some((at, block));
+                }
+            }
+        };
+        if lent {
             if let Some(hs) = self.hosted_server.as_mut() {
                 hs.server.run_host_projectile_phase(
                     &mut self.world,
                     &mut self.ecs,
                     &self.registry,
                     &sneaking,
+                    contact,
                 );
             }
-        } else if self.sim_runs(SimSystem::Projectiles) {
-            crate::entity::tick_projectiles(&mut self.ecs, &self.world, &self.registry, &sneaking);
+        } else if local {
+            crate::entity::tick_projectiles_observed(&mut self.ecs, &self.world, &self.registry, &sneaking, contact);
         }
         self.record_hostile_strikes();
+        if let Some((pos, block)) = nearest {
+            self.nearby_cue(pos, crate::game_sounds::projectile_contact(block));
+        }
     }
 
     pub(crate) fn apply_machine_batch(&mut self, batch: MachineBatch) {
@@ -201,7 +218,9 @@ impl GameState {
                     );
                     Cue::LEAF
                 }
-                _ => Cue::new("lever", crate::audio::Sound::Place, "Machine clicks"),
+                crate::dispenser::EjectEffect::Ignited { .. } => actions::IGNITE,
+                crate::dispenser::EjectEffect::Tossed => Cue::new("place", crate::audio::Sound::Place, "Machine ejects item").scaled(0.50, 1.18),
+                crate::dispenser::EjectEffect::Refused => Cue::new("lever", crate::audio::Sound::Place, "Machine clicks").scaled(0.34, 0.83),
             };
             self.nearby_cue(ejection.spawn, sound);
             self.particles.puff(
@@ -210,6 +229,22 @@ impl GameState {
                 4,
                 self.tick_counter ^ ((ejection.pos.0 as u64) << 16) ^ ejection.pos.2 as u64,
             );
+        }
+        for (pos, beat) in batch.beat_sounds {
+            use crate::audio::Sound;
+            use crate::places::works::{SAWMILL_KIND, STONE_MILL_KIND, BLOOMERY_KIND, GAS_WORKS_KIND};
+            let cue = match beat {
+                BeatSound::Piston => Cue::new("rail", Sound::Place, "Piston moves").scaled(0.63, 0.70),
+                BeatSound::Rack => Cue::new("place", Sound::Place, "Drying rack clunks").scaled(0.32, 1.23),
+                BeatSound::Cooked => Cue::new("craft", Sound::Place, "Campfire food ready").scaled(0.35, 1.25),
+                BeatSound::Works(SAWMILL_KIND) => Cue::new("break", Sound::Break, "Sawmill cuts").scaled(0.78, 1.35),
+                BeatSound::Works(STONE_MILL_KIND) => Cue::new("split", Sound::Break, "Stone mill grinds").scaled(0.72, 0.67),
+                BeatSound::Works(BLOOMERY_KIND) => Cue::new("mine", Sound::Place, "Bloomery casts metal").scaled(0.68, 1.37),
+                BeatSound::Works(GAS_WORKS_KIND) => Cue::new("swing", Sound::Footstep, "Gas works vents").scaled(0.68, 0.62),
+                BeatSound::Works(_) => continue,
+            };
+            let source = glam::Vec3::new(pos.0 as f32 + 0.5, pos.1 as f32 + 0.5, pos.2 as f32 + 0.5);
+            self.nearby_cue(source, cue);
         }
         for (x, y, z) in batch.saplings {
             self.particles.poof_green(
@@ -222,6 +257,11 @@ impl GameState {
         if !batch.crew_visuals.is_empty() {
             let villagers = crate::feast::villagers_in(&self.ecs);
             crate::crew_visuals::present(&mut self.particles, &batch.crew_visuals, &villagers, self.tick_counter);
+            for beat in batch.crew_visuals {
+                let (x, y, z) = beat.cell;
+                self.nearby_cue(glam::Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5),
+                    Cue::new("place", crate::audio::Sound::Place, "Builders hammer").scaled(0.55, 1.13));
+            }
         }
         if batch.rack_ready {
             self.toast = Some((

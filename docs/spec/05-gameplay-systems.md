@@ -5424,18 +5424,39 @@ lists both encodes of each recording, including provenance and changes.
 - Six footstep families each have three takes. Blocks use different impacts
   for striking, breaking and placing. Longer mining actions strike every
   six ticks, with the break taking precedence on the last tick.
-- Other cues cover jumping, landing, water entry, storage, doors, switches,
-  tools, crafting, combat, cart travel, machinery, food, pickups and explosions.
+- Jump, landing, water entry, ladder rungs, rope travel and release,
+  take-off, mounting and dismounting use actual movement or a change of
+  state. Nearby remote walkers and swings follow the existing pose flags
+  and displacement. One nearby action per snapshot limits crowd noise.
+  A seated avatar has no footsteps of its own.
+- The material of a craft result, tool or block affects its contact sound.
+  Inventory moves, food, switches, storage, fishing, animal care, combat,
+  carts and machine operations share these textures. A refused operation
+  normally stays quiet. A worn tool can warn before its final snap.
   The first Satori uses Quartz Bloom. Later pickups use a short chime.
-- Trials use progress, setback and finish cues. A death cue alone does
-  not end a run. The UI plays at most one focus or confirmation cue per
-  frame, with a 75 ms guard against rapid repeats.
+- The local Trials island selects its music on the first playable frame,
+  even if the first simulation tick has yet to start the island visit.
+- Trial and race cues mark starts, progress, setbacks, time warnings and
+  finishes. A death cue alone does not end a run. A new personal best
+  uses a brighter ending. Quest hand-ins, builds, raids and explicit saves
+  use short confirmations. Nearby player-count changes and accepted chat
+  lines have separate rate limits. The UI plays at most one focus or
+  confirmation cue per frame, with a 75 ms guard against rapid repeats.
 - The living world keeps its light, weather and bloom rules for birds
-  and insects. Forest, stream and cave layers follow local views, with a
-  bounded sample of nearby leaves, water and sky light every 350 ms.
-  Cows, sheep, pigs, chickens, cats and wolves can call from actual
-  local or mirrored entity positions. One call is chosen at a time.
-  A previous caller's species gets a lower priority on the next pass.
+  and insects. Every 350 ms each listener contributes a share of the
+  local forest, wind, water, heat and cave mix. The thirteen biomes
+  determine canopy and wind levels. Exposed coastal water near sea level
+  uses surf, inland water uses a stream and a submerged ear hears only
+  the underwater layer of this mix. Lit fires, lava and burning furnaces
+  share one ember layer, weighted by distance to the strongest source.
+- All 31 mob types, including people and the Blimp, have individual
+  profiles. The client samples nearby live bodies in its own simulation
+  or the joined world's mirror at most once per 85 ms. At most one
+  movement or call plays per sample. Individual rests and at least
+  three seconds between calls leave room for player actions. Feet, wings,
+  paws, hooves and water movement follow body travel. Quiet species use
+  motion in place of an invented voice. A resting mount adds no gait.
+  These decisions affect neither the world clock nor simulation randomness.
 
 ### 11.4 Device controls
 
@@ -5458,6 +5479,7 @@ output device the client continues silently.
 
 Browsers share one gesture-unlocked AudioContext. A suspended context
 drops events. The initial game cache excludes optional recordings.
+Standard and Ultra check a separate manifest at startup.
 The client uses the same origin under /static/audio/v1/. It checks file
 length and SHA-256 before decoding. Playback can warm short effects after
 entering play. Data saver suppresses this extra work. At most two decodes
@@ -5473,10 +5495,19 @@ assets. Failed or evicted recordings never block a gameplay action.
 
 ### 11.6 Sound event timing
 
-One-shots start from the presentation of a committed event. On a cache
-miss the existing tone and noise recipes play immediately where available.
-A missing animal call or score stays silent. Late completions populate
-the cache without replaying the event. World sources use the nearest
+A Strict multiplayer drop reservation gives a quiet rustle and the caption
+“Drop queued”. The host can still refuse the action. Only the player using
+a tool receives its wear or break caption and warning. In split-screen play
+the warning appears in that player's viewport.
+
+On a cache miss the existing tone and noise recipes play immediately where
+available. A missing animal call or score has no substitute. If a creature
+call is still loading, the client can check one caller again at intervals
+of at least 200 ms for up to two seconds. Each check requires the same live
+creature and species in range, with current motion where required, and
+uses its current direction and distance. Only the first observation can
+show a caption. Strides are never retried. Decoding alone never triggers
+a sound. World sources use the nearest
 local listener's camera for stereo direction and distance gain. The usual
 range is 18 blocks, with 52 for a blast. Per-seat actions share headroom.
 
@@ -6857,13 +6888,13 @@ A fresh, optional Survival start on normal terrain (Spec 02 §5.3.11). It uses o
 - Torn Sail lies down the steps south of the bothy passage. One yard still holds striped canvas and a second lies broken over the sea. A closed oak trapdoor links the two halves of the pier. The far end shelters a cast into open water with the existing rod. Use on the hatch opens a two-block drop onto the dry beach. Closing it from below restores rain cover and the high crossing, leaving headroom on the low route to the grove. A visitor can leave either arrangement for the next person. All of this uses existing movement, weather, fishing and toggle rules. The pier adds no stock or automatic repair.
 - The sailmaker’s beds beside the sleepers have a short game sign and one already blighted hemp plant. This field is too small to start an outbreak. Ordinary spread can reach just one adjacent hemp stem while the stone and water border stands. Across the channel, alternating hemp and field poppies show how to break the chain. Four hemp plants and two poppies remain out of reach of that infection. Pulling the grey plants and sowing a mix with harvested seeds restores living cover in Bloom. The usual fibre, dye and stick recipes can mend the missing red panel from the pier. Nothing depends on doing so. There is no extra stock, planting rule or timed event.
 - The mill starts idle. Mining the single cobblestone stopper lets the existing fluid simulation carry water past the wheel. Its current powers the light and the Stone Mill through cables. The mill stands on the original natural seam. A complete powered cycle commits one cobblestone to the chest above if there is room. The site confers no output stamp, Place, standing, lived time, rung or free placement. The normal production and stocked-store rules apply when a Place exists.
-- On the east bank the quarry walk drops one block from the loading bay to a level route home past the reeds. The upper step out of the pool turns north. A pair of limestone piers carries a slate roof over two lanes. At the next pair the slate is underfoot. The remaining roof shelters both lanes under the usual rain rule. Existing lights reveal the bend and the bothy light is visible from under the roof. The path is open even with the wheel idle and both crossings broken. It adds no light source, supplies, sign or automatic repair. Like the grove it is installed only on a new Crossing.
+- In a new Crossing, four pale limestone blocks mark the single-block ascent from beside the output chest to the loading bay. The deeper slate cable trench stays separate. On the east bank the quarry walk drops one block from the loading bay to a level route home past the reeds. The upper step out of the pool turns north. A pair of limestone piers carries a slate roof over two lanes. At the next pair the slate is underfoot. The remaining roof shelters both lanes under the usual rain rule. Existing lights reveal the bend and the bothy light is visible from under the roof. The path is open even with the wheel idle and both crossings broken. It adds no light source, supplies, sign or automatic repair. Like the grove it is installed only on a new Crossing.
 - A wooden cart starts at the near end. A continuous line across the repaired bridge reaches a fork with two missing connectors. One rail on the west sleeper runs through to the low birch landing with fishing access. One on the east sleeper runs to the acacia loading bay beside the slate-gabled mill. With neither or both, a cart arriving from the bridge parks at the fork. Trackside boxes at the three ends use ordinary depot transfer. Neither the supply box nor the mill chest connects directly to a terminus.
 - Free material rules remain local to the destination. Plentiful Iron can waive a rail while a player holds a pattern. It changes neither the physical junction nor who may lift a connector. A free rail drops nothing. The site introduces no new way to obtain materials from free construction.
 
 The CPU tests in `millrace/tests.rs` cover the one-use selection, reachable shelter and walk, fishing, path wear, the current, power and mill, paid repairs and a simulated later Place with free rails, cargo, parked junctions, chunk delivery and archive restores. `millrace/tests/sightlines.rs` checks standing room, landmark sightlines and open river at 4:3 with the default field of view. `millrace/tests/grove.rs` checks living trees, casting, a paid repair and reopening the water after a saved free stone repair. The ignored `game_harness_millrace_shots` records the unmodified arrival, then the approach, passage, grove across the water (`03a-grove`), old walk (`03b-old-steps`) and two branches from standing positions on a GPU when `AXENSTAX_VALLEY_SHOTS` names an output directory.
 
-The [quarry walk check](../testing/millrace-walk.md) compares the loading bay and bend by day and after dark before the bridge is repaired. `millrace/tests/quarry_walk.rs` drives a Survival body from the working mill to the fire and checks shelter, light and the way up from the pool. The archive test opens the roof and checks the hole survives both a return and an import.
+The [quarry walk check](../testing/millrace-walk.md) compares the loading bay and bend by day and after dark before the bridge is repaired. `millrace/tests/quarry_walk.rs` drives one Survival body from spawn to the bothy, round the grove to the spring, down to the working mill and back to the fire while both spans are broken. It also checks shelter, light and the way up from the pool. The archive test opens the roof and checks the hole survives both a return and an import.
 
 The [shore walk](../testing/millrace-walk.md#torn-sail) follows both routes. `millrace/tests/slipway.rs` compares v4 water and ground before and after installation, checks the spawn column budget and drives the Survival body across the closed hatch and down the open one. Sightline tests cover the two spars from the grove and the bothy path. The push and archive checks include an open hatch and the sick plant’s kind. The ignored `game_harness_millrace_shore_shots` records eight views, including both lid positions and the low beds.
 

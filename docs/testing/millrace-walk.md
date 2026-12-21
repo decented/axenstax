@@ -30,13 +30,13 @@ AXENSTAX_VALLEY_SHOTS="$HOME/millrace-walk" cargo test --lib game_harness_millra
 
 Compare `01-arrival` with the previous build. Then compare `07a-quarry-walk`
 with `07c-quarry-walk-night` and `07b-bothy-bend` with `07d-bothy-bend-night`.
-These are matching 16:9 views with the mill running. The 4:3 checks use
-camera projection and rays. The shots leave actual controls, rain transitions
+These are matching 16:9 views with the mill running. The sightline tests use
+4:3 camera projection and rays. The shots leave actual controls, rain transitions
 and unprompted navigation to the walk above.
 
 At the running mill compare `06a-stroke` with `06b-stroke`. Watch the oak
-paddles inside the dark rim. `06c-next` is the next paddle in the position
-of the first. The two reduced-motion views must match with the same
+paddles inside the dark rim. `06c-next` shows the same position two paddle
+strokes later, a quarter turn of the four-spoke wheel. The two reduced-motion views must match with the same
 camera. In play, mute the sound, turn off captions and check that the
 wheel still moves. Replace the stopper and wait for the water to settle.
 The idle wheel should stop and the lamp go dark. Repeat as a guest.
@@ -136,3 +136,22 @@ It compares Bloom’s ecology term for the whole region. It checks walking
 and reach separately and moves the player between those positions. It
 calls the chest transfer and crafting rules directly. Check aiming, reading
 the sign, inventory controls and joined play by hand.
+
+## The climb out of the cutting
+
+At the output chest, turn away from the wheel and look for the pale stone
+leading up to the loading bay. The cable lies in a deeper channel alongside.
+Check the view before opening the spring, then again with the wheel moving.
+Try climbing in the rain after dark with sound off.
+
+For matching 4:3 views at the lowest graphics preset, run the following
+from `game/engine` with an unused private output directory.
+
+```sh
+AXENSTAX_VALLEY_SHOTS="$HOME/millrace-cutting" cargo test --lib game_harness_millrace_quarry_return -- --ignored --nocapture --test-threads=1
+```
+
+Compare the climb, descent and bend for each power and weather combination.
+These are standing views. The continuous movement test drives Survival
+physics and checks the sightlines from the walking body. It uses a fixture
+to transfer the pick and break the stopper.

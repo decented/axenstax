@@ -40,7 +40,10 @@ const server = createServer((req, res) => {
   if (corrupt && path.startsWith("/static/world_store.js?")) return send("text/javascript", legacy["/static/world_store.js"]);
   if (version !== legacy && version[path]) {
     const [headers, data] = version[path];
-    const serve = () => res.writeHead(200, headers).end(Buffer.from(data, "base64"));
+    // Keep the site's real Vary header and require a second variant to match.
+    const variant = path.startsWith("/axenstax-engine-")
+      ? { ...headers, vary: [headers.vary, "X-Test-Variant"].filter(Boolean).join(", ") } : headers;
+    const serve = () => res.writeHead(200, variant).end(Buffer.from(data, "base64"));
     if (delayEngine && path.endsWith(".wasm")) {
       delayEngine = false;
       return setTimeout(serve, 16000);
@@ -227,6 +230,14 @@ async function recovery(saved) {
   assert(!keys.some(k => k.startsWith("axenstax-r3-")), JSON.stringify(keys));
   const game = keys.find(k => k.startsWith("axenstax-r4-"));
   assert(game);
+  await page.evaluate(async key => {
+    const cache = await caches.open(key);
+    const wasm = (await cache.keys()).find(req => req.url.endsWith(".wasm"));
+    for (const [url, headers] of [[wasm.url, { "X-Test-Variant": "other" }], [wasm.url + "?other", {}]]) {
+      const response = await fetch(url, { headers }).catch(() => null);
+      if (response) throw new Error("Offline engine response crossed a variant boundary");
+    }
+  }, game);
   await page.evaluate(async key => {
     const cache = await caches.open(key);
     await cache.delete((await cache.keys()).find(req => req.url.endsWith(".wasm")));

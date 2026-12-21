@@ -31,7 +31,7 @@ impl Default for Mix {
     }
 }
 
-const TRACKS: [&str; 7] = [
+const TRACKS: [&str; 11] = [
     "lobby",
     "woodland",
     "trials",
@@ -39,6 +39,10 @@ const TRACKS: [&str; 7] = [
     "forest",
     "stream",
     "cave",
+    "wind",
+    "surf",
+    "submerged",
+    "embers",
 ];
 const STEPS: [[&str; 3]; 6] = [
     ["grass1", "grass2", "grass3"],
@@ -49,21 +53,27 @@ const STEPS: [[&str; 3]; 6] = [
     ["stone1", "stone2", "stone3"],
 ];
 
+/// Only a missing species recording warrants a fresh observation. Muted,
+/// disabled and deliberately voice-limited sounds are already dealt with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CueStatus {
+    Complete,
+    Cold,
+}
+
 #[derive(Default)]
 pub(super) struct Scene {
     pub(super) mix: Mix,
     variant: Cell<[usize; 6]>,
     count: Cell<u32>,
-    levels: [f32; 7],
+    levels: [f32; 11],
     last: Option<Instant>,
     theme: Option<usize>,
     age: f32,
     pub(super) paused: bool,
     menu: Option<Instant>,
-    environment: [f32; 3],
+    environment: [f32; 7],
     probe: Option<Instant>,
-    call_due: Option<Instant>,
-    last_call: Option<&'static str>,
     limit: Cell<Option<(Instant, u8)>>,
 }
 
@@ -80,7 +90,7 @@ impl AudioEngine {
             return;
         }
         if mix.quality != self.scene.mix.quality || mix.master == 0. {
-            self.scene.levels = [0.; 7];
+            self.scene.levels = [0.; 11];
             self.scene.age = 0.;
         }
         self.scene.mix = mix;
@@ -111,7 +121,7 @@ impl AudioEngine {
             master.gain().set_value(if paused { 0. } else { self.gain });
         }
         if paused {
-            self.scene.levels = [0.; 7];
+            self.scene.levels = [0.; 11];
             self.scene.last = None;
             #[cfg(not(target_arch = "wasm32"))]
             self.pack.get_mut().silence();
@@ -122,9 +132,16 @@ impl AudioEngine {
         }
     }
 
-    pub(crate) fn cue(&self, name: &'static str, fallback: Sound, gain: f32, pan: f32, rate: f32) {
+    pub(crate) fn cue(
+        &self,
+        name: &'static str,
+        fallback: Sound,
+        gain: f32,
+        pan: f32,
+        rate: f32,
+    ) -> CueStatus {
         if self.scene.paused || self.gain <= 0. || gain <= 0. || !gain.is_finite() {
-            return;
+            return CueStatus::Complete;
         }
         let now = Instant::now();
         let (start, count) = self
@@ -134,7 +151,7 @@ impl AudioEngine {
             .filter(|(t, _)| now.duration_since(*t).as_millis() < 100)
             .unwrap_or((now, 0));
         if count >= 8 && !matches!(name, "win" | "fail" | "hurt" | "find") {
-            return;
+            return CueStatus::Complete;
         }
         self.scene.limit.set(Some((start, count.saturating_add(1))));
         let mix = self.scene.mix;
@@ -144,30 +161,38 @@ impl AudioEngine {
             mix.effects
         };
         if level <= 0. {
-            return;
+            return CueStatus::Complete;
         }
         let pan = pan.clamp(-1., 1.);
         let rate = rate.clamp(0.6, 1.6);
         let gain = gain.min(1.);
-        if mix.quality > 0 {
+        #[cfg(not(target_arch = "wasm32"))]
+        let active = mix.quality > 0 && self.pack.borrow().available();
+        #[cfg(target_arch = "wasm32")]
+        let active = mix.quality > 0 && self.ctx.is_some();
+        if active {
             #[cfg(not(target_arch = "wasm32"))]
-            if let Some(handle) = &self.stream_handle
-                && self
-                    .pack
-                    .borrow_mut()
-                    .play(handle, mix, name, gain, pan, rate)
-            {
-                return;
-            }
+            let played = self.pack.borrow_mut().play(
+                self.stream_handle.as_ref(),
+                mix,
+                name,
+                gain,
+                pan,
+                rate,
+            );
             #[cfg(target_arch = "wasm32")]
-            if self.ctx.is_some() && super::web_pack::play(name, gain, pan, rate) {
-                return;
+            let played = super::web_pack::play(name, gain, pan, rate);
+            if played {
+                return CueStatus::Complete;
             }
         }
         // A missing animal recording must never announce the wrong species.
         if !is_animal(name) || matches!(name, "bird1" | "bird2") {
             self.play_scaled(fallback, gain);
+        } else if active {
+            return CueStatus::Cold;
         }
+        CueStatus::Complete
     }
 
     pub(crate) fn step(&self, surface: &'static str, gain: f32, pan: f32, running: bool) {
@@ -227,7 +252,7 @@ impl AudioEngine {
             s.age = 0.;
         }
         s.age += dt;
-        let mut targets = [0.; 7];
+        let mut targets = [0.; 11];
         if let Some(i) = theme {
             // One phrase, followed by room for the world. Re-arm after a quiet interval.
             let period = [90., 113., 83., 129.][i];
@@ -257,6 +282,45 @@ impl AudioEngine {
     }
 }
 
+/// Daytime canopy, exposed wind and whether nearby sea-level water breaks on shore.
+fn landscape(biome: crate::biome::Biome) -> (f32, f32, bool) {
+    use crate::biome::Biome::*;
+    match biome {
+        Ocean | DeepOcean | Beach => (0., 0.16, true),
+        River => (0.21, 0.04, false),
+        Desert => (0., 0.23, false),
+        Mountains | SnowyTundra => (0., 0.28, false),
+        Forest | BirchForest => (0.34, 0.045, false),
+        Taiga => (0.19, 0.12, false),
+        Jungle => (0.39, 0.025, false),
+        Plains | Savanna => (0.16, 0.1, false),
+    }
+}
+
+// Only inspect a small cube at the soundscape cadence. A workshop full of
+// furnaces produces a single layer with the nearest source setting its level.
+fn hearth_level(world: &crate::world::World, p: glam::IVec3) -> f32 {
+    use crate::block::{CAMPFIRE, CAMPFIRE_SMOKE, FIRE, FURNACE_LIT, LAVA};
+    let mut heat: f32 = 0.;
+    for x in -3..=3 {
+        for z in -3..=3 {
+            for y in -2..=2 {
+                let d = x * x + y * y + z * z;
+                if d >= 16 {
+                    continue;
+                }
+                let source = match world.get_block(p.x + x, p.y + y, p.z + z) {
+                    CAMPFIRE | CAMPFIRE_SMOKE | FIRE => 0.4,
+                    LAVA | FURNACE_LIT => 0.23,
+                    _ => continue,
+                };
+                heat = heat.max(source * (1. - (d as f32).sqrt() * 0.25));
+            }
+        }
+    }
+    heat
+}
+
 impl crate::GameState {
     pub(crate) fn update_soundscape(&mut self) {
         let now = Instant::now();
@@ -282,14 +346,19 @@ impl crate::GameState {
                 1.,
             );
         }
-        if self.audio.scene.mix.quality == 0
-            || (self.audio.gain == 0. && !self.graphics.sound_captions)
-        {
-            return;
-        }
         if !matches!(self.mode, crate::GameMode::Playing) {
             self.audio.scene.probe = None;
-            self.audio.scene.call_due = None;
+            self.creature_sounds = Default::default();
+        } else if !self.handover_holds_play()
+            && (self.graphics.sound_captions
+                || (self.audio.scene.mix.quality > 0
+                    && self.audio.gain > 0.
+                    && self.audio.scene.mix.ambience > 0.))
+        {
+            self.present_creature_sounds(now);
+        }
+        if self.audio.scene.mix.quality == 0 || self.audio.gain == 0. {
+            return;
         }
         let theme = match self.mode {
             crate::GameMode::Menu(_) => Some(0),
@@ -301,7 +370,7 @@ impl crate::GameState {
                     .is_none_or(|t| now.duration_since(t).as_millis() >= 350)
                 {
                     self.audio.scene.probe = Some(now);
-                    let mut env = [0.; 3];
+                    let mut env = [0.; 7];
                     let day = crate::camera::compute_sun(
                         self.world.effective_world_time(self.world_time),
                     )
@@ -338,19 +407,37 @@ impl crate::GameState {
                                 }
                             }
                         }
-                        if open && day && self.tick_counter >= self.weather_rain_until {
-                            env[0] += share * (0.08 + 0.25 * foliage);
+                        let eye = seat.player.eye_pos().floor().as_ivec3();
+                        if self.world.get_block(eye.x, eye.y, eye.z) == crate::block::WATER {
+                            env[5] += share * 0.42;
+                            continue;
                         }
-                        env[1] += share * water * 0.35;
-                        if !open && self.world.sky_light_at(p.x, p.y + 1, p.z) == 0 {
+                        let biome = self.biome_gen.biome_at(p.x, p.z);
+                        let weather = self.tick_counter < self.weather_rain_until;
+                        let (canopy, wind, shore) = landscape(biome);
+                        if open {
+                            if day && !weather {
+                                env[0] += share * canopy * (0.3 + 0.7 * foliage);
+                            }
+                            env[3] += share
+                                * (wind
+                                    + if self.tick_counter < self.weather_storm_until {
+                                        0.14
+                                    } else {
+                                        0.
+                                    });
+                        } else if self.world.sky_light_at(p.x, p.y + 1, p.z) == 0 {
                             env[2] += share * 0.32;
                         }
+                        // A coastal cave or a pond above the sea is still fresh water acoustically.
+                        let coast = shore && open && (p.y - crate::biome::SEA_LEVEL).abs() <= 5;
+                        env[if coast { 4 } else { 1 }] += share * water * 0.35;
+                        env[6] += share * hearth_level(&self.world, p);
                     }
                     self.audio.scene.environment = env;
                 }
-                self.animal_call(now);
                 if self.active_trial.is_some()
-                    || self.on_island()
+                    || self.in_island_world()
                     || self.scenario.as_ref().is_some_and(|s| {
                         s.def().kind == crate::scenario::ScenarioKind::Challenge && !s.is_ended()
                     })
@@ -384,74 +471,49 @@ impl Mix {
 }
 
 pub(super) fn is_animal(name: &str) -> bool {
-    matches!(
-        name,
-        "bird1" | "bird2" | "cow" | "pig" | "chicken" | "sheep" | "cat" | "wolf"
-    )
-}
-
-impl crate::GameState {
-    fn animal_call(&mut self, now: Instant) {
-        use crate::game_sounds::Cue;
-        use crate::mob::MobType;
-        use web_time::Duration;
-        if now
-            < *self
-                .audio
-                .scene
-                .call_due
-                .get_or_insert(now + Duration::from_secs(3))
-        {
-            return;
-        }
-        let mut best = None;
-        let mut score = 18.0;
-        for ecs in [&self.ecs, self.remote_mobs.ecs()] {
-            for (_, (position, kind)) in ecs
-                .query::<(&crate::entity::Position, &crate::entity::MobKind)>()
-                .iter()
-            {
-                let (name, words) = match kind.0 {
-                    MobType::Chicken => ("chicken", "Chicken clucks"),
-                    MobType::Pig => ("pig", "Pig grunts"),
-                    MobType::Cow => ("cow", "Cow lows"),
-                    MobType::Sheep => ("sheep", "Sheep bleats"),
-                    MobType::Wolf => ("wolf", "Wolf howls"),
-                    MobType::Cat => ("cat", "Cat mews"),
-                    _ => continue,
-                };
-                for seat in &self.players {
-                    let distance = position.0.distance(seat.player.eye_pos());
-                    let rank = distance
-                        + if self.audio.scene.last_call == Some(name) {
-                            4.
-                        } else {
-                            0.
-                        };
-                    if rank < score {
-                        best = Some((position.0, name, words));
-                        score = rank;
-                    }
-                }
-            }
-        }
-        let seed = self.tick_counter % 7;
-        if let Some((pos, name, words)) = best {
-            self.audio.scene.last_call = Some(name);
-            self.nearby_cue(
-                pos,
-                Cue::new(name, Sound::Insects, words).scaled(0.49, 0.96 + seed as f32 * 0.014),
-            );
-        }
-        self.audio.scene.call_due =
-            Some(now + Duration::from_secs(if best.is_some() { 8 + seed } else { 3 }));
-    }
+    name.starts_with("creature_")
+        || matches!(
+            name,
+            "bird1" | "bird2" | "cow" | "pig" | "chicken" | "sheep" | "cat" | "wolf"
+        )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use web_time::Duration;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn cold_creature_retries_after_full_decoder_queue_and_mixes_real_pcm() {
+        let mut audio = AudioEngine::new_silent();
+        audio.scene.mix.quality = 1;
+        audio.test_cold_output();
+        let call = |audio: &AudioEngine, name| audio.cue(name, Sound::Insects, 0.5, 1., 1.);
+        assert_eq!(call(&audio, "cow"), CueStatus::Cold);
+        // The controlled decoder has a single request slot. A full queue
+        // must leave the second species able to ask again.
+        assert_eq!(call(&audio, "wolf"), CueStatus::Cold);
+        audio.test_decode_next("cow");
+        assert_eq!(call(&audio, "wolf"), CueStatus::Cold);
+        assert!(audio.test_take_shots().is_empty());
+        audio.test_decode_next("wolf");
+        assert_eq!(call(&audio, "wolf"), CueStatus::Complete);
+        let shots = audio.test_take_shots();
+        assert_eq!(shots.len(), 1);
+        assert!(shots[0].iter().step_by(2).all(|&v| v == 0.));
+        assert!(shots[0].iter().skip(1).step_by(2).any(|&v| v != 0.));
+    }
+
+    #[test]
+    fn all_landscapes_leave_space_for_actions() {
+        for biome in crate::biome::Biome::ALL {
+            let (trees, wind, _) = landscape(biome);
+            assert!((0.0..0.5).contains(&(trees + wind)));
+        }
+        assert!(landscape(crate::biome::Biome::Beach).2);
+        assert!(!landscape(crate::biome::Biome::River).2);
+    }
 
     #[test]
     fn themes_leave_silence_and_return_without_stacking() {
@@ -471,7 +533,7 @@ mod tests {
         assert_eq!(&audio.scene.levels[1..4], &[0.; 3]);
         assert!(audio.scene.levels[0] > 0.4);
         audio.suspend_pack(true);
-        assert_eq!(audio.scene.levels, [0.; 7]);
+        assert_eq!(audio.scene.levels, [0.; 11]);
     }
 
     #[test]
@@ -506,6 +568,10 @@ mod tests {
 
 #[cfg(test)]
 impl AudioEngine {
+    pub(crate) fn test_environment(&mut self) -> [f32; 7] {
+        self.scene.probe = None;
+        self.scene.environment
+    }
     pub(crate) fn test_theme(&self) -> Option<&'static str> {
         self.scene.theme.map(|i| TRACKS[i])
     }

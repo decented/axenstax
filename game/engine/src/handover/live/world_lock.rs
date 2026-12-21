@@ -38,6 +38,8 @@ pub const LOCK_FILE: &str = ".live";
 static HELD: Mutex<BTreeMap<PathBuf, Weak<Held>>> = Mutex::new(BTreeMap::new());
 
 struct Held {
+    #[cfg(unix)]
+    owner: u32,
     key: PathBuf,
     file: Mutex<Option<File>>,
 }
@@ -46,7 +48,15 @@ impl Drop for Held {
         // CP17 review LOW-4: the file (and its OS lock) goes first, then
         // the entry; until then an `acquire` here sees a releasing holder
         // and retries, never another process.
-        self.file.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(file) = self.file.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            // A concurrent fork can retain the open file description until
+            // exec. Only the acquiring process may release its flock.
+            #[cfg(unix)]
+            if self.owner == std::process::id() && let Err(e) = file.unlock() {
+                log::warn!("Could not release {} before close: {e}", self.key.display());
+            }
+            drop(file);
+        }
         let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
         // CP23 (CP22 review MEDIUM-1): never `upgrade` under `HELD`. The
         // temporary `Arc` could be the last one (its other holder dropping
@@ -282,7 +292,12 @@ fn take_key_passes(key: PathBuf, in_process: InProcess, create: bool, passes: u3
                 Some(_) => {}
                 None => match try_lock(&file, false) {
                     Ok(()) if still_named(&file, &key) => {
-                        let h = Arc::new(Held { key: key.clone(), file: Mutex::new(Some(file)) });
+                        let h = Arc::new(Held {
+                            #[cfg(unix)]
+                            owner: std::process::id(),
+                            key: key.clone(),
+                            file: Mutex::new(Some(file)),
+                        });
                         held.insert(key, Arc::downgrade(&h));
                         return Ok(LiveLock(h));
                     }
@@ -459,6 +474,53 @@ pub(crate) fn log_skipped(world_dir: &Path, what: &str) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A concurrent fork can retain this open file description until exec.
+    /// Model that interval with a duplicate descriptor, without racing a child.
+    #[cfg(unix)]
+    #[test]
+    fn the_last_session_holder_releases_even_with_an_inherited_descriptor() {
+        let dir = crate::handover::durable::tests::TestDir::random("axenstax-session-inherited");
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = dir.join(".w.session");
+        let first = acquire_session(&key).unwrap();
+        let second = acquire_session(&key).unwrap();
+        let inherited = first.0.file.lock().unwrap().as_ref().unwrap().try_clone().unwrap();
+        let other = File::options().read(true).write(true).open(&key).unwrap();
+        drop(first);
+        assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
+        drop(second);
+        other.try_lock().expect("the child is not a session holder");
+        drop(other);
+        let child = ChildHolder::hold_session(&dir.join("w"));
+        let check = File::options().read(true).write(true).open(&key).unwrap();
+        assert!(matches!(check.try_lock(), Err(TryLockError::WouldBlock)));
+        drop(inherited);
+        assert!(matches!(check.try_lock(), Err(TryLockError::WouldBlock)));
+        child.kill();
+        check.try_lock().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_owner_dropping_an_inherited_handle_does_not_unlock_the_owner() {
+        let dir = crate::handover::durable::tests::TestDir::random("axenstax-session-child");
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = dir.join(".w.session");
+        let parent = acquire_session(&key).unwrap();
+        let duplicate = parent.0.file.lock().unwrap().as_ref().unwrap().try_clone().unwrap();
+        // Exercise the child branch without forking the multi-threaded test
+        // process and running Rust destructors between fork and exec.
+        drop(Held {
+            owner: std::process::id().wrapping_add(1),
+            key: key.clone(),
+            file: Mutex::new(Some(duplicate)),
+        });
+        let probe = File::options().read(true).write(true).open(&key).unwrap();
+        assert!(matches!(probe.try_lock(), Err(TryLockError::WouldBlock)));
+        drop(parent);
+        probe.try_lock().unwrap();
+    }
 
     /// The env var naming the world folder the helper child locks.
     pub(crate) const CHILD_ENV: &str = "AXENSTAX_HANDOVER_LOCK_CHILD";

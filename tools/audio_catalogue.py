@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SITE = ROOT / "tools/sites/game"
 DIRECTORY = SITE / "static/audio/v1"
 OUTPUT = ROOT / "game/engine/src/audio/catalogue.rs"
-BEDS = {"lobby", "woodland", "trials", "cave_music", "cave", "forest", "rain", "stream"}
+BEDS = {"lobby", "woodland", "trials", "cave_music", "cave", "forest", "rain", "stream", "wind", "surf", "submerged", "embers"}
 
 
 def catalogue():

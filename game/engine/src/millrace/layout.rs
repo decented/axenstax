@@ -360,6 +360,11 @@ impl Site<'_> {
                 self.grade(x, n, floor, SLATE);
             }
         }
+        // The cable trench drops two blocks. Pick out the neighbouring
+        // single lifts in the same pale stone as the walk back to the bothy.
+        for n in 14..=17 {
+            self.put((11, 15 - n, n), LIMESTONE);
+        }
         self.post(8, 16, -2, 1, SLATE);
         for x in 9..=10 {
             self.grade(x, 14, 0, SLATE);

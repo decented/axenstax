@@ -320,7 +320,7 @@ impl crate::GameState {
         let progressed = scn.objective_progress() > before;
         let display = halfway.then(|| scn.display_name().to_string());
         if finished {
-            self.trial_cue(crate::game_sounds::Cue::WIN);
+            self.trial_cue(crate::game_sounds::events::TRIAL_FINISH);
         } else if halfway || progressed {
             self.trial_cue(crate::game_sounds::Cue::STEP);
         }

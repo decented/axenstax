@@ -2249,7 +2249,11 @@ scripts, Trunk glue and WASM, loading tips, manifest and icons atomically.
 A failed installation leaves the active worker in place. An update waits
 for the last game window to close and never reloads a running game.
 For an offline restart, allow installation to finish first. The worker
-uses only its own game cache. Optional local texture packs are cached on
+uses only its own game cache. For the exact stamped engine JS and WASM
+URLs, a same-site CORS load carrying the site's own Origin can reuse the
+verified installation made without an Origin header. Other origins, URL
+queries and mismatched response variants cannot use this fallback.
+Optional local texture packs are cached on
 demand. API, login and skin lookups stay out of these caches. A missing
 installation needs a connection to repair. This does not recover deleted
 IndexedDB data. See the [browser upgrade drill](../testing/browser-update.md).
@@ -3587,14 +3591,16 @@ against the slice before allocating.
     isn't three integers; a damaged chunk or meta that can't be kept aside; saved
     chunks with no `world.dat` (the refusal says how to recover: move the chunks
     folder aside and the world starts again from its seed, or restore `world.dat`
-    from a backup); damaged world info — is refused: nothing generated,
-    the world never marked live, nothing written. The client returns to the lobby
-    with *"This world couldn't be opened: <short reason naming the file>. Nothing was
-    changed."* (`save_format::unopenable_message`, via `leave_world_with_notice`
-    with `SaveChoice::Abandon`); the dedicated server exits before its tick-0 save
+    from a backup); damaged world info — is refused. The caller discards the
+    in-memory world, generates nothing and never marks it live or saves it.
+    The client returns to the lobby with a reason naming the file
+    (`save_format::unopenable_message`, via `leave_world_with_notice` with
+    `SaveChoice::Abandon`). An ordinary read refusal says “Nothing was changed.”
+    Recovery from an older autosave has its own notice below. The dedicated
+    server exits before its tick-0 save
     with the folder path, the file and why (`HostedServer::start` propagates the
     `Err`), and only bootstraps a new world's meta when `world_open::is_new_world`.
-  - **Loads are all or nothing**, so a refused folder is byte-for-byte as it was:
+  - **Read failures before recovery leave the folder intact.**
     `load_chunk_dir` reads and decodes every chunk file before touching anything,
     then keeps each damaged one aside (`<file>.corrupt-<ts>`; if one rename fails,
     the earlier ones are moved back and the load fails), then inserts;
@@ -3643,6 +3649,38 @@ against the slice before allocating.
     clears one, so preferring it would shadow every later server save); a folder
     holding only an autosave is refused there ("open the world in the game once to
     recover it").
+  - **Older autosave over a damaged manual record.** A manual save can add a
+    section after the autosave. Restoring the earlier packs and then leaving
+    that newer section beside them can pay out a placed block twice. Under the
+    save lock, confirm the manual record is undecodable and strictly newer.
+    Require an exact, versioned autosave (footer 53 onwards), regular, canonical
+    and decodable section files in both folders, and matching blocks for saved
+    inventories, authored cells, Plan furniture and gate lines. A decodable
+    section can still hold the wrong block. Check every saved power device
+    against `power::device_kind_for_block` before normal restore can discard
+    a mismatched device and its fuel. Lit and unlit generators both match.
+    A legacy laid Plan needs the `LATENT_PRINT` block that enables pickup.
+    A modern Plan or blank sheet needs a unique top face within world height
+    and a solid floor where its section is saved. Paper alone changes no
+    blocks, so the floor of an unsaved section cannot be verified here.
+    Pristine terrain regenerates on entry (§7.5.1). A failed check leaves
+    both generations intact, before any recovery copy or move.
+    Refuse unresolved visitor inventories, staged visitor records or a visitor recovery file.
+    Without a readable manual record their generation cannot be verified.
+    Refuse a missing section folder, an empty fallback beside saved sections,
+    a quarantined section or ambiguous ownership. There is no section manifest
+    to detect the loss of an otherwise unreferenced file.
+    Before moving anything, keep the damaged record and a durable snapshot of
+    its sections in the matching `world.dat.corrupt-<ts>.chunks/` directory.
+    Keep shared coordinates live. Only a manual-only file written strictly
+    after the autosave record and no later than the damaged record can be
+    moved out of the active set. Preserve it with the snapshot as `.later`.
+    Never infer removal from absence. A retry after interruption checks the
+    remaining files again and retains the first snapshot. An error after
+    preservation begins can leave recovery copies and isolated sections,
+    including when the final journal or metadata checks fail. Every failure
+    on this path tells the player to keep the entire folder, including earlier
+    recovery copies, and restore a complete backup in a separate folder.
   - **The console reads and replaces a world between saves** (2026-12-14,
     `tools/sites/console/worlds.py`). An export holds the engine's save lock
     (`.<folder>.lock`) while it reads the files and packs them after letting go. It waits up
@@ -3679,7 +3717,10 @@ against the slice before allocating.
     first, then try again."*; so is a delete, rename, fork or export from the lobby, and the
     launch of a Trial whose arena it is. One process shares its own lock, so a session can
     export its own world, and a `--no-lend` host's two servers are one holder. A joined
-    session opens no world and takes none. Where the folder can't be locked (read-only, or a
+    session opens no world and takes none. On Unix the acquiring process explicitly
+    unlocks at the last holder's drop before closing the file. A child between
+    fork and exec can neither prolong the session by retaining a descriptor
+    nor release its parent's lock by dropping its copy. Where the folder can't be locked (read-only, or a
     filesystem without locks) the game logs a warning and opens the world as before. Builds
     before 0.6 take no such lock, so it can't keep one of them out.
   - **A world whose only save is an autosave is a world like any other** (2026-12-14).

@@ -610,7 +610,7 @@ impl OwnedSimParts {
     pub(crate) fn projectile_phase(&mut self, hs: &mut HostedServer) {
         let sneaking = hs.server.players.iter().enumerate().map(|(i, p)| (i, p.last_sneak)).collect();
         let registry = crate::block::BlockRegistry::new();
-        hs.server.run_host_projectile_phase(&mut self.world, &mut self.ecs, &registry, &sneaking);
+        hs.server.run_host_projectile_phase(&mut self.world, &mut self.ecs, &registry, &sneaking, |_, _| {});
     }
 
     /// The real host runs this early boundary before its projectile pass.

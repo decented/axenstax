@@ -80,6 +80,8 @@ const MAX_MANIFEST: u64 = 64 * 1024 * 1024;
 /// their temporaries need beside the sections they replace. Below the 256 open
 /// files some systems allow a process.
 pub(crate) const BATCH: usize = 128;
+pub(crate) mod fallback;
+
 type Key = (i32, i32, i32);
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

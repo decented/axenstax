@@ -138,6 +138,9 @@ impl crate::GameState {
             }
         }
         let mode = remote.inventory_mode;
+        let newly_completed = packet.fate == crate::action_identity::ActionFate::Accepted
+            && packet.note == crate::quest_wire::QuestNote::Completed
+            && packet.window_event > self.window_inbox.canonical_frontier;
         let slot = &mut self.players[0];
         let installs = crate::pack_client::install_result_window(
             &mut WindowMut {
@@ -173,6 +176,12 @@ impl crate::GameState {
                 message.into(),
                 web_time::Instant::now() + web_time::Duration::from_secs(2),
             ));
+        }
+        // The existing intake rejects repeated receipts. Also require a new
+        // canonical event and a successful install before celebrating, so an
+        // old-life result or a refusal cannot announce a reward.
+        if installs && newly_completed {
+            self.seat_cue(0, crate::game_sounds::events::QUEST_COMPLETE);
         }
         Ok(())
     }

@@ -510,3 +510,35 @@ fn the_crew_records_capacity_is_charged_to_the_outbox() {
     assert!(batch.owned_bytes() > MAX_MACHINE_BYTES, "capacity is charged even with length zero");
     assert!(batch.owned_bytes() > before);
 }
+
+#[test]
+fn campfire_sound_records_only_the_finishing_beat_and_never_defers_cooking() {
+    let sites: Vec<Cell> = (0..11).map(|i| (i, 64, 0)).collect();
+    let mut world = World::new();
+    for &pos in &sites {
+        world.set_block(pos.0, pos.1, pos.2, block::CAMPFIRE);
+        let mut data = crate::campfire::CampfireData { fuel_ticks: 10, ..Default::default() };
+        data.slots[0] = crate::campfire::CookSlot {
+            item: Some(MaterialId::RawFish),
+            progress_ticks: crate::campfire::COOK_TICKS_PER_ITEM - 1,
+        };
+        world.insert_campfire(pos, data);
+    }
+    let mut batch = MachineBatch::reserve(true).unwrap();
+    step_world(&mut world, &mut batch);
+    assert_eq!(batch.beat_sounds, sites[..MAX_VISUALS].iter().copied()
+        .map(|pos| (pos, BeatSound::Cooked)).collect::<Vec<_>>());
+    assert!(sites.iter().all(|&pos| world.campfire_at(pos).unwrap().first_cooked_slot().is_some()));
+    let mut next = MachineBatch::reserve(true).unwrap();
+    step_world(&mut world, &mut next);
+    assert!(next.beat_sounds.is_empty(), "finished slots do not repeat the cue");
+    assert!(batch.owned_bytes() <= MAX_MACHINE_BYTES);
+}
+
+#[test]
+fn a_dedicated_batch_never_reserves_or_retains_machine_sound_records() {
+    let mut batch = MachineBatch::reserve(false).unwrap();
+    batch.sound((0, 64, 0), BeatSound::Piston);
+    assert_eq!(batch.beat_sounds.capacity(), 0);
+    assert!(batch.beat_sounds.is_empty());
+}

@@ -96,6 +96,16 @@ pub struct CrewVisual {
     pub cell: Cell,
 }
 
+/// A committed machine beat at its source. This bounded local presentation
+/// stream is independent of gameplay facts and never defers simulation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BeatSound {
+    Piston,
+    Rack,
+    Cooked,
+    Works(u8),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MachineBatch {
     deliver_local: bool,
@@ -104,6 +114,7 @@ pub struct MachineBatch {
     pub saplings: Vec<Cell>,
     /// Tier 3 S7 — at most `MAX_VISUALS` crew beats, local delivery only; full means later ones are dropped.
     pub crew_visuals: Vec<CrewVisual>,
+    pub beat_sounds: Vec<(Cell, BeatSound)>,
     pub rack_ready: bool,
     pub building_completed: bool,
     pub build_name: String,
@@ -122,6 +133,7 @@ impl MachineBatch {
             batch.ejections.try_reserve_exact(MAX_VISUALS).ok()?;
             batch.saplings.try_reserve_exact(MAX_VISUALS).ok()?;
             batch.crew_visuals.try_reserve_exact(MAX_VISUALS).ok()?;
+            batch.beat_sounds.try_reserve_exact(MAX_VISUALS).ok()?;
             batch.build_name.try_reserve_exact(BUILD_NAME_BYTES).ok()?;
         }
         (batch.owned_bytes() <= MAX_MACHINE_BYTES).then_some(batch)
@@ -133,6 +145,7 @@ impl MachineBatch {
             + self.ejections.capacity() * std::mem::size_of::<Ejection>()
             + self.saplings.capacity() * std::mem::size_of::<Cell>()
             + self.crew_visuals.capacity() * std::mem::size_of::<CrewVisual>()
+            + self.beat_sounds.capacity() * std::mem::size_of::<(Cell, BeatSound)>()
             + self.build_name.capacity()
     }
 
@@ -156,6 +169,11 @@ impl MachineBatch {
         if self.deliver_local {
             assert!(self.room(), "reserve machine delivery before mutation");
             self.facts.push(fact);
+        }
+    }
+    fn sound(&mut self, pos: Cell, kind: BeatSound) {
+        if self.deliver_local && self.beat_sounds.len() < MAX_VISUALS {
+            self.beat_sounds.push((pos, kind));
         }
     }
     /// A Plan auto-build completed: counted for the local client, whatever
@@ -239,7 +257,8 @@ pub fn step(
     }
     if batch.room() {
         let cells = crate::piston::tick_pistons(ctx.world);
-        if !cells.is_empty() {
+        if let Some(&cell) = cells.first() {
+            batch.sound(cell, BeatSound::Piston);
             batch.record(MachineFact::PistonUsed);
         }
         changes.extend(crate::block_machines::cell_changes(ctx.world, &cells));
@@ -254,7 +273,7 @@ pub fn step(
         crate::villager::tick_gossip_refresh(ctx.ecs, ctx.tick);
         crate::villager::tick_raid_warning_gossip(ctx.ecs, ctx.world);
     }
-    tick_campfires(ctx, changes);
+    tick_campfires(ctx, batch, changes);
     // Living world Tier 2 S6 — a Commons Shelf's fill and looted byte follow its
     // contents, whoever (a seat, a joiner's window, a hopper) changed them.
     crate::shelf::tick(ctx.world, crate::shelf::day_of_tick(ctx.tick), changes);
@@ -340,16 +359,22 @@ pub fn step(
         let operating = crate::drying_rack::is_operating(ctx.world, pos.0, pos.1, pos.2);
         if let Some(data) = ctx.world.drying_racks.get_mut(&pos) {
             let out = crate::drying_rack::tick_one(data, operating);
-            batch.rack_ready |= batch.deliver_local && !out.newly_mature_slots.is_empty();
+            if !out.newly_mature_slots.is_empty() {
+                batch.rack_ready |= batch.deliver_local;
+                batch.sound(pos, BeatSound::Rack);
+            }
         }
     }
     // Tier 3 S3 (T §5) — the Works blocks' cycle: a machine in every world, whatever its pace, in
     // loaded chunks only, in record (cell) order, never in the Places step.
-    crate::places::mill::tick_reporting(ctx.world, ctx.tick, changes, |kind| batch.works_output(kind));
+    crate::places::mill::tick_reporting(ctx.world, ctx.tick, changes, |kind, cell| {
+        batch.works_output(kind);
+        batch.sound(cell, BeatSound::Works(kind));
+    });
     tick_construction(ctx.world, ctx.ecs, batch, changes);
 }
 
-fn tick_campfires(ctx: &mut MachineCtx<'_>, changes: &mut Vec<BlockChange>) {
+fn tick_campfires(ctx: &mut MachineCtx<'_>, batch: &mut MachineBatch, changes: &mut Vec<BlockChange>) {
     // Tick determinism (Spec 01 §4.1.4): position order pins the order of the
     // block changes this emits. It doesn't reach simulated state: a pillar
     // stops at the first non-smoke cell, so one fire's flip and clear never
@@ -364,7 +389,13 @@ fn tick_campfires(ctx: &mut MachineCtx<'_>, changes: &mut Vec<BlockChange>) {
         let Some(data) = ctx.world.campfire_at_mut(pos) else {
             continue;
         };
+        let finishing = current == block::CAMPFIRE && data.fuel_ticks > 0
+            && data.slots.iter().any(|slot| slot.item.is_some()
+                && slot.progress_ticks == crate::campfire::COOK_TICKS_PER_ITEM - 1);
         let out = crate::campfire::tick_one(data, current);
+        if finishing {
+            batch.sound(pos, BeatSound::Cooked);
+        }
         if let Some(block) = out.block_change {
             ctx.world.set_block(pos.0, pos.1, pos.2, block);
             crate::lighting::update_for_block_change(ctx.world, pos, current, block, ctx.registry);

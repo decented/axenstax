@@ -1,5 +1,5 @@
 //! Actual playing-screen window entry points with pre-prediction reservation.
-use crate::{GameState, window::{ClickCtx, ClickResult, WindowClick}, action_identity::InventoryMode};
+use crate::{GameState, game_sounds::{self, Cue}, window::{ClickCtx, ClickResult, WindowClick}, action_identity::InventoryMode};
 
 /// What a crafting-screen close did ([`GameState::close_crafting`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +55,9 @@ impl GameState {
         let result = self.apply_window_click_inner(pidx, click);
         // Tier 3 S8g — a hook moved out of the off-hand lets go at this commit.
         self.grapple_hands_committed(pidx);
+        if let Some(cue) = game_sounds::actions::window_cue(click, &result) {
+            self.seat_cue(pidx, cue);
+        }
         result
     }
     fn apply_window_click_inner(&mut self, pidx: usize, click: &WindowClick) -> ClickResult {
@@ -73,8 +76,12 @@ impl GameState {
     /// cursor go back to the bag. In Strict a reserved action, and nothing
     /// at all while the window is frozen (the one gate).
     pub(crate) fn close_crafting(&mut self, pidx: usize) -> CraftClose {
+        let was_open = self.players[pidx].crafting_ui.open;
         let closed = self.close_crafting_inner(pidx);
         self.grapple_hands_committed(pidx); // Tier 3 S8g
+        if was_open && closed == CraftClose::Closed {
+            self.seat_cue(pidx, Cue::new("leaf", crate::audio::Sound::Place, "Inventory closes").scaled(0.32, 0.87));
+        }
         closed
     }
     fn close_crafting_inner(&mut self, pidx: usize) -> CraftClose {
@@ -157,13 +164,24 @@ impl GameState {
         if self.pack_window_frozen(pidx) || self.players[pidx].crafting_ui.grid_holds_items() && self.strict_window_frozen(pidx) { return; }
         if pidx == 0 && self.remote_client.as_ref().is_some_and(|r| !r.personal_ready()) { return; }
         let p = &mut self.players[pidx];
-        if !self.remote_client.as_ref().is_some_and(|r| r.inventory_mode == InventoryMode::Strict) {
-            p.crafting_ui.open_crafting(table, &mut p.inventory, &mut p.armour_slots, &mut p.offhand);
+        let opened = if !self.remote_client.as_ref().is_some_and(|r| r.inventory_mode == InventoryMode::Strict) {
+            let opened = p.crafting_ui.open_crafting(table, &mut p.inventory, &mut p.armour_slots, &mut p.offhand);
             self.grapple_hands_committed(pidx); // Tier 3 S8g
-            return;
+            opened
+        } else {
+            let result = p.crafting_ui.open_joined(self.remote_client.as_mut().expect("strict connection"), table, &mut p.inventory, &mut p.armour_slots, &mut p.offhand, &self.registry);
+            match result {
+                Ok(opened) => opened,
+                Err(error) => { self.window_action_failed(error); false }
+            }
+        };
+        if opened {
+            self.seat_cue(pidx, if table.is_some() {
+                Cue::new("place", crate::audio::Sound::Place, "Crafting table opened").scaled(0.38, 1.05)
+            } else {
+                Cue::new("leaf", crate::audio::Sound::Place, "Inventory opens").scaled(0.36, 1.22)
+            });
         }
-        let result = p.crafting_ui.open_joined(self.remote_client.as_mut().expect("strict connection"), table, &mut p.inventory, &mut p.armour_slots, &mut p.offhand, &self.registry);
-        if let Err(error) = result { self.window_action_failed(error); }
     }
     /// A joiner asks to open the shared container at `cell` (logged in
     /// Mirror, a reserved action in Strict).
@@ -184,6 +202,10 @@ impl GameState {
     pub(crate) fn apply_shared_container_click(&mut self, pidx: usize, mirror: &mut crate::container_window::SharedContainer, click: &crate::container_window::ContainerClick, ctx: &ClickCtx) -> crate::container_window::ContainerApplied {
         let applied = self.apply_shared_container_click_inner(pidx, mirror, click, ctx);
         self.grapple_hands_committed(pidx); // Tier 3 S8g
+        // Pack operations wait for authority and have no local prediction.
+        if mirror.pack_session.is_none() && let Some(cue) = game_sounds::actions::container_cue(&applied.result) {
+            self.seat_cue(pidx, cue);
+        }
         applied
     }
     fn apply_shared_container_click_inner(&mut self, pidx: usize, mirror: &mut crate::container_window::SharedContainer, click: &crate::container_window::ContainerClick, ctx: &ClickCtx) -> crate::container_window::ContainerApplied {

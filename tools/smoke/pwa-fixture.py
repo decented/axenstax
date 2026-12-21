@@ -40,7 +40,7 @@ def responses():
         for path in [*assets, "/sw.js", "/static/world_store.js"]:
             response = client.get(path).raise_for_status()
             headers = {k: v for k, v in response.headers.items()
-                       if k in {"content-type", "content-security-policy", "cache-control"}}
+                       if k in {"content-type", "content-security-policy", "cache-control", "vary"}}
             yield path, [headers, base64.b64encode(response.content).decode()]
 
 

@@ -1,8 +1,8 @@
 # Axe'n'Stax Roadmap
 
-*20 December 2026 · 0.9.0 · Protocol 121 · Save format 91*
+*21 December 2026 · 0.10.0 · Protocol 121 · Save format 91*
 
-The milestones describe the destination. The [current build](#where-we-are) lists what players can use. Build 0.9.0 uses protocol 121, like 0.6.0 to 0.6.2, 0.7.0 to 0.7.2 and 0.8.0. Update every player, host and server together: 0.5.5 and older cannot join, and 0.5.5 cannot open a world that 0.6.0 has saved. Keep a private backup before upgrading. See [published downloads](https://github.com/decented/axenstax/releases/latest).
+The milestones describe the destination. The [current build](#where-we-are) lists what players can use. Build 0.10.0 uses protocol 121, like 0.6.0 to 0.6.2, 0.7.0 to 0.7.2, 0.8.0 and 0.9.0. Update every player, host and server together: 0.5.5 and older cannot join, and 0.5.5 cannot open a world that 0.6.0 has saved. Keep a private backup before upgrading. See [published downloads](https://github.com/decented/axenstax/releases/latest).
 
 ## The AAA destination
 
@@ -113,6 +113,10 @@ Axe'n'Stax is an open-source voxel sandbox with a custom Rust engine, client and
 - **Web** at play.axenstax.com is an anonymous local taster. Worlds live in the browser and can be transferred to desktop. No login, multiplayer, cloud save or feedback channel.
 - **Native** includes offline play, split-screen, Signet, LAN, direct play by contact, player-hosted railway journeys and a separate dedicated server. Linux has an AppImage update path. Treat Windows, macOS and Android distribution as separate release checks. Android has touch and phone sign-in work in source. Gamepad support exists and still needs a feel pass.
 - **Compatibility** matters for a long-lived world. Use matched versions for multiplayer, keep a private backup before upgrades and check reopening on the target version before retiring the previous copy.
+
+### What changed in 0.10.0
+
+Follow the limestone steps back from the quarry in a new Millrace Crossing. Listen for a passing mount, a working machine or a nearby animal. The game checks more of the world before accepting an older autosave after damage. See the [release notes](reviews/2026-12-21-release-0.10.0.md).
 
 ### What changed in 0.9.0
 

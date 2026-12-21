@@ -20,6 +20,7 @@ fn decode(name: &str, ultra: bool) -> Option<Clip> {
     let mut samples: Vec<i16> = decoder.collect();
     // Lewton can include the last padded packet. Never loop that padding.
     let frames = match name {
+        "wind" | "surf" | "submerged" | "embers" => 6 * 44100,
         "lobby" => 20 * 44100,
         "forest" | "rain" | "stream" | "cave" => 12 * 44100,
         _ => 0,
@@ -33,7 +34,18 @@ fn decode(name: &str, ultra: bool) -> Option<Clip> {
 fn stereo(name: &str) -> bool {
     matches!(
         name,
-        "lobby" | "woodland" | "trials" | "cave_music" | "forest" | "rain" | "stream" | "cave"
+        "wind"
+            | "surf"
+            | "submerged"
+            | "embers"
+            | "lobby"
+            | "woodland"
+            | "trials"
+            | "cave_music"
+            | "forest"
+            | "rain"
+            | "stream"
+            | "cave"
     )
 }
 
@@ -150,6 +162,8 @@ pub(super) struct Pack {
     beds: HashMap<Name, Sink>,
     shots: Vec<Voice>,
     quality: u8,
+    #[cfg(test)]
+    capture: Option<Capture>,
 }
 impl Pack {
     pub(super) fn configure(&mut self, mix: Mix) {
@@ -216,9 +230,23 @@ impl Pack {
             });
         }
     }
+    pub(super) fn available(&self) -> bool {
+        self.bank.is_some()
+    }
+
+    fn shot_sink(&mut self, handle: Option<&OutputStreamHandle>) -> Option<Sink> {
+        #[cfg(test)]
+        if let Some(capture) = &mut self.capture {
+            let (sink, output) = Sink::new_idle();
+            capture.outputs.push(output);
+            return Some(sink);
+        }
+        Sink::try_new(handle?).ok()
+    }
+
     pub(super) fn play(
         &mut self,
-        handle: &OutputStreamHandle,
+        handle: Option<&OutputStreamHandle>,
         mix: Mix,
         name: Name,
         level: f32,
@@ -237,7 +265,7 @@ impl Pack {
         if self.shots.len() >= if priority { 20 } else { 17 } {
             return true;
         }
-        let Ok(sink) = Sink::try_new(handle) else {
+        let Some(sink) = self.shot_sink(handle) else {
             return false;
         };
         let ambient = super::mix::is_animal(name);
@@ -285,6 +313,52 @@ impl Pack {
         });
         self.beds.insert(name, sink);
         true
+    }
+}
+
+/// The test controls when a requested clip becomes ready and reads the
+/// actual stereo mix through rodio, with neither a device nor a worker race.
+#[cfg(test)]
+struct Capture {
+    jobs: mpsc::Receiver<Name>,
+    results: mpsc::Sender<(Name, Option<Clip>)>,
+    outputs: Vec<rodio::queue::SourcesQueueOutput<f32>>,
+}
+
+#[cfg(test)]
+impl super::AudioEngine {
+    pub(crate) fn test_cold_output(&mut self) {
+        assert!(self.stream_handle.is_none());
+        let (request, jobs) = mpsc::sync_channel(1);
+        let (results, ready) = mpsc::channel();
+        let pack = self.pack.get_mut();
+        pack.bank = Some(Bank {
+            request,
+            ready,
+            asked: Default::default(),
+            pcm: Default::default(),
+        });
+        pack.capture = Some(Capture {
+            jobs,
+            results,
+            outputs: Vec::new(),
+        });
+    }
+
+    pub(crate) fn test_decode_next(&mut self, expected: Name) {
+        let capture = self.pack.get_mut().capture.as_mut().unwrap();
+        let name = capture.jobs.try_recv().unwrap();
+        assert_eq!(name, expected);
+        capture.results.send((name, decode(name, false))).unwrap();
+    }
+
+    pub(crate) fn test_take_shots(&mut self) -> Vec<Vec<f32>> {
+        let capture = self.pack.get_mut().capture.as_mut().unwrap();
+        capture
+            .outputs
+            .drain(..)
+            .map(|out| out.take(88200).collect())
+            .collect()
     }
 }
 

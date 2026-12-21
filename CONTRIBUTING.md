@@ -18,8 +18,13 @@ so the process is deliberately light:
 4. **Follow the existing code style and patterns** rather than introducing
    a new one. If you're not sure why something's done a particular way,
    ask in the issue rather than guessing.
-5. By submitting a PR, you agree your contribution is licensed under this
-   repository's [MIT licence](LICENSE).
+5. By submitting a PR, you agree that your code contributions use the
+   repository's [MIT licence](LICENSE). AxeNStax-owned original audio credits
+   decented under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+   Sourced [CC0 recordings](https://creativecommons.org/publicdomain/zero/1.0/)
+   retain their provenance. For audio changes, record the work, creator,
+   source, licence and changes in the [manifest](tools/sites/game/static/audio/v1/manifest.json)
+   and [credits](tools/sites/game/static/audio/v1/credits.txt).
 
 ## What we won't merge
 

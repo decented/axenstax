@@ -303,6 +303,8 @@ pub fn route_drop(
     debug_assert!(!intent.predicts_nothing(), "a drop is predicted: its refusals are corrected");
     let header = remote.reserve_action(intent, recipe, Box::new([]))?;
     // Reserved: now the hand changes (the same take the server stages).
+    // The returned header identifies this reservation, even if sending fails;
+    // only the authority can confirm the drop itself.
     let _ = inv.take_one_from_hotbar(slot);
     if let Err(error) = remote.send_reserved_action(header) {
         log::warn!("Reserved drop {} could not be sent: {error}", header.seq);
