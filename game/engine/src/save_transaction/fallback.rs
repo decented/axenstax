@@ -52,7 +52,7 @@ fn sections(dir: &Path) -> Result<Vec<PathBuf>, String> {
 
 // A plausible file count cannot establish that the autosave still holds
 // the blocks its inventories, Plans, authors and railway lines depend on.
-fn check_references(save: &save::WorldSave, world: &World) -> Result<(), String> {
+fn check_references(save: &save::WorldSave, world: &World, meta: &save::WorldMeta) -> Result<(), String> {
     use crate::block;
     macro_rules! require_blocks {
         ($rows:expr, $kind:pat) => {
@@ -98,7 +98,7 @@ fn check_references(save: &save::WorldSave, world: &World) -> Result<(), String>
     require_blocks!(&save.item_frames, block::ITEM_FRAME);
     require_blocks!(&save.drying_racks, block::DRYING_RACK | block::AGING_RACK);
     require_blocks!(&save.composters, block::COMPOSTER);
-    require_blocks!(&save.hives, block::BEE_HIVE);
+    check_hives(save, world, meta)?;
     require_blocks!(&save.construction_anchors, block::CONSTRUCTION_ANCHOR);
     require_blocks!(&save.architect_plaques, block::ARCHITECT_PLAQUE);
     if let Some(gates) = &save.gates {
@@ -120,6 +120,54 @@ fn check_references(save: &save::WorldSave, world: &World) -> Result<(), String>
                         "missing authored block in autosave section {cx}_{cy}_{cz}"
                     ));
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+// A wild hive's contents survive even when its pristine tree column
+// regenerates on entry. Never regenerate over a saved column, or use the
+// generated stock instead of the saved contents.
+fn check_hives(save: &save::WorldSave, world: &World, meta: &save::WorldMeta) -> Result<(), String> {
+    use crate::{biome, block::BEE_HIVE, chunk::CHUNK_SIZE};
+    let mut seen = std::collections::HashSet::new();
+    let mut missing = std::collections::BTreeMap::<_, Vec<_>>::new();
+    let cs = CHUNK_SIZE as i32;
+    for hive in &save.hives {
+        let (x, y, z) = (hive.x, hive.y, hive.z);
+        if !(0..crate::world::WORLD_HEIGHT).contains(&y) || !seen.insert((x, y, z)) {
+            return Err(format!("invalid autosave hive at {x}, {y}, {z}"));
+        }
+        if world.get_block(x, y, z) == BEE_HIVE {
+            continue;
+        }
+        // Keep generation within the travel range plus a streaming margin.
+        let limit = crate::commands::builtins::tp::MAX_COORD as u32 + cs as u32 * 64;
+        let (cx, cz) = (x.div_euclid(cs), z.div_euclid(cs));
+        if x.unsigned_abs() > limit || z.unsigned_abs() > limit
+            || world.is_column_present_at(x, z)
+            || (0..=crate::world::MAX_CHUNK_Y).any(|cy| world.knows_disk_chunk((cx, cy, cz)))
+        {
+            return Err(format!("missing autosave hive at {x}, {y}, {z}"));
+        }
+        missing.entry((cx, cz)).or_default().push((x, y, z));
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let generator = biome::Generator::from_version(save.worldgen_version.unwrap_or(biome::LEGACY_GENERATOR))?;
+    if meta.seed != save.seed || meta.generator()? != generator {
+        return Err("autosave hive terrain disagrees with world information".into());
+    }
+    let terrain = biome::BiomeGenerator::new(save.seed, generator);
+    for ((cx, cz), cells) in missing {
+        let mut scratch = World::new();
+        scratch.apply_meta_rules(meta);
+        scratch.generate_column(cx, cz, &terrain);
+        for (x, y, z) in cells {
+            if scratch.get_block(x, y, z) != BEE_HIVE {
+                return Err(format!("no wild hive in autosave terrain at {x}, {y}, {z}"));
             }
         }
     }
@@ -158,6 +206,7 @@ fn check_blueprints(save: &save::WorldSave, world: &World) -> Result<(), String>
 pub(crate) fn open(
     name: &str,
     world: &mut World,
+    meta: &save::WorldMeta,
 ) -> Result<(save::WorldSave, u32, PathBuf), String> {
     let root = save::world_dir(name);
     let _lock = lock(&root)?;
@@ -232,7 +281,7 @@ pub(crate) fn open(
     if loaded as usize != count {
         return Err("missing autosave section".into());
     }
-    check_references(&save, world)?;
+    check_references(&save, world, meta)?;
     let kept = save::copy_damaged_aside(&dat)
         .map_err(|e| format!("world.dat couldn't be kept aside ({e})"))?;
     fsync::sync_regular(&kept).map_err(|e| err(&kept, e))?;

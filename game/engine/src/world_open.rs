@@ -141,7 +141,7 @@ pub(crate) fn open_world(
     // never save. Read-only — a torn but recoverable meta is rebuilt from
     // world.dat only once the world has loaded (`repaired`), so a world refused
     // below is never written (review 2026-10-06).
-    crate::save::peek_world_meta(name)?;
+    let meta = crate::save::peek_world_meta(name)?;
     // Every `Loaded` return goes through here: the torn-meta recovery (keep the
     // damaged file aside, write the rebuilt meta) runs last, like the other
     // keep-a-copy-aside recoveries.
@@ -244,7 +244,7 @@ pub(crate) fn open_world(
                 crate::save_format::UNOPENABLE_PREFIX
             )
         };
-        let (save, chunks, kept) = crate::save_transaction::fallback::open(name, world)
+        let (save, chunks, kept) = crate::save_transaction::fallback::open(name, world, &meta)
             .map_err(recovery_error)?;
         let kept_as = kept
             .file_name()

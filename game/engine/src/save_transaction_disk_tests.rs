@@ -308,16 +308,20 @@ mod custody {
     }
 
     fn damaged_generation_with(setup: impl FnOnce(&mut World)) -> PathBuf {
+        damaged_with_seed(51, setup)
+    }
+
+    fn damaged_with_seed(seed: u32, setup: impl FnOnce(&mut World)) -> PathBuf {
         let root = save::world_dir("w");
         let mut world = World::new();
         let old = arrange(&mut world, false);
         setup(&mut world);
-        save::save_world("w", &world, &old, 51, &[], &[], None, None).unwrap();
-        save::autosave_world("w", &world, &old, 51, &[], &[], None, None).unwrap();
+        save::save_world("w", &world, &old, seed, &[], &[], None, None).unwrap();
+        save::autosave_world("w", &world, &old, seed, &[], &[], None, None).unwrap();
         // The manual generation adds a whole section after the autosave. The
         // older copy could never have recorded a removal for that coordinate.
         let later = arrange(&mut world, true);
-        save::save_world("w", &world, &later, 51, &[], &[], None, None).unwrap();
+        save::save_world("w", &world, &later, seed, &[], &[], None, None).unwrap();
         assert!(!root.join("autosave/chunks/2_5_0.chunk").exists());
         fs::write(root.join("world.dat"), b"\x01not a world save").unwrap();
         // Make the order unambiguous even on filesystems with coarse timestamps.
@@ -390,6 +394,85 @@ mod custody {
         let _guard = save::WorldsRootGuard::new("custody-blueprint");
         let root = damaged_generation_with(|world| { print(world, false); });
         refuse_wrong_cell(&root, block::WATER);
+    }
+
+    // Wild hive in terrain V4, seed 5. The original 0.9 save recorded
+    // the hive contents but correctly omitted the pristine tree column.
+    fn wild_hive_save() -> PathBuf {
+        let mut meta = save::WorldMeta::new("w");
+        meta.seed = 5;
+        meta.worldgen_version = 4;
+        save::save_world_meta("w", &meta).unwrap();
+        damaged_with_seed(5, |world| {
+            world.apply_meta_rules(&meta);
+            world.insert_hive((196, 73, -226), crate::bee_hive::HiveData { bees_inside: 0, honey_level: 0 });
+        })
+    }
+
+    #[test]
+    fn fallback_keeps_a_wild_hive_in_an_unsaved_column_empty() {
+        let _guard = save::WorldsRootGuard::new("custody-wild-hive");
+        let root = wild_hive_save();
+        let before = tree(&root);
+        let terrain = crate::biome::BiomeGenerator::new(5, crate::biome::Generator::V4);
+        let (mut world, _, from) = reopen(AutosavePolicy::PreferKeepStale, false);
+        let OpenedFrom::AutosaveAfterLastSaveFailed { kept_as, .. } = from else { panic!("wrong generation") };
+        assert_eq!(fs::read(root.join(&kept_as)).unwrap(), before["world.dat"]);
+        let backup = root.join(format!("{kept_as}.chunks"));
+        for file in ["0_4_0.chunk", "2_5_0.chunk"] {
+            assert_eq!(fs::read(backup.join(file)).unwrap(), before[&format!("chunks/{file}")]);
+        }
+        // Load all eight neighbours first. The scratch check saw none.
+        for cx in 11..=13 {
+            for cz in -16..=-14 {
+                if (cx, cz) != (12, -15) {
+                    world.generate_column(cx, cz, &terrain);
+                }
+            }
+        }
+        assert!(!world.is_column_present_at(196, -226));
+        crate::chunk_stream::load_column_blocks(&mut world, 12, -15, &terrain, false);
+        assert_eq!(world.get_block(196, 73, -226), block::BEE_HIVE);
+        let hive = world.hive_at((196, 73, -226)).unwrap();
+        assert_eq!((hive.bees_inside, hive.honey_level), (0, 0));
+        // Even an underground edit includes the pristine hive section.
+        world.place_player_block(196, 8, -226, block::GLASS);
+        assert!(world.saved_chunks().any(|(key, _)| key == (12, 4, -15)));
+    }
+
+    #[test]
+    fn fallback_refuses_a_wild_hive_with_conflicting_saved_terrain() {
+        for change in ["seed", "generator", "flat", "empty section"] {
+            let _guard = save::WorldsRootGuard::new("custody-hive-terrain");
+            let root = wild_hive_save();
+            let file = root.join("world_meta.json");
+            let mut meta = save::peek_world_meta("w").unwrap();
+            match change {
+                "seed" => meta.seed += 1,
+                "generator" => meta.worldgen_version = 2,
+                "flat" => meta.world_type = "flat".to_owned(),
+                _ => fs::write(root.join("autosave/chunks/12_4_-15.chunk"), vec![0; crate::chunk_record::WIRE_LEN]).unwrap(),
+            }
+            fs::write(file, serde_json::to_vec(&meta).unwrap()).unwrap();
+            let before = tree(&root);
+            let why = open_world("w", &mut World::new(), AutosavePolicy::Prefer).unwrap_err();
+            assert!(why.contains("hive"), "{change}: {why}");
+            assert_eq!(tree(&root), before);
+        }
+    }
+
+    #[test]
+    fn fallback_still_refuses_a_contradicted_or_missing_built_hive() {
+        for cell in [CELL, (90, 1, 90)] {
+            let _guard = save::WorldsRootGuard::new("custody-built-hive");
+            let root = damaged_generation_with(|world| {
+                world.insert_hive(cell, crate::bee_hive::HiveData { bees_inside: 1, honey_level: 2 });
+            });
+            let before = tree(&root);
+            let why = open_world("w", &mut World::new(), AutosavePolicy::Prefer).unwrap_err();
+            assert!(why.contains("hive"), "{why}");
+            assert_eq!(tree(&root), before);
+        }
     }
 
     #[test]
