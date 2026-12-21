@@ -10,6 +10,12 @@ This is **Track A** of the native-build strategy
 solo goal (`docs/goals/native-build-solo.md`) — a **standalone config**, not an edit to
 `game/engine/Cargo.toml`.
 
+CI builds both Linux installers on Ubuntu 24.04. The engine must require
+at most glibc 2.39. Run `bash tools/packaging/check-linux-glibc.sh <binary>`
+to check a linked engine. Launch both final packages on the baseline system
+before publication as bundled libraries can have their own requirements.
+The download workflow still reads the artefact named `axenstax-ubuntu-latest`.
+
 | OS | Format | Notes |
 |----|--------|-------|
 | Linux | **AppImage** + `.deb` | No signing gate — `chmod +x` and run. Built **and launch-verified locally**. |

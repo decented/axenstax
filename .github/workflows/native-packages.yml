@@ -49,7 +49,9 @@ jobs:
       - id: pick
         shell: bash
         run: |
-          LINUX='{"os":"ubuntu-latest","formats":"-f appimage -f deb"}'
+          # Keep the artefact name consumed by publish-installers.yml.
+          # The rolling image can link libm symbols newer than glibc 2.39.
+          LINUX='{"os":"ubuntu-24.04","artifact":"ubuntu-latest","formats":"-f appimage -f deb"}'
           WIN='{"os":"windows-latest","formats":"-f nsis"}'
           MAC='{"os":"macos-latest","formats":"-f dmg"}'
           if [ "${{ inputs.linux_only }}" = "true" ]; then
@@ -85,7 +87,7 @@ jobs:
       - name: Linux build deps
         if: runner.os == 'Linux'
         # libudev-dev: gilrs (gamepad). libasound2-dev: alsa-sys via rodio (audio) —
-        # NOT preinstalled on ubuntu-latest, so the engine release build fails without it.
+        # NOT preinstalled on the Linux runner, so the engine release build fails without it.
         # libfuse2: AppImage tooling.
         run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev libfuse2
 
@@ -95,6 +97,10 @@ jobs:
       - name: Build engine (release)
         working-directory: game/engine
         run: cargo build --release
+
+      - name: Check Linux glibc baseline
+        if: runner.os == 'Linux'
+        run: bash tools/packaging/check-linux-glibc.sh game/engine/target/release/axenstax-engine
 
       - name: Stage binary
         shell: bash
@@ -158,7 +164,7 @@ jobs:
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: axenstax-${{ matrix.os }}
+          name: axenstax-${{ matrix.artifact || matrix.os }}
           path: dist/*
           if-no-files-found: error
 
