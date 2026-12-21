@@ -247,8 +247,8 @@ fn surviving_flow_refills_a_collected_source_and_reaches_past_the_old_rim() {
     let mut water = WaterSystem::new();
     pour(&mut w, &mut water, X, Y);
     settle(&mut w, &mut water);
-    w.set_meta((X + 4, Y, Z), 0);
-    pour(&mut w, &mut water, X + 4, Y);
+    crate::fluids::place_source(&mut w, &mut water, &mut crate::lava::LavaSystem::new(), (X + 4, Y, Z), WATER);
+    assert_eq!(w.meta_at(X + 4, Y, Z), 0);
     settle(&mut w, &mut water);
     assert_eq!(level_at(&w, X + 11, Y, Z), 7);
     collect(&mut w, &mut water, Y);

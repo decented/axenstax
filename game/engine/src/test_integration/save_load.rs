@@ -1829,3 +1829,25 @@ fn a_container_with_more_slots_than_the_game_makes_is_cut() {
     assert_eq!(back.dispensers[0].data.chest.slots.len(), crate::dispenser::DISPENSER_SLOTS);
     assert_eq!(back.graves[0].data.slots.len(), crate::grave::GRAVE_SLOTS);
 }
+
+#[test]
+fn generated_crop_clock_reloads_before_the_first_stage_change() {
+    use crate::{block, growth};
+    let _guard = save::WorldsRootGuard::new("generated-crop-clock");
+    let mut world = World::new();
+    let cell = (5, 70, -1);
+    world.with_worldgen(|w| {
+        w.set_block(5, 69, -1, block::TILLED_SOIL);
+        w.set_block(5, 70, -1, block::WHEAT_STAGE_0);
+    });
+    world.set_sky_light_at(5, 70, -1, 15);
+    for pass in 1..=4 {
+        assert!(growth::advance_crops(&mut world, pass * growth::FARM_SCAN_TICKS, [cell]).is_empty());
+    }
+    let player = make_slot(0, Vec3::new(0.5, 70.0, 1.5), 0.0, 0.0, 20.0);
+    save::save_world("generated", &world, &[player], 99, &[], &[], None, None).expect("save");
+    let mut loaded = World::new();
+    save::load_world("generated", &mut loaded).expect("reload");
+    assert_eq!(loaded.get_block(5, 70, -1), block::WHEAT_STAGE_0);
+    assert_eq!(loaded.crop_clocks[&cell], world.crop_clocks[&cell]);
+}

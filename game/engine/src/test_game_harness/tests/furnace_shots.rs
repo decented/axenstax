@@ -179,6 +179,18 @@ fn game_harness_furnace_walkaround() {
         look(&mut hg, eye, surface);
         shoot(&mut hg, &format!("forge-food-{}", i + 1));
     }
+    // Compare the same portions from the same viewpoint at each stage.
+    for (label, ticks) in [("raw", 0), ("warming", 60), ("browning", 140), ("ready", COOK_TICKS_PER_ITEM)] {
+        for slot in &mut hg.state.world.campfire_at_mut(fire).unwrap().slots {
+            slot.progress_ticks = ticks;
+        }
+        look(&mut hg, eye, surface);
+        shoot(&mut hg, &format!("forge-food-{label}"));
+    }
+    for (slot, ticks) in hg.state.world.campfire_at_mut(fire).unwrap().slots.iter_mut()
+        .zip([COOK_TICKS_PER_ITEM, 160, 80, 0]) {
+        slot.progress_ticks = ticks;
+    }
     // A real machine step completes a second portion in place.
     hg.state.world.campfire_at_mut(fire).unwrap().slots[1].progress_ticks = COOK_TICKS_PER_ITEM - 1;
     hg.ticks(4);
