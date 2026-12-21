@@ -30,9 +30,8 @@ permissions:
 
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    # Owner-gated outward push; a GitHub Environment lets the owner add required
-    # reviewers / branch restrictions from repo Settings with no workflow change.
     environment: installers
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,6 +53,8 @@ jobs:
           path=$(echo "$run_json" | jq -r '.path')
           branch=$(echo "$run_json" | jq -r '.head_branch')
           event=$(echo "$run_json" | jq -r '.event')
+          sha=$(echo "$run_json" | jq -r '.head_sha')
+          [ "$sha" = "$GITHUB_SHA" ] || { echo "::error::Build and approved release revisions differ"; exit 1; }
           status=$(echo "$run_json" | jq -r '.status')
           conclusion=$(echo "$run_json" | jq -r '.conclusion')
           repo=$(echo "$run_json" | jq -r '.repository.full_name')

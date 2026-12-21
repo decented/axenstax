@@ -12,8 +12,9 @@ This repo's instructions for coding agents live in **`CLAUDE.md`** at the repo r
 - UK English in code comments, docs and UI text.
 - Show a Nostr identity as an `npub`, never as hex.
 - Stage with `git add <paths>`, never `git add -A` or `git add .`: other sessions may share this checkout.
-- Never force-push and never rewrite shared history. Never push a branch other than `main` to `origin`.
-- A push to `main` deploys the websites. Ask the maintainer before pushing.
+- Use focused feature branches and pull requests into `main`. Never push directly to `main`, force-push or rewrite shared history.
+- Record an independent, focused review of the highest-risk changes before merging. Resolve review threads and require a green `check` job on the up-to-date change. Repeat review for changed risks. A second GitHub account is optional.
+- Merging is separate from publishing. Get maintainer approval for the exact release and each channel. Website and installer publication use separate manual workflows on `main`. See [release procedure](docs/release-process.md).
 - Run one build at a time, in the foreground. Builds are heavy, and parallel cargo jobs can take the machine down.
 
 ## Maintainer-machine coordination (only if present)
