@@ -1408,7 +1408,14 @@ mod tests {
                 let reach: Vec<hecs::Entity> =
                     crate::combat::hostiles_in_reach(&ecs, ppos, 0).iter().map(|c| c.mob).collect();
                 let at = ecs.get::<&entity::Position>(mob).unwrap().0;
-                assert!(reach.contains(&mob), "{kind:?} {label}: stopped out of melee reach at {at:?}");
+                if is_aquatic(kind) {
+                    // Swimming pursuit is tested in species_ai. Even when
+                    // ordered to chase, a stranded shark cannot walk here.
+                    assert_eq!((at.x, at.z), (start.x + offset.x, start.z + offset.z));
+                    assert!(!reach.contains(&mob));
+                } else {
+                    assert!(reach.contains(&mob), "{kind:?} {label}: stopped out of melee reach at {at:?}");
+                }
             }
         }
     }
@@ -1481,6 +1488,12 @@ mod tests {
             let reach: Vec<hecs::Entity> =
                 crate::combat::hostiles_in_reach(&ecs, ppos, 0).iter().map(|c| c.mob).collect();
             let shoved = Vec3::new(ppos.x - start.x, 0.0, ppos.z - start.z).length();
+            if is_aquatic(def.mob_type) {
+                assert_eq!((at.x, at.z), (0.5, -5.0), "a swimmer walked off a dry ledge");
+                assert!(!reach.contains(&mob));
+                assert_eq!(shoved, 0.0);
+                continue;
+            }
             eprintln!("{:?}: shoved {shoved} blocks coming down", def.mob_type);
             assert!(reach.contains(&mob), "{:?} stayed out of reach at {at:?} (player {ppos:?})", def.mob_type);
             // Coming down past the player may shove it while the mob is still
