@@ -58,6 +58,8 @@ use crate::world::World;
 pub struct MobBodies {
     pub positions: Vec<Vec3>,
     pub yaws: Vec<f32>,
+    /// Slot-indexed main-hand items. Absent and dead players hold Empty.
+    pub lure_items: Vec<crate::protocol::ItemRef>,
     /// Actual local seats; a local pet key cannot resolve to a joiner slot.
     pub local_slots: Vec<usize>,
     pub remote_owners: Vec<(String, usize)>,
@@ -323,6 +325,7 @@ pub fn breed(ecs: &mut hecs::World, tick: u64, out: &mut SimEvents) {
 pub fn species(
     ecs: &mut hecs::World,
     world: &mut World,
+    registry: &BlockRegistry,
     bodies: &MobBodies,
     tick: u64,
     world_time: u32,
@@ -382,6 +385,7 @@ pub fn species(
         out.push(SimEvent::ParrotAlarm { pet, pos });
     }
     crate::species_ai::dispatch_squids(ecs, world, tick);
+    crate::species_ai::dispatch_food_lures(ecs, world, registry, positions, &bodies.lure_items);
     let hostile_positions: Vec<Vec3> = positions.iter().enumerate().map(|(slot, &pos)| {
         if bodies.spawn_protected.get(slot).copied().unwrap_or(false) {
             crate::species_ai::ABSENT_PLAYER
@@ -416,6 +420,10 @@ pub fn species(
             }
         }
     }
+    // A species override (horse wander, rabbit hops, pet follow, etc.) must
+    // respect the same shore as the generic drive. Lead and rider input
+    // still get the last word in their following phases.
+    crate::species_ai::avoid_land_water(ecs, world, registry);
 }
 
 /// Playtest 12-01 (owner) — the night's hostiles leave at sunrise, one by one

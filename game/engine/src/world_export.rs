@@ -215,6 +215,8 @@ fn scrub_save(save: &mut WorldSave) {
         works,
         // Field 71, the Libraries' shelves: the drawings stay, and every key that names a maker goes (Spec W §3.7a).
         library_shelves,
+        // Field 72 records only a plant's position, duration and progress.
+        crop_clocks: _,
         // Tier 3 books field 70: washed with the books by `book_writers::wash_writers` (the caller's next step).
         sign_writers: _,
     } = save;

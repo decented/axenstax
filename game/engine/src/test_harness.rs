@@ -563,8 +563,11 @@ impl TestHost {
             free,
         );
         self.server.world.set_block(cell.0, cell.1, cell.2, y.replacement);
-        self.server.world.set_placed(cell.0, cell.1, cell.2, false);
-        crate::break_drops::take_yield(&mut self.server.players[0].inventory, &y, false);
+        if !crate::growth::keeps_root(blk, y.replacement) {
+            self.server.world.set_placed(cell.0, cell.1, cell.2, false);
+        }
+        let breaker = &mut self.server.players[0];
+        crate::break_drops::take_yield(&mut breaker.inventory, breaker.offhand.as_mut(), &y, false);
         y
     }
 

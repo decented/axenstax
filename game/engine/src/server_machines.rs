@@ -116,7 +116,6 @@ mod tests {
             tick: 4,
         };
         let rules = MachineRules {
-            raining: false,
             seed: 42,
             can_detonate: false,
             mode: crate::play_mode::PlayMode::Survival,

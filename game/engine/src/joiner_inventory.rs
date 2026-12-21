@@ -112,12 +112,12 @@ pub enum Hand {
 impl Hand {
     /// Decode the input's held pair (`InputPacket.held_kind`/`held_id`).
     pub fn from_wire(kind: u8, id: u16, registry: &crate::block::BlockRegistry) -> Self {
-        // Armour and a Plan ride the avatar wire as their own kinds (they are
+        // Armour, Plans and books ride the avatar wire as their own kinds (they are
         // drawn in the hand), but possession reads them as an empty hand, as it
         // always did.
         if matches!(
             kind,
-            crate::protocol::item_kind::EMPTY | crate::protocol::item_kind::ARMOUR | crate::protocol::item_kind::PLAN
+            crate::protocol::item_kind::EMPTY | crate::protocol::item_kind::ARMOUR | crate::protocol::item_kind::PLAN | crate::protocol::item_kind::BOOK
         ) {
             return Hand::Empty;
         }
@@ -821,9 +821,9 @@ mod armour_hand_tests {
     use super::*;
 
     #[test]
-    fn armour_and_a_plan_on_the_avatar_wire_read_as_an_empty_hand_to_possession() {
+    fn armour_plans_and_books_on_the_avatar_wire_read_as_an_empty_hand_to_possession() {
         let reg = crate::block::BlockRegistry::new();
-        for kind in [crate::protocol::item_kind::ARMOUR, crate::protocol::item_kind::PLAN] {
+        for kind in [crate::protocol::item_kind::ARMOUR, crate::protocol::item_kind::PLAN, crate::protocol::item_kind::BOOK] {
             assert_eq!(Hand::from_wire(kind, 1, &reg), Hand::Empty, "kind {kind}");
         }
         assert_eq!(Hand::from_wire(crate::protocol::item_kind::TOOL, 2, &reg), Hand::Other, "a tool is still not empty");

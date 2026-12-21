@@ -238,6 +238,15 @@ pub fn apply_inventory_grant(
     grant: &crate::protocol::InventoryGrantPacket,
     registry: &crate::block::BlockRegistry,
 ) -> Option<u8> {
+    apply_grant_with_hand(inv, None, grant, registry)
+}
+
+pub(crate) fn apply_grant_with_hand(
+    inv: &mut crate::inventory::Inventory,
+    hand: Option<&mut crate::item::ItemStack>,
+    grant: &crate::protocol::InventoryGrantPacket,
+    registry: &crate::block::BlockRegistry,
+) -> Option<u8> {
     let crate::protocol::InventoryGrantPacket { item_kind: kind, item_id: id, count, full_item, .. } = *grant;
     let decoded = if kind == crate::protocol::item_kind::PLAN {
         crate::inventory::plan_from_wire(&full_item).map(|item| {
@@ -259,7 +268,7 @@ pub fn apply_inventory_grant(
         return None;
     }
     let stack = crate::item::ItemStack { item, count };
-    Some(inv.add_item(stack).map_or(0, |rest| rest.count))
+    Some(inv.add_pickup(stack, hand).map_or(0, |rest| rest.count))
 }
 
 #[cfg(test)]

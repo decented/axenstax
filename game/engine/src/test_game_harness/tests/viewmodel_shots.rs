@@ -72,9 +72,15 @@ fn game_harness_viewmodel_shots() {
     // Look along -Z, a little down: pitch -0.25 rad.
     let (yaw, pitch) = (0.0_f32, -0.25_f32);
 
-    let things: [(&str, Option<ItemStack>); 5] = [
+    let things: [(&str, Option<ItemStack>); 11] = [
         ("empty", None),
         ("torch", Some(ItemStack::new_block(block::TORCH, 1))),
+        ("wooden-scythe", Some(ItemStack::new_tool(Tool::new(ToolType::Scythe, ToolMaterial::Wood)))),
+        ("iron-scythe", Some(ItemStack::new_tool(Tool::new(ToolType::Scythe, ToolMaterial::Iron)))),
+        ("shovel", Some(ItemStack::new_tool(Tool::new(ToolType::Shovel, ToolMaterial::Iron)))),
+        ("axe", Some(ItemStack::new_tool(Tool::new(ToolType::Axe, ToolMaterial::Iron)))),
+        ("pickaxe", Some(ItemStack::new_tool(Tool::new(ToolType::Pickaxe, ToolMaterial::Iron)))),
+        ("fish", Some(ItemStack::new_material(crate::item::MaterialId::RawFish, 1))),
         ("sword", Some(ItemStack::new_tool(Tool::new(ToolType::Sword, ToolMaterial::Iron)))),
         ("stone", Some(ItemStack::new_block(block::STONE, 1))),
         ("sapling", Some(ItemStack::new_block(block::SAPLING_OAK, 1))),

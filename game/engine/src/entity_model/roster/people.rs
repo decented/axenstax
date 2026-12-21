@@ -49,6 +49,14 @@ pub(super) fn polish(kind: MobType, mut m: Vec<ModelPart>) -> Vec<ModelPart> {
                 dye(&mut m[i], Grey);
             }
             helmet(&mut m, Grey);
+            // Narrow the eyes towards the nose. A dark lower visor covers
+            // the villager mouth without changing civilian faces.
+            for side in [-1.0, 1.0] {
+                m.push(cuboid([side * 0.126, 1.719, -0.281], [0.089, 0.032, 0.018], Black));
+                m.push(cuboid([side * 0.065, 1.693, -0.281], [0.052, 0.032, 0.018], Black));
+            }
+            m.push(cuboid([0.0, 1.463, -0.282], [0.43, 0.151, 0.028], Black));
+            m.push(cuboid([0.0, 1.536, -0.3], [0.35, 0.022, 0.019], Grey));
             shoulders(&mut m, Silver, 0.29);
             belt(&mut m, Brown);
             m.push(cuboid([0.11, 1.20, -0.17], [0.07, 0.52, 0.05], Brown));

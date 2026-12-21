@@ -1122,6 +1122,9 @@ impl HeldWire {
                 let (id, material) = crate::inventory::held_armour_to_wire(piece);
                 return HeldWire { kind: item_kind::ARMOUR, id, tool: material };
             }
+            // An avatar needs only the cover. Keep the same content-free
+            // discriminator as WireStack and the same fixed hand layout.
+            crate::item::Item::Book(b) => return HeldWire { kind: item_kind::BOOK, id: u16::from(b.is_signed()), tool: HeldWire::NO_TOOL },
             crate::item::Item::Plan(_) => return HeldWire { kind: item_kind::PLAN, id: 0, tool: HeldWire::NO_TOOL },
             _ => {}
         }
@@ -1182,7 +1185,7 @@ pub mod item_kind {
     /// reads a relayed kind 4 or 5 as an empty hand for possession
     /// (`joiner_inventory::Hand::from_wire`), as armour and a Plan always were.
     pub const ARMOUR: u8 = 5;
-    /// v119 (Tier 3 books) — reserved for [`super::WireStack`]: a book, id 0 a Book and Quill, id 1
+    /// v119 (Tier 3 books) — on [`super::WireStack`] and [`super::HeldWire`]: a book, id 0 a Book and Quill, id 1
     /// a Written Book. Its pages and writer never cross the wire: it decodes to a body-less stand-in
     /// (`book::BookData::stand_in`) a joiner can neither read nor take out of a shared container,
     /// and it digests content-free (`window::digest_parts`), so the two copies of a window agree.
@@ -3552,7 +3555,8 @@ pub struct ServerAnnouncePacket {
 ///   `PlanUploadDown::Challenge`, and `UploadRefusal` 18 `Shelf`; `ItemNote` 48 `DrawingStays`,
 ///   49 `NotYourDrawing`, 50 `InAMoment`.
 ///   Peers through v120 lack the cue, the definition and these shapes and are refused at join.
-pub const PROTOCOL_VERSION: u32 = 121;
+/// v122 adds the Scythe (tool byte 15). A v121 peer cannot restore that stack.
+pub const PROTOCOL_VERSION: u32 = 122;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3790,7 +3794,7 @@ mod tests {
         // Tier 3 books (item_kind::BOOK = 6, MaterialId::Book 170, PushedEntity::Sign.player).
         // v120 — Hearth and building changes.
         // v121 — the Aqueduct and the Hearth irrigation cue.
-        assert_eq!(super::PROTOCOL_VERSION, 121);
+        assert_eq!(super::PROTOCOL_VERSION, 122);
     }
 
     #[test]
@@ -4652,7 +4656,7 @@ mod tests {
         // Tier 3 books (item_kind::BOOK = 6, MaterialId::Book 170, PushedEntity::Sign.player).
         // v120 — Hearth and building changes.
         // v121 — the Aqueduct and the Hearth irrigation cue.
-        assert_eq!(PROTOCOL_VERSION, 121);
+        assert_eq!(PROTOCOL_VERSION, 122);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -6240,14 +6244,15 @@ mod oc_wire_tests {
                 T::Shield => 12,
                 T::Spyglass => 13,
                 T::GrapplingHook => 14,
+                T::Scythe => 15,
             }
         }
         let all = [
             T::Pickaxe, T::Axe, T::Sword, T::Shovel, T::Bow, T::Hoe, T::FlintAndSteel,
             T::Shears, T::FishingRod, T::Slingshot, T::Eraser, T::DraftingStamp, T::Shield, T::Spyglass,
-            T::GrapplingHook,
+            T::GrapplingHook, T::Scythe,
         ];
-        let mut seen = [false; 15];
+        let mut seen = [false; 16];
         let mut bytes = std::collections::HashSet::new();
         for t in all {
             seen[place(t)] = true;
@@ -6270,7 +6275,7 @@ mod oc_wire_tests {
             }
         }
         assert!(seen.iter().all(|s| *s), "every tool type is listed");
-        assert_eq!(bytes.len(), 15, "one byte per type, whatever the material");
+        assert_eq!(bytes.len(), 16, "one byte per type, whatever the material");
         // Not a tool: no tool byte. An empty hand: the empty pair.
         for item in [crate::item::Item::Block(crate::block::TORCH), crate::item::Item::Material(crate::item::MaterialId::Stick)] {
             let wire = HeldWire::of(Some(&item));

@@ -39,6 +39,12 @@ pub(crate) fn humanoid_chase_speed() -> f32 {
 pub(crate) fn is_neutral(kind: MobType) -> bool {
     matches!(kind, MobType::Bear | MobType::PolarBear)
 }
+/// The four fully aquatic species. Crabs are shore-dwellers and keep the
+/// ordinary land movement and flotation rules.
+pub(crate) fn is_aquatic(kind: MobType) -> bool {
+    matches!(kind, MobType::Squid | MobType::Fish | MobType::Shark | MobType::GlowSquid)
+}
+
 /// Distance at which hostile mobs give up chasing.
 const LOSE_RANGE: f32 = 32.0;
 /// How close to target before considering "arrived".
@@ -169,7 +175,7 @@ pub fn melee_approach_step(mob_pos: Vec3, mob_half_width: f32, target: Vec3, spe
 
 /// [`melee_approach_step`]'s box rule alone, at any height: the step
 /// (`0..=speed`) that stops the mob's box [`MELEE_CONTACT_GAP`] short of the
-/// player's, horizontally. The shark uses it as is (its bite ignores height).
+/// player's, horizontally. Sharks use this stop but check bite reach in three dimensions.
 pub fn approach_step_to_box(mob_pos: Vec3, mob_half_width: f32, target: Vec3, speed: f32) -> f32 {
     let (dx, dz) = (target.x - mob_pos.x, target.z - mob_pos.z);
     let axis = dx.abs().max(dz.abs());
@@ -271,24 +277,28 @@ pub fn tick_mob_ai_with_targets(
         // A neutral hostile (a bear, a polar bear) seeks no player here (`is_neutral`).
         let seeks_players = def.category == MobCategory::Hostile && !is_neutral(kind.0);
 
-        // Swim-to-shore override. can_walk_to now refuses to step into
-        // water, so a mob is only ever submerged via combat knockback or a
-        // spawn right at the water's edge. While its feet are in water,
-        // skip the normal state machine and steer straight for the nearest
-        // dry land; buoyancy (entity::tick_entities) floats it up to the
-        // surface as it goes. Velocity is set directly because can_walk_to
-        // would veto every water-cell step (2026-05-30 playtest).
-        //
-        // #10 — aquatic mobs (Squid) LIVE in water and suffocate on land, so
-        // they must be exempt from the swim-to-shore march.
-        let is_aquatic = matches!(
-            kind.0,
-            crate::mob::MobType::Squid
-                | crate::mob::MobType::Fish
-                | crate::mob::MobType::Shark
-                | crate::mob::MobType::GlowSquid
-        );
-        if !is_aquatic && world.is_water(
+        // Aquatic species use the species phase's three-dimensional drive.
+        // Preserve the struck-prey reflex, using a swim instead of a walk.
+        if is_aquatic(kind.0) {
+            if let AiState::Flee { timer } = ai.state {
+                if timer > 0 {
+                    let (target, _) = nearest_player(pos.0, player_positions);
+                    let dir = (pos.0 - target).normalize_or_zero();
+                    vel.0 = dir * speed_per_tick * mob::flee_speed_mult(kind.0);
+                    if dir.x != 0.0 || dir.z != 0.0 {
+                        ai.facing = dir.z.atan2(dir.x);
+                    }
+                    ai.state = AiState::Flee { timer: timer - 1 };
+                } else {
+                    ai.state = AiState::Idle { timer: 40 };
+                }
+            }
+            continue;
+        }
+        // A terrestrial animal already in water swims towards dry land;
+        // buoyancy brings it to the surface. The species phase repeats this
+        // after its own overrides so they cannot undo the escape drive.
+        if world.is_water(
             pos.0.x.floor() as i32,
             pos.0.y.floor() as i32,
             pos.0.z.floor() as i32,
@@ -774,7 +784,7 @@ pub(crate) fn swim_dir_to_land(pos: Vec3, world: &World, registry: &BlockRegistr
 }
 
 /// Check if a mob can walk to a position.
-fn can_walk_to(
+pub(crate) fn can_walk_to(
     pos: Vec3,
     hitbox: &Hitbox,
     world: &World,

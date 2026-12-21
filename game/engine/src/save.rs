@@ -517,6 +517,10 @@ pub struct WorldSave {
     /// sleeping world writes back what it loaded. Never on the wire. APPEND LAST.
     #[serde(default)]
     pub library_shelves: Option<crate::plan_tables::SavedTable>,
+    /// Field 72. Authority-only growth progress by position, sorted like block
+    /// metadata but never inferred from it. Absent before footer 92.
+    #[serde(default)]
+    pub crop_clocks: Vec<(i32, i32, i32, u8)>,
 }
 
 impl WorldSave {
@@ -569,7 +573,7 @@ impl WorldSave {
             // Already canonical (sorted maps), or a sleeping world's field as loaded.
             library_shelves: _,
             // Sorted below.
-            sign_writers,
+            sign_writers, crop_clocks,
         } = self;
         sign_writers.sort_by_key(|w| (w.x, w.y, w.z));
         if let Some(ru) = region_use {
@@ -601,6 +605,7 @@ impl WorldSave {
         raid_kills.sort_unstable_by_key(|r| (r.0, r.1));
         brigand_hideouts.sort_unstable_by_key(|r| (r.grid_x, r.grid_z));
         block_meta.sort_unstable_by_key(|r| (r.0, r.1, r.2));
+        crop_clocks.sort_unstable_by_key(|r| (r.0, r.1, r.2));
         carts.sort_by_cached_key(|r| bincode::serialize(r).unwrap_or_default());
         saved_mobs.sort_by_cached_key(|r| bincode::serialize(r).unwrap_or_default());
     }
@@ -1158,6 +1163,7 @@ impl LegacyWorldSave {
             works: None,
             sign_writers: Vec::new(),
             library_shelves: None,
+            crop_clocks: Vec::new(),
             // Legacy saves predate Spec 34 — no tip jars.
             tip_jars: Vec::new(),
             auctions: Vec::new(),
@@ -2800,6 +2806,11 @@ pub fn try_build_world_save(
             .iter()
             .map(|(&(x, y, z), &m)| (x, y, z, m))
             .collect(),
+        crop_clocks: world
+            .crop_clocks
+            .iter()
+            .map(|(&(x, y, z), &clock)| (x, y, z, clock.byte()))
+            .collect(),
         power_devices: world
             .iter_power_devices()
             .map(|((x, y, z), data)| SavedPowerDevice { x, y, z, data: data.clone() })
@@ -3143,7 +3154,7 @@ fn works_skip_end(data: &[u8], at: usize) -> Option<usize> {
 /// to `LegacyWorldSave`.
 ///
 /// This reads the required prefix (fields 1-7, present in every WorldSave-shaped
-/// save) strictly, then each appended field (8-34) tolerantly — a field whose bytes
+/// save) strictly, then each appended field (8 onwards) tolerantly — a field whose bytes
 /// are absent because the writer predated it defaults to empty instead of failing.
 ///
 /// The struct literal lists ALL fields, so adding a new `WorldSave` field without
@@ -3274,6 +3285,7 @@ fn deserialize_world_save_tolerant_reporting(
         works: tail.works(&mut cur),
         sign_writers: tail.field(&mut cur, "sign_writers"),
         library_shelves: tail.field(&mut cur, "library_shelves"),
+        crop_clocks: tail.field(&mut cur, "crop_clocks"),
     };
     // The clock's `/weather clear` hold lives in the appended field; fold it
     // into the clock every reader looks at (one place on read, `save` builds
@@ -3314,6 +3326,7 @@ fn absent_tail_encoded_len(s: &WorldSave, read: u32) -> Option<usize> {
             69 => size(bincode::serialized_size(&s.works))?,
             70 => size(bincode::serialized_size(&s.sign_writers))?,
             71 => size(bincode::serialized_size(&s.library_shelves))?,
+            72 => size(bincode::serialized_size(&s.crop_clocks))?,
             _ => return None,
         };
         Some(total + n)
@@ -3930,7 +3943,16 @@ fn restore_world_save_state(world: &mut World, save: &WorldSave) {
     // after the devices are reconciled with their blocks) re-enqueues every surviving device so the
     // next `power_tick` recomputes lit cables/lamps from the restored device state.
     for &(x, y, z, m) in &save.block_meta {
-        world.block_meta.insert((x, y, z), m);
+        // Older worlds can leave a previous block's facing at a planted cell.
+        if !crate::growth::is_crop(world.get_block(x, y, z)) {
+            world.block_meta.insert((x, y, z), m);
+        }
+    }
+    world.crop_clocks.clear();
+    for &(x, y, z, byte) in &save.crop_clocks {
+        if let Some(clock) = crate::growth::PlantClock::restore(byte, world.get_block(x, y, z)) {
+            world.crop_clocks.insert((x, y, z), clock);
+        }
     }
     for d in &save.power_devices {
         world.insert_power_device((d.x, d.y, d.z), d.data.clone());
@@ -6147,16 +6169,13 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
-/// Shared test helper: build the smallest valid [`WorldSave`] that bincode will
-/// accept.  Exposed `pub(crate)` so both `world_archive` and `native_world_io`
-/// can use it without duplicating the field list.
-/// Test fixtures: drop fields 70 and 71 (Tier 3 books' `sign_writers`, empty: an 8-byte zero length; the Libraries'
-/// shelves, none: one zero byte) from the end of a body this build wrote, so the fixture is what a build before
-/// field 70 wrote.
+/// Remove fields 70 to 72 to reproduce a save from before sign writers.
 #[cfg(test)]
 pub(crate) fn strip_sign_writers(body: &mut Vec<u8>) {
-    assert!(body.ends_with(&[0; 9]), "fields 70 and 71 are the last fields of the body, and empty");
-    body.truncate(body.len() - 9);
+    let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
+    let fields = bincode::serialize(&(&save.sign_writers, &save.library_shelves, &save.crop_clocks)).unwrap();
+    assert!(body.ends_with(&fields), "fields 70 to 72 end the body");
+    body.truncate(body.len() - fields.len());
 }
 
 /// Test fixtures: a `world.dat` body this build wrote, cut back to what a build before field 65
@@ -6164,8 +6183,8 @@ pub(crate) fn strip_sign_writers(body: &mut Vec<u8>) {
 #[cfg(test)]
 pub(crate) fn body_before_plan_keep(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let fields = bincode::serialize(&(&save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates, &save.works, &save.sign_writers, &save.library_shelves)).expect("fields 65 to 71 encode");
-    assert!(body.ends_with(&fields), "fields 65 to 71 are the last fields of the body");
+    let fields = bincode::serialize(&(&save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates, &save.works, &save.sign_writers, &save.library_shelves, &save.crop_clocks)).expect("fields 65 to 72 encode");
+    assert!(body.ends_with(&fields), "fields 65 to 72 are the last fields of the body");
     body[..body.len() - fields.len()].to_vec()
 }
 
@@ -6174,8 +6193,8 @@ pub(crate) fn body_before_plan_keep(body: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn body_before_plan_tables(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let fields = bincode::serialize(&(&save.plan_makers, &save.plan_marks, &save.gates, &save.works, &save.sign_writers, &save.library_shelves)).expect("fields 66 to 71 encode");
-    assert!(body.ends_with(&fields), "fields 66 to 71 are the last fields of the body");
+    let fields = bincode::serialize(&(&save.plan_makers, &save.plan_marks, &save.gates, &save.works, &save.sign_writers, &save.library_shelves, &save.crop_clocks)).expect("fields 66 to 72 encode");
+    assert!(body.ends_with(&fields), "fields 66 to 72 are the last fields of the body");
     body[..body.len() - fields.len()].to_vec()
 }
 
@@ -6184,8 +6203,8 @@ pub(crate) fn body_before_plan_tables(body: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn body_before_works(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let field = bincode::serialize(&(&save.works, &save.sign_writers, &save.library_shelves)).expect("fields 69 to 71 encode");
-    assert!(body.ends_with(&field), "fields 69 to 71 are the last fields of the body");
+    let field = bincode::serialize(&(&save.works, &save.sign_writers, &save.library_shelves, &save.crop_clocks)).expect("fields 69 to 72 encode");
+    assert!(body.ends_with(&field), "fields 69 to 72 are the last fields of the body");
     body[..body.len() - field.len()].to_vec()
 }
 
@@ -6194,8 +6213,8 @@ pub(crate) fn body_before_works(body: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn body_before_library_shelves(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let field = bincode::serialize(&save.library_shelves).expect("field 71 encodes");
-    assert!(body.ends_with(&field), "field 71 is the last field of the body");
+    let field = bincode::serialize(&(&save.library_shelves, &save.crop_clocks)).expect("fields 71 to 72 encode");
+    assert!(body.ends_with(&field), "fields 71 and 72 end the body");
     body[..body.len() - field.len()].to_vec()
 }
 
@@ -6204,12 +6223,13 @@ pub(crate) fn body_before_library_shelves(body: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn body_before_gates(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let fields = bincode::serialize(&(&save.gates, &save.works, &save.sign_writers, &save.library_shelves)).expect("fields 68 to 71 encode");
-    assert!(body.ends_with(&fields), "fields 68 to 71 are the last fields of the body");
+    let fields = bincode::serialize(&(&save.gates, &save.works, &save.sign_writers, &save.library_shelves, &save.crop_clocks)).expect("fields 68 to 72 encode");
+    assert!(body.ends_with(&fields), "fields 68 to 72 are the last fields of the body");
     let field = fields;
     body[..body.len() - field.len()].to_vec()
 }
 
+/// Smallest valid WorldSave shared between test fixtures.
 #[cfg(test)]
 pub(crate) fn minimal_world_save_for_tests(seed: u32) -> WorldSave {
     WorldSave {
@@ -6284,6 +6304,7 @@ pub(crate) fn minimal_world_save_for_tests(seed: u32) -> WorldSave {
             works: None,
             sign_writers: Vec::new(),
             library_shelves: None,
+            crop_clocks: Vec::new(),
     }
 }
 
@@ -6552,6 +6573,7 @@ mod tests {
             works: None,
             sign_writers: Vec::new(),
             library_shelves: None,
+            crop_clocks: Vec::new(),
         };
         let bytes = bincode::serialize(&save).unwrap();
         let back: WorldSave = bincode::deserialize(&bytes).unwrap();
@@ -7081,6 +7103,7 @@ mod tests {
             works: None,
             sign_writers: Vec::new(),
             library_shelves: None,
+            crop_clocks: Vec::new(),
         };
         let mut bytes = bincode::serialize(&save).unwrap();
         bytes.extend_from_slice(&[0xFFu8; 16]); // pretend: a future field's bytes
@@ -7290,23 +7313,15 @@ mod tests {
 
     #[test]
     fn tolerant_decode_defaults_tail_at_clean_boundary() {
-        // Drop the trailing empty-`power_devices` field (8 zero bytes: empty Vec
-        // length prefix) → a CLEAN boundary. `power_devices` is the LAST WorldSave
-        // field (Spec 48), so its bytes are the stream tail.
+        // Remove field 72 (the empty crop clock vector) at a clean boundary.
         let mut bytes = worldsave_with_chest_bytes();
         assert_eq!(&bytes[bytes.len() - 8..], &[0u8; 8]);
         bytes.truncate(bytes.len() - 8);
         let save = deserialize_world_save_tolerant(&bytes)
             .expect("clean-boundary truncation must default the absent tail, not error");
         assert_eq!(save.chests.len(), 1, "field before the boundary must survive");
-        assert!(
-            save.power_devices.is_empty(),
-            "absent tail field defaults to empty"
-        );
-        assert!(
-            save.waypoints.is_empty(),
-            "the field before the dropped tail is still present + empty"
-        );
+        assert!(save.crop_clocks.is_empty(), "absent tail field defaults to empty");
+        assert!(save.library_shelves.is_none(), "the preceding field is still empty");
     }
 
     #[test]
@@ -7365,7 +7380,8 @@ mod tests {
         ))
         .unwrap() as usize;
         // + 8: Tier 3 books' `sign_writers` (field 70, an empty Vec's length); + 1: the Libraries' shelves (71, `None`).
-        bytes.truncate(bytes.len() - (8 * 15 + 2 + satoshi_bytes + option_tail_bytes + 8 + 1));
+        // + 8 for the empty crop clocks (72).
+        bytes.truncate(bytes.len() - (8 * 15 + 2 + satoshi_bytes + option_tail_bytes + 8 + 1 + 8));
         assert!(
             deserialize_world_save_tolerant(&bytes).is_err(),
             "mid-field EOF on a `?` tail field must propagate, not be swallowed"
@@ -8051,6 +8067,7 @@ mod tests {
             works: None,
             sign_writers: Vec::new(),
             library_shelves: None,
+            crop_clocks: Vec::new(),
         };
         assert_eq!(save.face_overlays.len(), 1, "one wallpaper face");
         assert_eq!(save.face_blueprints.len(), 1, "one blueprint face");
@@ -8171,6 +8188,7 @@ mod tests {
             works: None,
             sign_writers: Vec::new(),
             library_shelves: None,
+            crop_clocks: Vec::new(),
         };
 
         // Encode, then decode through the REAL production path.
@@ -8370,6 +8388,7 @@ mod tests {
             works: None,
             sign_writers: Vec::new(),
             library_shelves: None,
+            crop_clocks: Vec::new(),
         };
         let bytes = bincode::serialize(&save).unwrap();
         let back: WorldSave = bincode::deserialize(&bytes).unwrap();
@@ -9131,14 +9150,14 @@ mod tests {
     fn older_version_footer_is_stripped_before_the_tail_decode() {
         // Accepted c280f41f wrote 52 fields, layout revision 0, footer 52.
         // Its last field was rig_clips; the later optional positional fields are
-        // local_personal, quest_world, worldgen_version, authority_clock, block_authors, region_use, plan_builds, plot_succession, site_boards, weather_clear_until, player_offhands, places, plan_keep, plan_makers, plan_marks, gates, works, sign_writers and library_shelves. No new nested mob carrier enters this fixture.
-        assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 71, "re-find the known 52-field fixture if another field appends");
+        // local_personal, quest_world, worldgen_version, authority_clock, block_authors, region_use, plan_builds, plot_succession, site_boards, weather_clear_until, player_offhands, places, plan_keep, plan_makers, plan_marks, gates, works, sign_writers, library_shelves and crop_clocks. No new nested mob carrier enters this fixture.
+        assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 72, "re-find the known 52-field fixture if another field appends");
         let mut save = minimal_world_save_for_tests(9);
         save.rig_clips = vec![crate::anim_set::AnimClip::Bounce];
         assert!(save.saved_mobs.is_empty());
         assert!(save.local_personal.is_none());
-        let appended_none = bincode::serialize(&((&save.local_personal, &save.quest_world, &save.worldgen_version, &save.authority_clock, &save.block_authors, &save.region_use, &save.plan_builds, &save.plot_succession), (&save.site_boards, &save.weather_clear_until, &save.player_offhands, &save.places, &save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates, &save.works), &save.sign_writers, &save.library_shelves)).unwrap();
-        assert_eq!(appended_none, [0; 26], "the eighteen appended optional fields each encode None as one byte, and the empty sign writers as an 8-byte length");
+        let appended_none = bincode::serialize(&((&save.local_personal, &save.quest_world, &save.worldgen_version, &save.authority_clock, &save.block_authors, &save.region_use, &save.plan_builds, &save.plot_succession), (&save.site_boards, &save.weather_clear_until, &save.player_offhands, &save.places, &save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates, &save.works), &save.sign_writers, &save.library_shelves, &save.crop_clocks)).unwrap();
+        assert_eq!(appended_none, [0; 34], "the eighteen appended optional fields each encode None as one byte, and the empty sign writers and crop clocks each as an 8-byte length");
         let mut bytes = bincode::serialize(&save).unwrap();
         assert!(bytes.ends_with(&appended_none));
         bytes.truncate(bytes.len() - appended_none.len());
@@ -9251,6 +9270,7 @@ mod tests {
         )]));
         save.sign_writers = vec![SavedSignWriter { x: 9, y: 64, z: 11, writer: crate::writing::Writer::Game }];
         save.library_shelves = Some(crate::plan_tables::SavedTable { rows: vec![8, 8, 8, 8] });
+        save.crop_clocks = vec![(9, 64, 12, 13)];
         save
     }
 
@@ -9261,8 +9281,9 @@ mod tests {
         let save = save_with_populated_tail(seed);
         let mut expected = save_with_populated_tail(seed);
         let mut body = bincode::serialize(&save).unwrap();
-        for index in (n + 1..=71).rev() {
+        for index in (n + 1..=72).rev() {
             let len = match index {
+                72 => { expected.crop_clocks.clear(); bincode::serialize(&save.crop_clocks).unwrap().len() }
                 71 => { expected.library_shelves = None; bincode::serialize(&save.library_shelves).unwrap().len() }
                 70 => { expected.sign_writers = Vec::new(); bincode::serialize(&save.sign_writers).unwrap().len() }
                 69 => { expected.works = None; bincode::serialize(&save.works).unwrap().len() }
@@ -9283,7 +9304,7 @@ mod tests {
                 54 => { expected.quest_world = None; bincode::serialize(&save.quest_world).unwrap().len() }
                 53 => { expected.local_personal = None; bincode::serialize(&save.local_personal).unwrap().len() }
                 52 => { expected.rig_clips = Vec::new(); bincode::serialize(&save.rig_clips).unwrap().len() }
-                other => panic!("fixture only knows fields 52..=71, not {other}"),
+                other => panic!("fixture only knows fields 52..=72, not {other}"),
             };
             body.truncate(body.len() - len);
         }
@@ -9293,6 +9314,54 @@ mod tests {
     fn with_footer(mut body: Vec<u8>, version: u32) -> Vec<u8> {
         body.extend_from_slice(&footer_bytes(version));
         body
+    }
+
+    #[test]
+    fn crop_clocks_distinguish_legacy_stair_meta_from_saved_progress() {
+        use crate::block::{STONE_STAIRS, WHEAT_STAGE_0};
+
+        let mut world = World::new();
+        world.set_block(1, 64, 1, STONE_STAIRS);
+        world.set_meta((1, 64, 1), 13);
+        world.set_block(1, 64, 1, WHEAT_STAGE_0);
+        assert_eq!(world.meta_at(1, 64, 1), 0, "planting clears the old facing");
+        world.set_block(2, 64, 1, STONE_STAIRS);
+
+        let mut save = minimal_world_save_for_tests(14);
+        save.player_y = 0.0;
+        save.block_meta = vec![(1, 64, 1, 13), (2, 64, 1, 13)];
+        // Cut only the empty vector length, leaving the exact 0.10.0 body.
+        let mut body = bincode::serialize(&save).unwrap();
+        assert!(body.ends_with(&0u64.to_le_bytes()));
+        body.truncate(body.len() - 8);
+        let short = with_footer(body.clone(), 92);
+        assert!(read_world_save(&short).is_err(), "footer 92 requires the clock field");
+        let old = with_footer(body, 91);
+        let legacy = read_world_save(&old).expect("footer 91 opens locally");
+        assert!(legacy.crop_clocks.is_empty());
+        apply_world_save_state(&mut world, &legacy);
+        assert!(world.crop_clocks.is_empty(), "stair facing is never a duration or progress");
+        assert_eq!(world.meta_at(1, 64, 1), 0);
+        assert_eq!(world.meta_at(2, 64, 1), 13);
+
+        save.block_meta.remove(0);
+        save.crop_clocks = vec![(1, 64, 1, 13)];
+        let current = crate::save_format::encode_world_save(&save).unwrap();
+        let mut restored = read_world_save(&current).expect("current clock");
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use crate::handover::checkpoint::decode_world_for_tests;
+            assert!(decode_world_for_tests(&old).is_err(), "handover needs the current footer");
+            assert!(decode_world_for_tests(&short).is_err(), "a relabelled body is insufficient");
+            let received = decode_world_for_tests(&current).expect("current neutral handover");
+            assert_eq!(received.crop_clocks, save.crop_clocks);
+        }
+        restored.crop_clocks.push((2, 64, 1, 13));
+        apply_world_save_state(&mut world, &restored);
+        assert_eq!(world.crop_clocks.len(), 1, "a stair cannot have a clock");
+        assert_eq!(world.crop_clocks[&(1, 64, 1)].byte(), 13);
+        assert_eq!(world.meta_at(1, 64, 1), 0);
+        assert_eq!(world.meta_at(2, 64, 1), 13);
     }
 
     #[test]
@@ -9322,7 +9391,7 @@ mod tests {
     /// none carries the new block id, so the older footers lose nothing.
     #[test]
     fn footer_72_71_and_70_saves_from_before_cobbled_deepslate_still_load() {
-        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 91, "the build under test writes footer 91");
+        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 92, "the build under test writes footer 92");
         // Footer 73 twice: main 0.2.42's (63 fields + revision 10) and Tier 3 S1's dev save
         // (64 fields + revision 9); both decode through the table's two counts.
         for (version, fields) in [(73u32, 63u32), (73, 64), (72, 63), (71, 63), (70, 62)] {
@@ -9398,6 +9467,7 @@ mod tests {
         save.works = None;
         save.sign_writers = Vec::new();
         save.library_shelves = None;
+        save.crop_clocks.clear();
         let mut old = bincode::serialize(&save).unwrap();
         crate::save::strip_sign_writers(&mut old); // field 70 (Tier 3 books): an older writer had none
         assert_eq!(old.pop(), Some(0), "the absent Works (field 69) are one None byte");

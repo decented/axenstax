@@ -7,11 +7,12 @@
 use glam::Vec3;
 use crate::mesh::Vertex;
 use crate::mob::MobType;
-use crate::entity::{Hitbox, ItemEntity, MobKind, Position, Velocity};
+use crate::entity::{Hitbox, MobKind, Position, Velocity};
 use crate::mob_ai::MobAi;
 use crate::combat::Health;
 
 mod animals;
+pub(crate) mod drops;
 mod roster;
 
 /// How to build an avatar's skin mesh. [`Default`] is the WORN avatar: parts at
@@ -107,9 +108,8 @@ pub const TEX_SHEEP_LEG: u32 = TEX_ENTITY_BASE + 31;
 // neutral grey fillers to keep later layer indices stable; named consts
 // removed in the fantasy-roster excision.
 
-// Item-drop textures (Wave 2b) — used by build_item_entity_vertices when an
-// ItemEntity carries a non-block stack (Material/Tool). Block items still use
-// their underlying block textures.
+// Legacy item texture layers, still used by base models and material swatches.
+// The detailed drop models use the same atlas as the hand.
 pub const TEX_ITEM_STICK: u32 = TEX_ENTITY_BASE + 51;
 pub const TEX_ITEM_LEATHER: u32 = TEX_ENTITY_BASE + 52;
 pub const TEX_ITEM_FEATHER: u32 = TEX_ENTITY_BASE + 53;
@@ -2136,254 +2136,7 @@ pub fn build_player_avatar_vertices_worn(
 /// is nearly gone.
 const WORN_ARMOUR_MIN_FADE: f32 = 0.5;
 
-/// Build vertices for every dropped-item entity. Each item is drawn by the one
-/// item model (`item_model::item_look`): a small floating cube, or a flat
-/// sprite for a block the mesher draws as a billboard, a rail or the torch. It
-/// bobs gently on Y and slowly spins on Y so it reads as "loot" at a glance.
-pub fn build_item_entity_vertices(
-    ecs: &hecs::World,
-    registry: &crate::block::BlockRegistry,
-    time_ticks: u32,
-    player_pos: Vec3,
-    light_at: impl Fn(Vec3) -> (f32, f32),
-) -> Vec<Vertex> {
-    let mut verts = Vec::new();
-    let anim_time = time_ticks as f32 / 20.0;
-
-    for (_id, (pos, item)) in ecs.query::<(&Position, &ItemEntity)>().iter() {
-        // Skip if too close to camera (avoid seeing the inside).
-        if (pos.0 - player_pos).length_squared() < 0.05 {
-            continue;
-        }
-        let look = crate::item_model::item_look(&item.stack.item, registry);
-        push_item_drop(&mut verts, look, registry, pos.0, anim_time, light_at(pos.0));
-    }
-
-    verts
-}
-
-/// Emit one dropped item in its look (`item_model`): the drop cube, the flat
-/// sprite, or the hand lantern's small model. Shared by the local `ItemEntity` pass and the remote-item
-/// pass, so a server-broadcast drop looks identical to a local one
-/// (death-drops phase 3).
-fn push_item_drop(
-    verts: &mut Vec<Vertex>,
-    look: crate::item_model::ItemLook,
-    registry: &crate::block::BlockRegistry,
-    pos: Vec3,
-    anim_time: f32,
-    light: (f32, f32),
-) {
-    match look {
-        crate::item_model::ItemLook::Cube { top, side, bottom } => {
-            push_item_drop_cube(verts, (top, side, bottom), pos, anim_time, light)
-        }
-        crate::item_model::ItemLook::Sprite { layer } => {
-            push_item_drop_sprite(verts, layer, pos, anim_time, light)
-        }
-        crate::item_model::ItemLook::Lantern => push_item_drop_lantern(verts, registry, pos, anim_time, light),
-        crate::item_model::ItemLook::Armour { slot, material } => {
-            push_item_drop_armour(verts, slot, material, pos, anim_time, light)
-        }
-        crate::item_model::ItemLook::Spyglass => push_item_drop_spyglass(verts, pos, anim_time, light),
-    }
-}
-
-/// pt1124 (0.2.43) — one dropped spyglass: the hand's model (`held_tool_model`),
-/// made smaller and laid on its side (+Y along the ground), bobbing and spinning
-/// like the drop cube, its underside as high above the ground as the cube's.
-fn push_item_drop_spyglass(verts: &mut Vec<Vertex>, pos: Vec3, anim_time: f32, light: (f32, f32)) {
-    const SCALE: f32 = 0.5;
-    let verts_start = verts.len();
-    let bob = (anim_time * 2.0).sin() * 0.06;
-    let yaw = anim_time * 0.9;
-    // The tube's radius once laid down (the objective rim is the widest part).
-    let radius = 0.075 * SCALE;
-    let centre = pos + Vec3::new(0.0, 0.08 + radius + bob, 0.0);
-    let (sin_y, cos_y) = yaw.sin_cos();
-    // Lay it down: +Y turned to +X about Z, then the spin about Y.
-    let lay = |p: Vec3| Vec3::new(p.y, -p.x, p.z);
-    let spin = |p: Vec3| Vec3::new(p.x * cos_y - p.z * sin_y, p.y, p.x * sin_y + p.z * cos_y);
-    let mesh = crate::held_tool_model::tool_model_with(
-        crate::crafting::ToolType::Spyglass,
-        crate::crafting::ToolMaterial::Wood,
-        crate::viewmodel::HandSide::Right,
-        false,
-    );
-    verts.extend(mesh.into_iter().map(|mut v| {
-        v.position = (spin(lay(Vec3::from(v.position) * SCALE)) + centre).to_array();
-        v.normal = spin(lay(Vec3::from(v.normal))).to_array();
-        v
-    }));
-    apply_light_channels(&mut verts[verts_start..], light);
-}
-
-/// Emit one dropped armour piece: its small model (`armour_model::drop_mesh`, foot
-/// at the origin) bobbing and spinning like the drop cube, its foot as high above
-/// the ground as the cube's.
-fn push_item_drop_armour(
-    verts: &mut Vec<Vertex>,
-    slot: crate::armour::ArmourSlot,
-    material: crate::armour::ArmourMaterial,
-    pos: Vec3,
-    anim_time: f32,
-    light: (f32, f32),
-) {
-    let verts_start = verts.len();
-    let bob = (anim_time * 2.0).sin() * 0.06;
-    let yaw = anim_time * 0.9;
-    // The drop cube's foot is 0.08 up (centre 0.18, half size 0.1).
-    let foot = pos + Vec3::new(0.0, 0.08 + bob, 0.0);
-    let (sin_y, cos_y) = yaw.sin_cos();
-    let spin = |p: Vec3| Vec3::new(p.x * cos_y - p.z * sin_y, p.y, p.x * sin_y + p.z * cos_y);
-    // The model is built once per slot and material; its vertices go straight into
-    // the viewport's buffer, turned and lifted on the way.
-    crate::armour_model::with_drop_mesh(slot, material, |mesh| {
-        verts.reserve(mesh.len());
-        verts.extend(mesh.iter().map(|v| {
-            let mut v = *v;
-            v.position = (spin(Vec3::from(v.position)) + foot).to_array();
-            v.normal = spin(Vec3::from(v.normal)).to_array();
-            v
-        }));
-    });
-    apply_light_channels(&mut verts[verts_start..], light);
-}
-
-/// Emit one dropped hand lantern: its small model (`lantern::drop_mesh`) bobbing and
-/// spinning like the drop cube, its foot as high above the ground as the cube's.
-fn push_item_drop_lantern(
-    verts: &mut Vec<Vertex>,
-    registry: &crate::block::BlockRegistry,
-    pos: Vec3,
-    anim_time: f32,
-    light: (f32, f32),
-) {
-    let verts_start = verts.len();
-    let bob = (anim_time * 2.0).sin() * 0.06;
-    let yaw = anim_time * 0.9;
-    // The drop cube's foot is 0.08 up (centre 0.18, half size 0.1).
-    let centre = pos + Vec3::new(0.0, 0.08 + crate::lantern::DROP_HALF_HEIGHT + bob, 0.0);
-    let (sin_y, cos_y) = yaw.sin_cos();
-    let spin = |p: Vec3| Vec3::new(p.x * cos_y - p.z * sin_y, p.y, p.x * sin_y + p.z * cos_y);
-    for mut v in crate::lantern::drop_mesh(registry) {
-        v.position = (spin(Vec3::from(v.position)) + centre).to_array();
-        v.normal = spin(Vec3::from(v.normal)).to_array();
-        verts.push(v);
-    }
-    apply_light_channels(&mut verts[verts_start..], light);
-}
-
-/// Emit one bobbing, spinning drop cube — the shared "loot at a glance" mesh
-/// for local `ItemEntity`s and server-broadcast remote items (phase 2b).
-fn push_item_drop_cube(
-    verts: &mut Vec<Vertex>,
-    (tex_top, tex_side, tex_bottom): (u32, u32, u32),
-    pos: Vec3,
-    anim_time: f32,
-    light: (f32, f32),
-) {
-    let verts_start = verts.len();
-    let bob = (anim_time * 2.0).sin() * 0.06;
-    let yaw = anim_time * 0.9;
-    let centre = pos + Vec3::new(0.0, 0.18 + bob, 0.0);
-
-    let size = 0.2;
-    let half = size * 0.5;
-    let mut corners = [
-        Vec3::new(-half, -half, -half),
-        Vec3::new( half, -half, -half),
-        Vec3::new( half,  half, -half),
-        Vec3::new(-half,  half, -half),
-        Vec3::new(-half, -half,  half),
-        Vec3::new( half, -half,  half),
-        Vec3::new( half,  half,  half),
-        Vec3::new(-half,  half,  half),
-    ];
-    // Yaw rotation + translate to world position.
-    let cos_y = yaw.cos();
-    let sin_y = yaw.sin();
-    for c in &mut corners {
-        let rx = c.x * cos_y - c.z * sin_y;
-        let rz = c.x * sin_y + c.z * cos_y;
-        c.x = rx + centre.x;
-        c.y += centre.y;
-        c.z = rz + centre.z;
-    }
-
-    push_textured_quad(verts, tex_side, [1.0, 0.0, 0.0],
-        corners[1], corners[5], corners[6], corners[2]);
-    push_textured_quad(verts, tex_side, [-1.0, 0.0, 0.0],
-        corners[4], corners[0], corners[3], corners[7]);
-    push_textured_quad(verts, tex_top, [0.0, 1.0, 0.0],
-        corners[3], corners[2], corners[6], corners[7]);
-    push_textured_quad(verts, tex_bottom, [0.0, -1.0, 0.0],
-        corners[4], corners[5], corners[1], corners[0]);
-    push_textured_quad(verts, tex_side, [0.0, 0.0, 1.0],
-        corners[5], corners[4], corners[7], corners[6]);
-    push_textured_quad(verts, tex_side, [0.0, 0.0, -1.0],
-        corners[0], corners[1], corners[2], corners[3]);
-
-    // Campaign N — dropped loot dims with the world's light too.
-    apply_light_channels(&mut verts[verts_start..], light);
-}
-
-/// Emit one dropped sprite item (`item_model`): the flat sprite standing up,
-/// bobbing and spinning like the drop cube, its foot as high above the ground
-/// as the cube's.
-fn push_item_drop_sprite(verts: &mut Vec<Vertex>, layer: u32, pos: Vec3, anim_time: f32, light: (f32, f32)) {
-    let verts_start = verts.len();
-    let bob = (anim_time * 2.0).sin() * 0.06;
-    let yaw = anim_time * 0.9;
-    let width = crate::item_model::DROP_SPRITE_WIDTH;
-    // The drop cube's centre is 0.18 up and its half size 0.1: its foot 0.08 up.
-    let centre = pos + Vec3::new(0.0, 0.08 + width * 0.5 + bob, 0.0);
-    let (sin_y, cos_y) = yaw.sin_cos();
-    let spin = |p: Vec3| Vec3::new(p.x * cos_y - p.z * sin_y, p.y, p.x * sin_y + p.z * cos_y);
-    for mut v in crate::item_model::sprite_triangles(layer, width) {
-        v.position = (spin(Vec3::from(v.position)) + centre).to_array();
-        v.normal = spin(Vec3::from(v.normal)).to_array();
-        verts.push(v);
-    }
-    apply_light_channels(&mut verts[verts_start..], light);
-}
-
-/// Build vertices for the server-broadcast remote item entities (death-drops
-/// phase 2b) — the ghost twins of `build_item_entity_vertices`' local drops.
-/// Same bob/spin/lighting; positions come from the server's per-tick
-/// `EntityUpdate`s instead of local physics.
-pub fn build_remote_item_vertices(
-    items: &crate::remote_entities::RemoteItems,
-    registry: &crate::block::BlockRegistry,
-    time_ticks: u32,
-    player_pos: Vec3,
-    light_at: impl Fn(Vec3) -> (f32, f32),
-) -> Vec<Vertex> {
-    let mut verts = Vec::new();
-    let anim_time = time_ticks as f32 / 20.0;
-    for it in items.iter() {
-        // Skip if too close to camera (avoid seeing the inside).
-        if (it.pos - player_pos).length_squared() < 0.05 {
-            continue;
-        }
-        // Death-drops phase 3 — a `full_item` payload (tool/armour) wins:
-        // decode it back to a real `Item` and reuse the LOCAL drop's texture
-        // resolution, so a server-broadcast iron pickaxe looks exactly like
-        // one dropped by the client's own sim. Otherwise fall back to the
-        // legacy `(kind, id)` pair.
-        let look = match crate::inventory::item_from_wire_full(&it.full) {
-            Some(item) => crate::item_model::item_look(&item, registry),
-            None => match crate::item_model::item_ref_look(it.item, registry) {
-                Some(look) => look,
-                None => continue,
-            },
-        };
-        push_item_drop(&mut verts, look, registry, it.pos, anim_time, light_at(it.pos));
-    }
-    verts
-}
-
-/// Map a tool-material tier to its dedicated item-drop texture layer.
+/// Map a tool material to the base model's legacy texture layer.
 pub fn tool_texture(material: crate::crafting::ToolMaterial) -> u32 {
     use crate::crafting::ToolMaterial as M;
     match material {
@@ -2855,7 +2608,7 @@ fn push_cart_box(verts: &mut Vec<Vertex>, b: &CartBox, anchor: Vec3, yaw: f32) {
 }
 
 /// Build vertices for every cart in the ECS (Rail freight Phase 1). Mirrors
-/// `build_item_entity_vertices` / `build_projectile_vertices`: queries the
+/// `drops::append` / `build_projectile_vertices`: queries the
 /// render-only `Position` + `CartData`, yaw-orients the body by `CartData.facing`,
 /// and emits the body + 4 wheels. Block-textured, so it rides the same entity
 /// pipeline as item drops.
@@ -3895,58 +3648,6 @@ mod tests {
     }
 
     #[test]
-    fn remote_items_render_as_drop_cubes_and_skip_unknowns() {
-        // Death-drops phase 2b — server-broadcast items render exactly like
-        // local ItemEntity drops (one 6-face cube each), resolved from the
-        // wire ItemRef; hostile/unknown refs are skipped, never AIR-cubed.
-        use crate::protocol::{EntityKind, EntitySpawn, ItemRef};
-        let registry = crate::block::BlockRegistry::new();
-        let mut items = crate::remote_entities::RemoteItems::default();
-        let spawn = |id: u32, item: ItemRef, x: f32| {
-            let (item_kind, item_id) = item.to_wire();
-            EntitySpawn {
-                id,
-                kind: EntityKind::Item,
-                x,
-                y: 65.0,
-                z: 0.0,
-                yaw: 0.0,
-                health: 0,
-                item_kind,
-                item_id,
-                item_count: 1,
-                full_item: crate::protocol::WireItem::None,
-            }
-        };
-        items.apply(
-            &[
-                spawn(1, ItemRef::Block(crate::block::STONE), 4.0),
-                spawn(2, ItemRef::Material(crate::item::MaterialId::Bone as u16), 8.0),
-                spawn(3, ItemRef::Tool(2), 12.0),
-                // Unknown block id — must render nothing (the AIR fallback
-                // would draw a ghost cube).
-                spawn(4, ItemRef::Block(u16::MAX), 16.0),
-                // Unknown material discriminant — likewise skipped.
-                spawn(5, ItemRef::Material(u16::MAX), 20.0),
-            ],
-            &[],
-            &[],
-        );
-        let verts = build_remote_item_vertices(
-            &items,
-            &registry,
-            0,
-            glam::Vec3::new(-10.0, 65.0, 0.0),
-            |_| (1.0, 0.0),
-        );
-        assert_eq!(
-            verts.len(),
-            3 * 36,
-            "block + material + tool render one cube each; unknowns skipped"
-        );
-    }
-
-    #[test]
     fn remote_projectiles_render_as_the_same_arrow_as_local_ones() {
         // MP-A3 — a server-shot arrow draws the very cuboid a local arrow
         // does (`push_arrow` is shared); one too close to the eye is skipped.
@@ -3974,54 +3675,6 @@ mod tests {
         let local = build_projectile_vertices(&ecs, eye, |_| (1.0, 0.0));
         assert!(!local.is_empty());
         assert_eq!(remote.len(), 2 * local.len(), "two arrows drawn; the one at the eye skipped");
-    }
-
-    #[test]
-    fn remote_armour_and_tool_render_from_the_full_payload() {
-        // Death-drops phase 3 — armour's legacy pair is `Empty`, so it used
-        // to render nothing at all. With `full_item` it draws the same cube a
-        // LOCAL armour drop does (`item_model::item_look` serves both paths).
-        use crate::armour::{ArmourItem, ArmourMaterial, ArmourSlot};
-        use crate::crafting::{Tool, ToolMaterial, ToolType};
-        use crate::protocol::{EntityKind, EntitySpawn};
-        let registry = crate::block::BlockRegistry::new();
-        let mut items = crate::remote_entities::RemoteItems::default();
-        let spawn = |id: u32, item: &crate::item::Item, x: f32| {
-            let (item_kind, item_id) = crate::inventory::item_to_ref(item).to_wire();
-            EntitySpawn {
-                id,
-                kind: EntityKind::Item,
-                x,
-                y: 65.0,
-                z: 0.0,
-                yaw: 0.0,
-                health: 0,
-                item_kind,
-                item_id,
-                item_count: 1,
-                full_item: crate::inventory::item_to_wire_full(item),
-            }
-        };
-        let mut pick = Tool::new(ToolType::Pickaxe, ToolMaterial::Iron);
-        pick.durability = 37;
-        let boots = ArmourItem::new(ArmourSlot::Boots, ArmourMaterial::Diamond);
-        items.apply(
-            &[
-                spawn(1, &crate::item::Item::Tool(pick), 4.0),
-                spawn(2, &crate::item::Item::Armour(boots), 8.0),
-            ],
-            &[],
-            &[],
-        );
-        let verts = build_remote_item_vertices(
-            &items,
-            &registry,
-            0,
-            glam::Vec3::new(-10.0, 65.0, 0.0),
-            |_| (1.0, 0.0),
-        );
-        let boots = crate::armour_model::drop_mesh(crate::armour::ArmourSlot::Boots, crate::armour::ArmourMaterial::Diamond);
-        assert_eq!(verts.len(), 36 + boots.len(), "a tool is one drop cube and armour its own small model");
     }
 
     #[test]
@@ -5706,42 +5359,6 @@ mod tests {
             build_player_avatar_vertices(&ps, 0.0, 0, 0, 1.0, &registry, crate::skin_uv::ArmModel::Classic)
         };
         assert!((arm_front(&no_shield, true) - arm_front(&rest_skin, true)).abs() < 1e-3, "no shield, no guard pose");
-    }
-}
-
-#[cfg(test)]
-mod drop_look_tests {
-    use super::*;
-
-    /// The vertices of one dropped block `id` at the origin, at animation time zero.
-    fn dropped(id: crate::block::BlockId) -> Vec<Vertex> {
-        let reg = crate::block::BlockRegistry::new();
-        let mut ecs = hecs::World::new();
-        crate::entity::spawn_item(&mut ecs, Vec3::new(0.0, 10.0, 0.0), crate::item::ItemStack::new_block(id, 1), 0);
-        build_item_entity_vertices(&ecs, &reg, 0, Vec3::new(50.0, 10.0, 50.0), |_| (1.0, 0.0))
-    }
-
-    fn extent(v: &[Vertex]) -> Vec3 {
-        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-        for v in v {
-            lo = lo.min(Vec3::from(v.position));
-            hi = hi.max(Vec3::from(v.position));
-        }
-        hi - lo
-    }
-
-    #[test]
-    fn a_dropped_lantern_is_its_small_model_not_a_cube() {
-        let lantern = dropped(crate::block::LANTERN);
-        let cube = dropped(crate::block::STONE);
-        assert_eq!(cube.len(), 36, "a dropped stone is the six-face cube");
-        assert!(lantern.len() > 36 * 3, "the lantern is its many-voxel model, not a cube ({} vertices)", lantern.len());
-        let e = extent(&lantern);
-        assert!(e.y > e.x * 1.3 && e.y > e.z * 1.3, "a lantern is taller than wide, a cube is not: {e:?}");
-        assert!(e.y > 0.25 && e.y < 0.6, "a dropped non-cube block is about the sprite's size: {e:?}");
-        // Its foot is as high above the ground as the drop cube's foot (0.08 up at rest).
-        let foot = lantern.iter().map(|v| v.position[1]).fold(f32::MAX, f32::min) - 10.4;
-        assert!((foot - 0.08).abs() < 0.03, "it sits where the cube sits, foot {foot}");
     }
 }
 

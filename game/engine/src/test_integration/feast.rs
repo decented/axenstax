@@ -363,8 +363,8 @@ fn the_save_and_the_wire_moved_with_the_new_block_ids() {
     // material 170, field 70) took it to revision 19, format 89, protocol 119.
     // The Aqueduct needs the Work-aware reader (format 90) and the Hearth cue (protocol 121).
     assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 20);
-    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 91, "71 fields + layout revision 20");
-    assert_eq!(crate::protocol::PROTOCOL_VERSION, 121, "Aqueduct and irrigation cue (121) above Hearth cues and Auto Stop (120) above Plans carrying block state and Tier 3 books (119) above Tier 3 S12d joiners ride out (118) above guardian copy GC-2 name mark (117) above Tier 3 S17 room notice (116) above Tier 3 S8b P1's blimp (115) above Tier 3 S6b-2's packet 86 (114) above S9's Great Works (113, built as 111) above S8g-2's rope (112)");
+    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 92, "72 fields + layout revision 20");
+    assert_eq!(crate::protocol::PROTOCOL_VERSION, 122, "Scythes (122) above Aqueduct and irrigation cue (121) above Hearth cues and Auto Stop (120) above Plans carrying block state and Tier 3 books (119) above Tier 3 S12d joiners ride out (118) above guardian copy GC-2 name mark (117) above Tier 3 S17 room notice (116) above Tier 3 S8b P1's blimp (115) above Tier 3 S6b-2's packet 86 (114) above S9's Great Works (113, built as 111) above S8g-2's rope (112)");
     let reg = block::BlockRegistry::new();
     for b in [block::FEAST_TABLE, block::FEAST_MARKER, block::COMMONS_STONE] {
         assert!(reg.is_known(b));

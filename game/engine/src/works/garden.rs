@@ -138,18 +138,6 @@ pub fn is_planting(b: BlockId) -> bool {
     block::is_sapling_block(b) || crate::growth::next_stage(b).is_some()
 }
 
-/// Is `now` a later stage of the crop `was` (its growth, bone meal or fertiliser)?
-fn later_stage(was: BlockId, now: BlockId) -> bool {
-    let mut b = was;
-    while let Some(n) = crate::growth::next_stage(b) {
-        if n == now {
-            return true;
-        }
-        b = n;
-    }
-    false
-}
-
 /// A ripe crop: a crop with no stage after it.
 fn is_ripe(b: BlockId) -> bool {
     crate::growth::is_crop(b) && crate::growth::next_stage(b).is_none()
@@ -343,7 +331,7 @@ pub fn cell_written(world: &mut World, cell: Cell, was: BlockId, now: BlockId) {
             drop_grown(world, work, i);
         }
     }
-    if !later_stage(was, now)
+    if !crate::growth::later_stage(was, now)
         && let Some(list) = world.works_cells.garden.planted.get(&cell).cloned()
     {
         for work in list {

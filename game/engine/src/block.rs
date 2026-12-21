@@ -792,6 +792,9 @@ pub fn unbreakable(id: BlockId, creative: bool, placed: bool) -> bool {
 /// the server would never correct a hole it was not told of, and a Strict
 /// server closes a session whose movement packet carries a break.
 pub fn break_gated_locally(id: BlockId, creative: bool, placed_here: bool, joined: bool, asks: bool) -> bool {
+    if crate::fluids::mining_blocked(id, creative) {
+        return true;
+    }
     if joined && !asks {
         return id == BEDROCK;
     }
@@ -2525,7 +2528,7 @@ impl BlockRegistry {
             tex_side: TEX_FURNACE_SIDE_UNLIT,
         });
 
-        // 60: Furnace lit. Visual swap — orange glow on side faces.
+        // 60: Furnace lit. The side tile glows on the front face only.
         // Active state mirror of FURNACE; both drop the unlit form
         // when mined (mine_drop normalisation, same as Campfire).
         blocks.push(BlockDef {
@@ -2898,12 +2901,14 @@ impl BlockRegistry {
             tex_bottom: TEX_DIRT,
             tex_side: TEX_SALT_PATH_SIDE,
         });
+        // Both rubber variants share pale end grain with birch. Their
+        // own bark (including the tap) belongs on the four long faces.
         blocks.push(BlockDef { // 120 RUBBER_LOG (Rubber)
             name: "genesis:rubber_log",
             solid: true, transparent: false, gravity: false,
             color: [0.86, 0.74, 0.58],
-            tex_top: TEX_RUBBER_LOG,
-            tex_bottom: TEX_RUBBER_LOG,
+            tex_top: TEX_BIRCH_LOG_TOP,
+            tex_bottom: TEX_BIRCH_LOG_TOP,
             tex_side: TEX_RUBBER_LOG,
         });
         blocks.push(BlockDef { // 121 RUBBER_PLANKS (Rubber)
@@ -2926,8 +2931,8 @@ impl BlockRegistry {
             name: "genesis:rubber_log_tapped",
             solid: true, transparent: false, gravity: false,
             color: [0.86, 0.74, 0.58],
-            tex_top: TEX_RUBBER_LOG,
-            tex_bottom: TEX_RUBBER_LOG,
+            tex_top: TEX_BIRCH_LOG_TOP,
+            tex_bottom: TEX_BIRCH_LOG_TOP,
             tex_side: TEX_RUBBER_LOG_TAPPED,
         });
         blocks.push(BlockDef { // 124 BOUNTY_BOARD (Spec 33)
@@ -5156,6 +5161,19 @@ mod tests {
             Item::Material(MaterialId::Diamond) => {}
             _ => panic!("deepslate_diamond_ore should drop diamond"),
         }
+    }
+
+    #[test]
+    fn aiming_at_a_fluid_does_not_allow_a_survival_break() {
+        for fluid in [LAVA, WATER] {
+            for (joined, asks) in [(false, false), (true, true), (true, false)] {
+                for placed in [false, true] {
+                    assert!(break_gated_locally(fluid, false, placed, joined, asks));
+                    assert!(!break_gated_locally(fluid, true, placed, joined, asks));
+                }
+            }
+        }
+        assert!(!break_gated_locally(STONE, false, false, false, false));
     }
 
     #[test]

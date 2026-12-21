@@ -26,7 +26,7 @@ fn step_with(world: &mut World, batch: &mut MachineBatch) {
         registry: &registry,
         tick: 4,
     };
-    let rules = MachineRules { raining: false, seed: 42, can_detonate: false, mode: crate::play_mode::PlayMode::Creative };
+    let rules = MachineRules { seed: 42, can_detonate: false, mode: crate::play_mode::PlayMode::Creative };
     step(&mut ctx, rules, &LocalMachineState::default(), batch, &mut Vec::new(), |_, _| {});
 }
 

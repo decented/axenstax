@@ -17,7 +17,6 @@ pub struct LocalMachineState {
 
 #[derive(Clone, Copy, Debug)]
 pub struct MachineRules {
-    pub raining: bool,
     pub seed: u32,
     pub can_detonate: bool,
     pub mode: crate::play_mode::PlayMode,
@@ -227,7 +226,7 @@ pub fn step(
 ) {
     crate::bee_hive::accumulate_honey(ctx.world, ctx.ecs, ctx.tick);
     let blight = crate::blight::allowed(rules.mode, ctx.world);
-    let growth = crate::growth::tick_growth(ctx.world, ctx.tick, rules.raining, rules.seed, blight);
+    let growth = crate::growth::tick_growth(ctx.world, ctx.tick, rules.seed, blight);
     changes.extend(growth.crop_changes);
     for &cell in &growth.grown_cells {
         if batch.deliver_local

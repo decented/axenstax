@@ -221,6 +221,7 @@ fn neutral_save(seed: u32) -> WorldSave {
         works: None,
         sign_writers: Vec::new(),
         library_shelves: None,
+        crop_clocks: Vec::new(),
     }
 }
 

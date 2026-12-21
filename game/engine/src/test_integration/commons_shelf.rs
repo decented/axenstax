@@ -39,7 +39,6 @@ fn beat(world: &mut World, tick: u64, changes: &mut Vec<BlockChange>) {
         tick,
     };
     let rules = MachineRules {
-        raining: false,
         seed: 42,
         can_detonate: false,
         mode: crate::play_mode::PlayMode::Survival,

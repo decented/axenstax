@@ -16,6 +16,12 @@ use crate::lava::LavaSystem;
 use crate::water::WaterSystem;
 use crate::world::World;
 
+/// A fluid may stop an aim ray (lava, or a source under a bucket) without
+/// being a block a Survival player can mine. Buckets have their own use rule.
+pub(crate) fn mining_blocked(id: crate::block::BlockId, creative: bool) -> bool {
+    !creative && crate::block::is_fluid(id)
+}
+
 /// The meta STATE value (bits 3–4) a falling WATER or LAVA cell carries. Falling
 /// fluid is full depth (AUX level 0, which the mesher and `water::flow_vector`
 /// read), so the level alone can't tell it from a source: this mark does.
@@ -106,7 +112,10 @@ pub fn notify_block_edit(
             // flow in. `remove_source` also enqueues retraction of orphaned flow.
             if old_block == WATER {
                 water.remove_source(x, y, z);
-            } else if new_block == AIR {
+            }
+            // A collected source can leave a gap beside a second source.
+            // Wake that neighbour as the local bucket does.
+            if new_block == AIR {
                 water.notify_block_removed(x, y, z, world);
             }
             if old_block == LAVA {
@@ -247,6 +256,17 @@ pub struct SourceSet {
 }
 
 impl SourceSet {
+    /// A joiner mirrors the authority's source membership for bucket aim.
+    /// The authority sends the spread and retraction too, so enqueue neither.
+    pub(crate) fn mirror_cell(&mut self, bc: &crate::protocol::BlockChange, fluid: crate::block::BlockId) {
+        let cell = (bc.x, bc.y, bc.z);
+        if bc.new_block == fluid && is_source_meta(bc.meta) {
+            self.insert(cell);
+        } else {
+            self.remove(cell);
+        }
+    }
+
     fn column(x: i32, z: i32) -> (i32, i32) {
         let cs = crate::chunk::CHUNK_SIZE as i32;
         (x.div_euclid(cs), z.div_euclid(cs))
@@ -422,6 +442,25 @@ mod tests {
                 world.set_block(x, y, z, STONE);
             }
         }
+    }
+
+    #[test]
+    fn collecting_between_two_water_sources_wakes_both_on_the_server() {
+        let mut world = World::new();
+        solid_floor(&mut world, 60, 10);
+        let mut water = WaterSystem::new();
+        let mut lava = LavaSystem::new();
+        for x in 3..=5 {
+            world.set_block(x, 61, 4, WATER);
+        }
+        water.register_column_sources(0, 0, &world);
+        world.set_block(4, 61, 4, AIR);
+        notify_block_edit(&mut water, &mut lava, &world, 4, 61, 4, WATER, AIR);
+        assert!(!water.is_source(4, 61, 4));
+        water.tick_spread(&mut world);
+        water.tick_retract(&mut world);
+        assert_eq!(world.get_block(4, 61, 4), WATER);
+        assert!(water.is_source(4, 61, 4));
     }
 
     #[test]

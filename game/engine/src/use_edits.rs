@@ -204,6 +204,7 @@ impl UseKind {
 /// seed. Was the inline table of the tilled-soil right-click arm.
 pub fn sown_crop(seed: MaterialId) -> Option<BlockId> {
     Some(match seed {
+        MaterialId::Berries => block::BERRY_BUSH_0,
         MaterialId::WheatSeeds => block::WHEAT_STAGE_0,
         MaterialId::Carrot => block::CARROT_STAGE_0,
         MaterialId::Potato => block::POTATO_STAGE_0,
@@ -414,7 +415,8 @@ impl Judged {
 }
 
 /// Every seed `sown_crop` sows (for [`explains`]).
-const SEEDS: [MaterialId; 9] = [
+pub(crate) const SEEDS: [MaterialId; 10] = [
+    MaterialId::Berries,
     MaterialId::WheatSeeds,
     MaterialId::Carrot,
     MaterialId::Potato,
@@ -1083,6 +1085,7 @@ mod tests {
 
     #[test]
     fn every_seed_sows_its_own_stage_zero() {
+        assert_eq!(sown_crop(MaterialId::Berries), Some(block::BERRY_BUSH_0));
         assert_eq!(sown_crop(MaterialId::WheatSeeds), Some(block::WHEAT_STAGE_0));
         assert_eq!(sown_crop(MaterialId::ButtercupSeeds), Some(block::BUTTERCUP_STAGE_0));
         assert_eq!(sown_crop(MaterialId::Bonemeal), None);

@@ -6362,6 +6362,15 @@ impl super::GameState {
         crate::sim_mobs::MobBodies {
             positions: self.players.iter().map(|s| s.player.pos).collect(),
             yaws: self.players.iter().map(|s| s.camera.yaw).collect(),
+            lure_items: self.players.iter().map(|s| {
+                if s.combat.dead {
+                    crate::protocol::ItemRef::Empty
+                } else {
+                    s.inventory.hotbar_slot(s.hotbar_slot).map_or(crate::protocol::ItemRef::Empty, |stack| {
+                        crate::inventory::item_to_ref(&stack.item)
+                    })
+                }
+            }).collect(),
             spawn_protected: self.players.iter().map(|s| crate::places::boons::protects_body(
                 &self.world.places, self.world.pace, s.player.pos, self.tick_counter, s.struck_hostile_tick,
             )).collect(),
@@ -6600,6 +6609,8 @@ impl super::GameState {
             sp.combat.dead = local.combat.dead;
             sp.struck_hostile_tick = local.struck_hostile_tick;
             sp.local_seated = local.seated();
+            sp.local_lure = Some(local.inventory.hotbar_slot(local.hotbar_slot)
+                .map_or(crate::protocol::ItemRef::Empty, |stack| crate::inventory::item_to_ref(&stack.item)));
         }
     }
 
@@ -7980,8 +7991,8 @@ impl super::GameState {
 
         // P8 — weather. While the sky is clear, once an in-game minute (1200
         // ticks) there's a ~22% chance of rain lasting 1–2.5 minutes. Derived
-        // deterministically from the tick (no RNG dependency). Rain waters all
-        // crops (growth) + draws the rain overlay (HUD). The roll (and the
+        // deterministically from the tick (no RNG dependency). Rain sets the hoe’s
+        // watered reading and draws the HUD overlay. The roll (and the
         // Workshop exclusion) lives in `weather` — see that module for why the
         // Workshop is always clear.
         let has_weather = crate::weather::world_has_weather(self.world.is_workshop);
@@ -8954,6 +8965,7 @@ impl super::GameState {
                     &player_positions,
                     super::MAX_CHUNK_Y,
                 );
+                crate::falling_blocks::view::record_batch(&mut self.world, &falling_changes, self.tick_counter);
                 for bc in &falling_changes {
                     changed((bc.x, bc.y, bc.z));
                 }
@@ -9167,6 +9179,7 @@ impl super::GameState {
             crate::sim_mobs::species(
                 &mut self.ecs,
                 &mut self.world,
+                &self.registry,
                 &bodies,
                 self.tick_counter,
                 self.world_time,
@@ -9410,15 +9423,17 @@ impl super::GameState {
         // 1.5s Q-drop delay blocks the dropper but not other players.
         {
             let mut alive: Vec<(usize, glam::Vec3, &mut crate::inventory::Inventory)> = Vec::new();
+            let mut hands = Vec::new();
             for (idx, slot) in self.players.iter_mut().enumerate() {
                 if slot.combat.dead {
                     continue;
                 }
                 alive.push((idx, slot.player.pos, &mut slot.inventory));
+                hands.push(slot.offhand.as_mut());
             }
             // Client sim picks up everything (the wire-eligibility filter is a
             // server-path concern); local inventories were mutated in place.
-            let _grants = crate::entity::tick_item_pickups(&mut self.ecs, &mut alive, |_| true);
+            let (_grants, _) = crate::entity::tick_pickups_with_hands(&mut self.ecs, &mut alive, &mut hands, |_| true, |_| false);
             // One pickup per seat for a whole pile, even if a chest broke open.
             if !_grants.is_empty() {
                 for seat in 0..self.players.len() {
@@ -14658,7 +14673,9 @@ impl super::GameState {
                         || matches!(peek, Some((_, Some(crate::mob::MobType::Blimp))));
                     let cue = actions::melee(self.players[pidx].inventory.hotbar_slot(hotbar).map(|s| &s.item), !swing);
                     self.seat_cue(pidx, cue);
-                } else if new_swing && self.players[pidx].target_block.is_none() && joined_target.is_none() && peek.is_none() {
+                } else if new_swing && self.players[pidx].target_block.is_none() && joined_target.is_none() && peek.is_none()
+                    && self.players[pidx].inventory.hotbar_slot(hotbar).is_some()
+                {
                     let cue = actions::melee(self.players[pidx].inventory.hotbar_slot(hotbar).map(|s| &s.item), false);
                     self.seat_cue(pidx, cue);
                 }
@@ -15579,7 +15596,8 @@ impl super::GameState {
                                     let door_companion = door_other;
                                     // Tier 3 S2 (T §7.2) — an accepted hand break: the cells it
                                     // clears, a door's other half too, are noted just before.
-                                    self.note_local_cleared(pidx, pos);
+                                    let rooted = crate::growth::keeps_root(blk, replacement);
+                                    if !rooted { self.note_local_cleared(pidx, pos); }
                                     if let Some(c) = door_companion {
                                         self.note_local_cleared(pidx, c);
                                     }
@@ -15617,7 +15635,7 @@ impl super::GameState {
                                     // (AIR, or tilled soil for a harvested crop);
                                     // clear the placed flag so a future natural
                                     // block here isn't wrongly excluded from work.
-                                    self.world.set_placed(pos[0], pos[1], pos[2], false);
+                                    if !rooted { self.world.set_placed(pos[0], pos[1], pos[2], false); }
                                     // Living world S3 — a broken Feast Marker takes its
                                     // guest count (the meta byte) with it.
                                     if blk == block::FEAST_MARKER {
@@ -15865,8 +15883,10 @@ impl super::GameState {
                                     // lost silently, review N-2); a crop harvest says
                                     // so, because players repeat-harvest.
                                     let joined = self.edits_reach_server();
+                                    let breaker = &mut self.players[pidx];
                                     let taken = crate::break_drops::take_yield(
-                                        &mut self.players[pidx].inventory,
+                                        &mut breaker.inventory,
+                                        breaker.offhand.as_mut(),
                                         &break_yield,
                                         joined,
                                     );
@@ -17158,8 +17178,11 @@ impl super::GameState {
                 // Leave cooking and feasting to their normal use arms below,
                 // even when a bite would be due or would swallow this press.
                 let target = self.players[pidx].target_block.map(|[x, y, z]| self.world.get_block(x, y, z));
-                let is_food = self.players[pidx].held_for_use(hand)
-                    .is_some_and(|s| crate::block_use::food_for_eating(target, &s.item));
+                let is_food = self.players[pidx].held_for_use(hand).is_some_and(|s| {
+                    let sowing = crate::tool_uses::seeds_sown(target, self.players[pidx].target_face)
+                        && matches!(&s.item, crate::item::Item::Material(m) if crate::use_edits::sown_crop(*m).is_some());
+                    !sowing && crate::block_use::food_for_eating(target, &s.item)
+                });
                 // A joiner reads these from the server's copy: its hunger
                 // (`own_hunger`) and its health (`health_sync`).
                 // Eating is paced in fixed ticks on every path (C2a verify
@@ -18038,7 +18061,13 @@ impl super::GameState {
                                 let _ = self.players[pidx].take_one_for(hand);
                             }
                             for stack in used.gain {
-                                let _ = self.players[pidx].inventory.add_item(stack);
+                                let p = &mut self.players[pidx];
+                                if let Some(rest) = p.inventory.add_pickup(stack, p.offhand.as_mut()) {
+                                    crate::break_drops::spill_at_feet(
+                                        &mut self.ecs, p.player.pos, &[rest],
+                                        crate::break_drops::drop_seed(self.tick_counter, pos[0], pos[1], pos[2]),
+                                    );
+                                }
                             }
                         }
                         self.players[pidx].place_cooldown = 8;
@@ -19741,7 +19770,10 @@ impl super::GameState {
                                     // Mirror waits for the authoritative voxel before making it
                                     // interactable. A refused placement then has no local block
                                     // that the player could tap or mine while the edit waits.
-                                    let meta = crate::placement_meta::placement_meta(block, face, self.players[pidx].camera.forward()).unwrap_or_else(|| self.world.meta_at(place_x, place_y, place_z));
+                                    let meta = crate::placement_meta::placement_meta_in(
+                                        &self.world, &self.registry, block, [place_x, place_y, place_z], face,
+                                        self.players[pidx].camera.forward(), self.players[pidx].player.pos,
+                                    ).unwrap_or_else(|| self.world.meta_at(place_x, place_y, place_z));
                                     let change = crate::protocol::BlockChange::with_meta(place_x, place_y, place_z, block, meta);
                                     let main = self.edit_hand_now();
                                     self.pending_block_changes.push_stamped(change, main, placement_hand.unwrap_or(main), true);
@@ -19830,6 +19862,7 @@ impl super::GameState {
                                         [place_x, place_y, place_z],
                                         face,
                                         self.players[pidx].camera.forward(),
+                                        self.players[pidx].player.pos,
                                     );
                                     if let Some(m) = stamp {
                                         self.world.set_meta((place_x, place_y, place_z), m);
@@ -20241,6 +20274,23 @@ impl super::GameState {
                 self.apply_local_cosmetic(); // restore layer 0 from the equipped entry
             }
 
+        // Finished gravity steps return to the ordinary chunk mesh before
+        // this frame's entity pass, so there is one visible block throughout.
+        let expired_falls = self.world.falling_visuals.expire(self.tick_counter, self.graphics.reduce_motion);
+        if !expired_falls.is_empty() {
+            let (primary, seams) = lent_remesh_chunks(expired_falls, self.registry.samples_neighbours());
+            for &(cx, cy, cz) in &primary {
+                if self.world.has_chunk(cx, cy, cz) {
+                    let meshes = build_chunk_meshes(cx, cy, cz, &self.world, &self.registry);
+                    self.renderer.upload_chunk((cx, cy, cz), &meshes);
+                    self.dirty_mesh_chunks.remove(&(cx, cy, cz));
+                }
+            }
+            for seam in seams.difference(&primary).copied() {
+                self.mark_chunk_dirty(seam);
+            }
+        }
+
         // ── Part D: Per-player camera uniform + entity vertices ──────────────
         // Compute sun direction and sky color (same for all — same world time).
         // Uses eff_world_time so time-locked blank-canvas worlds render the
@@ -20634,24 +20684,20 @@ impl super::GameState {
                 light_at,
                 Some(&entity_cull),
             );
-            entity_verts.extend(crate::entity_model::build_item_entity_vertices(
+            crate::falling_blocks::view::append(
+                &mut entity_verts, &self.world, &self.registry, &entity_cull, self.tick_counter,
+                self.tick_accumulator.as_secs_f32() / TICK_DURATION.as_secs_f32(),
+            );
+            crate::campfire_food::append(&mut entity_verts, &self.world, &entity_cull);
+            crate::entity_model::drops::append(
+                &mut entity_verts,
                 &self.ecs,
+                &self.remote_items,
                 &self.registry,
                 self.falling_tick_counter,
-                self.players[pidx].player.eye_pos(),
+                &entity_cull,
                 light_at,
-            ));
-            // Server-broadcast dropped items (death-drops phase 2b) — the
-            // ghost twins of the local drops above; empty unless joined.
-            if !self.remote_items.is_empty() {
-                entity_verts.extend(crate::entity_model::build_remote_item_vertices(
-                    &self.remote_items,
-                    &self.registry,
-                    self.falling_tick_counter,
-                    self.players[pidx].player.eye_pos(),
-                    light_at,
-                ));
-            }
+            );
             entity_verts.extend(crate::entity_model::build_projectile_vertices(
                 &self.ecs,
                 self.players[pidx].player.eye_pos(),
@@ -25769,7 +25815,9 @@ impl super::GameState {
                         // edit, and finds nothing to remesh. They were meshed
                         // from `take_lent_changes` in `tick_hosted_server`.
                         if !lent {
+                            let mut departed_fall: Option<crate::falling_blocks::view::Departed> = None;
                             for bc in &state.block_changes {
+                                let previous_fall = departed_fall.take();
                                 // Phase B1 review (`--no-lend` only) — a column
                                 // this host client has not loaded (a joiner's
                                 // edit near spawn while the host is away) is
@@ -25785,8 +25833,15 @@ impl super::GameState {
                                     crate::chunk_stream::apply_remote_change_to_unloaded_column(
                                         &mut self.world, &self.biome_gen, bc,
                                     );
-                                } else if self.world.apply_remote_block_change(bc) {
-                                    self.rebuild_chunk_at(bc.x, bc.y, bc.z);
+                                } else {
+                                    let old = self.world.get_block(bc.x, bc.y, bc.z);
+                                    if self.world.apply_remote_block_change(bc) {
+                                        if let Some(source) = previous_fall {
+                                            source.arrive(&mut self.world, bc, old, self.tick_counter);
+                                        }
+                                        departed_fall = crate::falling_blocks::view::Departed::from_change(bc, old);
+                                        self.rebuild_chunk_at(bc.x, bc.y, bc.z);
+                                    }
                                 }
                             }
                         }
@@ -27860,12 +27915,12 @@ impl super::GameState {
                     let taken: Option<u8> = None;
                     unfit.push(match taken {
                         Some(rest) => rest,
-                        None => crate::remote_entities::apply_inventory_grant(
-                            &mut self.players[0].inventory,
-                            &grant,
-                            &self.registry,
-                        )
-                        .unwrap_or(0),
+                        None => {
+                            let seat = &mut self.players[0];
+                            crate::remote_entities::apply_grant_with_hand(
+                                &mut seat.inventory, seat.offhand.as_mut(), &grant, &self.registry,
+                            ).unwrap_or(0)
+                        }
                     });
                     // C1 — a joiner's Satori is the server's roll, granted
                     // like any break drop: the routine pickup celebration

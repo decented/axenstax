@@ -562,6 +562,8 @@ pub struct GraphicsSettings {
     pub music_volume: f32,
     pub effects_volume: f32,
     pub ambience_volume: f32,
+    /// Rain outdoors and on roofs, independently adjustable within ambience.
+    pub rain_volume: f32,
     /// 0 = Lightweight, 1 = Standard, 2 = Ultra. Personal audio preference.
     pub audio_quality: u8,
     /// Thunder volume, `THUNDER_VOLUME_MIN..=THUNDER_VOLUME_MAX` (Settings,
@@ -800,6 +802,7 @@ impl GraphicsSettings {
             music_volume: DEFAULT_CHANNEL_VOLUME,
             effects_volume: DEFAULT_CHANNEL_VOLUME,
             ambience_volume: DEFAULT_CHANNEL_VOLUME,
+            rain_volume: DEFAULT_CHANNEL_VOLUME,
             audio_quality: DEFAULT_AUDIO_QUALITY,
             thunder_volume: DEFAULT_THUNDER_VOLUME,
             controls_card_seen: false,
@@ -914,7 +917,7 @@ impl GraphicsSettings {
         self.minimap_zoom = self.minimap_zoom.clamp(MINIMAP_ZOOM_MIN, MINIMAP_ZOOM_MAX);
         // Master volume — a hand-edited file can't amplify or go negative.
         self.master_volume = self.master_volume.clamp(MASTER_VOLUME_MIN, MASTER_VOLUME_MAX);
-        for gain in [&mut self.music_volume, &mut self.effects_volume, &mut self.ambience_volume] {
+        for gain in [&mut self.music_volume, &mut self.effects_volume, &mut self.ambience_volume, &mut self.rain_volume] {
             if !gain.is_finite() {
                 *gain = DEFAULT_CHANNEL_VOLUME;
             }
@@ -1459,6 +1462,18 @@ mod tests {
         assert_eq!(s.chat_text_scale, 2.25);
         let back = load_json(&serde_json::to_string(&s).unwrap());
         assert_eq!(back.chat_text_scale, 2.25);
+    }
+
+    #[test]
+    fn rain_level_is_a_persistent_preference_and_does_not_mute_thunder() {
+        let mut s = load_json("{}");
+        assert_eq!(s.rain_volume, DEFAULT_CHANNEL_VOLUME);
+        s.rain_volume = -1.0;
+        s.clamp();
+        let copy = load_json(&serde_json::to_string(&s).unwrap());
+        assert_eq!(copy.rain_volume, 0.0);
+        assert_eq!(copy.thunder_volume, DEFAULT_THUNDER_VOLUME);
+        assert_eq!(copy.ambience_volume, DEFAULT_CHANNEL_VOLUME);
     }
 
     #[test]

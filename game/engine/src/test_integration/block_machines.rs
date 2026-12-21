@@ -219,14 +219,13 @@ fn d4_machines_dedicated_restart_resumes_campfire_rack_and_manual_construction()
 
 // ── Crops ──────────────────────────────────────────────────────────────────
 
-/// A stage-0 wheat on tilled soil in full sky light. Growth is deterministic:
-/// it fires on `tick_counter` multiples of the per-stage interval (200) when
-/// effective light ≥ 9 — no RNG.
+/// Stage-0 wheat in full sky light, one check from its next stage.
 fn plant_wheat(h: &mut TestHost) -> (i32, i32, i32) {
     let c = (0, 70, 0);
     h.set_block(c.0, c.1 - 1, c.2, block::TILLED_SOIL);
     h.set_block(c.0, c.1, c.2, block::WHEAT_STAGE_0);
     h.server.world.set_sky_light_at(c.0, c.1, c.2, 15);
+    crate::growth::prime_last_check(&mut h.server.world, c);
     c
 }
 
@@ -234,7 +233,7 @@ fn plant_wheat(h: &mut TestHost) -> (i32, i32, i32) {
 fn a_machine_ticking_server_grows_a_crop_and_broadcasts_it() {
     let mut h = host(true);
     let c = plant_wheat(&mut h);
-    h.tick(crate::growth::CROP_GROWTH_TICKS_PER_STAGE as u32);
+    h.tick(4 * crate::growth::FARM_SCAN_TICKS as u32);
     let now = h.get_block(c.0, c.1, c.2);
     assert_ne!(now, block::WHEAT_STAGE_0, "the wheat advanced on the growth cadence");
     assert!(queued(&h, c, now), "the new stage rides pending_block_changes");
@@ -244,7 +243,7 @@ fn a_machine_ticking_server_grows_a_crop_and_broadcasts_it() {
 fn a_host_backed_server_does_not_grow_crops() {
     let mut h = host(false);
     let c = plant_wheat(&mut h);
-    h.tick(2 * crate::growth::CROP_GROWTH_TICKS_PER_STAGE as u32);
+    h.tick(4 * crate::growth::FARM_SCAN_TICKS as u32);
     assert_eq!(h.get_block(c.0, c.1, c.2), block::WHEAT_STAGE_0);
 }
 

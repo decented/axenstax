@@ -25,7 +25,6 @@ fn step_collecting(world: &mut World, batch: &mut MachineBatch, changes: &mut Ve
     step(
         &mut ctx,
         MachineRules {
-            raining: false,
             seed: 42,
             can_detonate: false,
             mode: crate::play_mode::PlayMode::Survival,
@@ -343,7 +342,7 @@ fn s1_a_plan_that_skips_a_claim_cell_spills_its_item_when_it_completes() {
         };
         step(
             &mut ctx,
-            MachineRules { raining: false, seed: 42, can_detonate: false, mode: crate::play_mode::PlayMode::Survival },
+            MachineRules { seed: 42, can_detonate: false, mode: crate::play_mode::PlayMode::Survival },
             &LocalMachineState::default(),
             &mut batch,
             &mut Vec::new(),

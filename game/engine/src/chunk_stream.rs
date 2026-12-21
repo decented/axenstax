@@ -920,7 +920,11 @@ impl super::GameState {
         forced_checks: usize,
     ) {
         let mut forced_spent = 0;
+        let mut departed_fall: Option<crate::falling_blocks::view::Departed> = None;
         for step in self.chunk_intake.plan_deltas_held(chunks, changes, forced_checks, Some(&self.loaded_columns)) {
+            // Pair evidence lives only across consecutive applied changes in
+            // this intake pass. A chunk, receipt or skipped edit breaks it.
+            let previous_fall = departed_fall.take();
             match step {
                 crate::chunk_intake::Delta::RebaseFence(cut) => {
                     if let Some(remote) = &mut self.remote_client {
@@ -1040,7 +1044,11 @@ impl super::GameState {
                     if bc.new_block == crate::block::HEARTH && old_block != crate::block::HEARTH {
                         self.note_hearth_sent_back([bc.x, bc.y, bc.z]);
                     }
-                    if self.world.apply_remote_block_change(bc) {
+                    if apply_joined_change(&mut self.world, &mut self.water, &mut self.lava, old_block, bc) {
+                        if let Some(source) = previous_fall {
+                            source.arrive(&mut self.world, bc, old_block, self.tick_counter);
+                        }
+                        departed_fall = crate::falling_blocks::view::Departed::from_change(bc, old_block);
                         if old_block != bc.new_block && crate::canopy::species(bc.new_block) != 0 && self.joined() {
                             self.world.preserve_leaf_colour(bc.x, bc.y, bc.z);
                         }
@@ -1139,7 +1147,7 @@ impl super::GameState {
         for (cx, cz) in self.chunk_intake.take_relight(budget) {
             crate::lighting::run_initial_pass_for_column(&mut self.world, cx, cz, &self.registry);
             self.water.forget_column(cx, cz);
-            self.water.register_column_sources(cx, cz, &self.world);
+            self.water.register_joined_column_sources(cx, cz, &self.world);
             self.lava.forget_column(cx, cz);
             self.lava.register_column_sources(cx, cz, &self.world);
             self.fire.register_column_fires(cx, cz, &self.world, self.tick_counter);
@@ -1603,6 +1611,24 @@ impl ColumnSims<'_> {
         self.lava.forget_column(cx, cz);
         unload_column_blocks(self.world, cx, cz);
     }
+}
+
+/// Apply a joined client's live cell delta. Bucket aim uses the source sets,
+/// so a pour, a collection and even a change of depth alone must update them
+/// between column scans. Evicted columns get their scan on return.
+fn apply_joined_change(
+    world: &mut crate::world::World,
+    water: &mut crate::water::WaterSystem,
+    lava: &mut crate::lava::LavaSystem,
+    old: crate::block::BlockId,
+    bc: &crate::protocol::BlockChange,
+) -> bool {
+    let changed = world.apply_remote_block_change(bc);
+    if (crate::block::is_fluid(old) || crate::block::is_fluid(bc.new_block)) && !world.is_evicted_at(bc.x, bc.z) {
+        water.mirror_cell(bc);
+        lava.mirror_cell(bc);
+    }
+    changed
 }
 
 /// Phase B1 review — does a server block change for block `(x, z)` land in a
@@ -2424,6 +2450,39 @@ mod tests {
                 ecs: &mut self.ecs,
                 tick: 0,
             }
+        }
+    }
+
+    #[test]
+    fn live_deltas_update_the_joiners_bucket_ray_without_starting_a_second_spread() {
+        use crate::block::{AIR, LAVA, STONE, WATER};
+        use crate::fluids::{falling_meta, flow_meta};
+        use crate::protocol::BlockChange;
+
+        let mut fx = SimsFixture::new();
+        fx.world.set_block(5, 3, 5, STONE);
+        for (id, meta, target) in [
+            (WATER, 0, WATER),
+            (WATER, flow_meta(1), STONE),
+            (WATER, 0, WATER),
+            (LAVA, 0, LAVA),
+            (LAVA, falling_meta(), STONE),
+            (LAVA, 0, LAVA),
+            (AIR, 0, STONE),
+        ] {
+            let old = fx.world.get_block(5, 4, 5);
+            let bc = BlockChange::with_meta(5, 4, 5, id, meta);
+            assert!(apply_joined_change(&mut fx.world, &mut fx.water, &mut fx.lava, old, &bc));
+            assert_eq!(fx.water.is_source(5, 4, 5), target == WATER);
+            assert_eq!(fx.lava.is_source(5, 4, 5), target == LAVA);
+            let hit = crate::raycast::cast_aim_ray(
+                true, glam::Vec3::new(5.5, 7.5, 5.5), glam::Vec3::NEG_Y, 6.0, &fx.world, &fx.registry,
+                |b, [x, y, z]| if b == WATER { fx.water.is_source(x, y, z) } else { fx.lava.is_source(x, y, z) },
+            ).expect("the pond floor or a source");
+            assert_eq!(hit.block, target);
+        }
+        for (_, spread, retract) in [fx.water.digest_view(), fx.lava.digest_view()] {
+            assert!(spread.is_empty() && retract.is_empty());
         }
     }
 

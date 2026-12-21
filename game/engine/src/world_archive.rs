@@ -606,6 +606,21 @@ pub(crate) mod tests {
     use crate::block;
 
     #[test]
+    fn crop_clocks_survive_export_and_import_without_visible_metadata() {
+        let mut world = World::new();
+        world.set_block(2, 64, 3, block::WHEAT_STAGE_0);
+        let mut save = minimal_world_save(12);
+        save.crop_clocks = vec![(2, 64, 3, 13)];
+        let bytes = pack_world_for_export(&WorldMeta::new("farm"), save, &world, &[]).unwrap();
+        let mut back = World::new();
+        let (_, imported, _) = unpack_world_for_import(&bytes, &mut back).unwrap();
+        assert_eq!(imported.crop_clocks, vec![(2, 64, 3, 13)]);
+        crate::save::apply_world_save_state(&mut back, &imported);
+        assert_eq!(back.crop_clocks[&(2, 64, 3)].byte(), 13);
+        assert_eq!(back.meta_at(2, 64, 3), 0);
+    }
+
+    #[test]
     fn exhibit_bytes_for_matches_sanitised_ref() {
         // #127 — the WASM load path looks images up by exhibit `image_ref`
         // among the archive's unpacked members, sanitising the record ref the
@@ -741,6 +756,7 @@ pub(crate) mod tests {
             works: None,
             sign_writers: Vec::new(),
             library_shelves: None,
+            crop_clocks: Vec::new(),
         }
     }
 
@@ -1270,7 +1286,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn footer_89_web_play_keeps_the_work_and_a_shared_copy_uses_91_without_credits() {
+    fn footer_89_web_play_keeps_the_work_and_a_shared_copy_uses_92_without_credits() {
         use crate::save_format::{footer_bytes, split_save_footer};
         use crate::works::{save as works, testing};
 
@@ -1285,7 +1301,7 @@ pub(crate) mod tests {
         assert_eq!(local.works, save.works);
         let shared = strip_for_web_share(&blob, None, None, WebExport::Lobby).unwrap();
         let dat = archive_member(&shared, "world.dat");
-        assert_eq!(split_save_footer(&dat).1, Some(91));
+        assert_eq!(split_save_footer(&dat).1, Some(92));
         let exported = crate::save::read_world_save(&dat).unwrap();
         let (_, imported, _) = unpack_world_for_import(&blob, &mut World::new()).unwrap();
         for copy in [exported, imported] {

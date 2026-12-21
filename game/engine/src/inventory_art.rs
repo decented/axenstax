@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::item::Item;
 use egui::{Color32, Painter, Rect, TextureId};
 
+mod extra;
 mod index {
     include!("../assets/icons/index.rs");
 }
@@ -13,9 +14,8 @@ pub(crate) const HUD: u32 = 0x50000;
 pub(crate) fn item_key(item: &Item) -> u32 {
     match item {
         Item::Block(id) => u32::from(*id),
-        // BRIDGE: a book is drawn with the Leather picture (its cover) — replace when a book motif is
-        // drawn into the atlas (game/textures/icons-src: catalogue row 100aa, `generate.py`).
-        Item::Material(crate::item::MaterialId::Book) | Item::Book(_) => 0x10000 + crate::item::MaterialId::Leather as u32,
+        Item::Book(b) if b.is_signed() => extra::SIGNED,
+        Item::Book(_) => 0x10000 + crate::item::MaterialId::Book as u32,
         Item::Material(id) => 0x10000 + *id as u32,
         Item::Tool(t) => 0x20000 + ((t.tool_type as u32) << 8) + t.material as u32,
         Item::Armour(a) => 0x30000 + ((a.slot as u32) << 8) + a.material as u32,
@@ -33,7 +33,7 @@ pub(crate) fn plan_stage(state: crate::plan::DevelopState) -> u8 {
 }
 
 pub(crate) fn tile(key: u32) -> Option<u32> {
-    index::KEYS.binary_search(&key).ok().map(|i| i as u32)
+    index::KEYS.binary_search(&key).ok().map(|i| i as u32).or_else(|| extra::tile(key))
 }
 
 pub(crate) const SURFACE_START: u32 = index::KEYS.len() as u32;
@@ -125,8 +125,9 @@ pub(crate) fn upload(
         return;
     }
     let pages = (0..index::PAGES.len())
-        .map(|n| {
-            let mut pixels = page_pixels(n);
+        .map(page_pixels)
+        .chain(std::iter::once_with(extra::page))
+        .map(|mut pixels| {
             let size = egui::vec2(pixels.width() as f32, pixels.height() as f32);
             // egui blends gamma-encoded premultiplied colours. Filter those colours at every level.
             for p in pixels.pixels_mut() {
@@ -295,5 +296,17 @@ mod tests {
             let differs = (0..index::CELL).any(|y| (0..index::CELL).any(|x| laid.get_pixel(cx + x, cy + y) != base.get_pixel(cx + x, cy + y)));
             assert!(differs, "patch {key:#x} shows its new picture");
         }
+    }
+}
+
+/// Snapshot the same patched pages the HUD uploads once for the whole review.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn review_icons() -> impl Fn(u32) -> image::RgbaImage {
+    let pages: Vec<_> = (0..index::PAGES.len()).map(page_pixels).chain(std::iter::once_with(extra::page)).collect();
+    move |key| {
+        let tile = tile(key).expect("inventory artwork");
+        let n = index::ACROSS;
+        let cell = index::CELL;
+        image::imageops::crop_imm(&pages[(tile / (n * n)) as usize], tile % n * cell, tile / n % n * cell, cell, cell).to_image()
     }
 }

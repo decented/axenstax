@@ -12,6 +12,7 @@ use crate::egui_integration::EguiIntegration;
 
 mod postcard_capture;
 mod turbine;
+mod flame;
 mod wheel;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod view_shot;
@@ -623,6 +624,7 @@ pub struct Renderer {
     block_tex_size: u32,
     /// Decide which leaf layers are stock once per atlas, including pack swaps.
     pub(crate) canopy: crate::canopy::Stock,
+    flame: flame::Flame,
     wheel: wheel::Paddles,
     turbine: turbine::Blades,
     /// Spec 39 A6 — whether `block_texture` carries a mip chain and
@@ -1639,6 +1641,7 @@ impl Renderer {
             block_sampler,
             texture_bind_group_layout,
             canopy: crate::canopy::Stock::from_atlas(textures, &animated_textures),
+            flame: flame::Flame::from_atlas(textures, &animated_textures),
             wheel: wheel::Paddles::from_atlas(textures, &animated_textures),
             turbine: turbine::Blades::from_atlas(textures, &animated_textures),
             animated_last_frame: vec![u32::MAX; animated_textures.len()],
@@ -3603,6 +3606,7 @@ impl Renderer {
         self.block_tex_size = tex_size;
         self.animated_textures = Self::load_active_animations(tex_size);
         self.canopy = crate::canopy::Stock::from_atlas(&base_textures, &self.animated_textures);
+        self.flame = flame::Flame::from_atlas(&base_textures, &self.animated_textures);
         self.wheel = wheel::Paddles::from_atlas(&base_textures, &self.animated_textures);
         self.turbine = turbine::Blades::from_atlas(&base_textures, &self.animated_textures);
         self.animated_last_frame = vec![u32::MAX; self.animated_textures.len()];
@@ -4172,6 +4176,7 @@ impl Renderer {
             block_sampler,
             texture_bind_group_layout,
             canopy: crate::canopy::Stock::from_atlas(textures, &animated_textures),
+            flame: flame::Flame::from_atlas(textures, &animated_textures),
             wheel: wheel::Paddles::from_atlas(textures, &animated_textures),
             turbine: turbine::Blades::from_atlas(textures, &animated_textures),
             animated_last_frame: vec![u32::MAX; animated_textures.len()],

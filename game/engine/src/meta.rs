@@ -82,6 +82,37 @@ impl Facing {
     }
 }
 
+/// Logs are undirected. A full-byte tag distinguishes new beams from
+/// stray wall, stair and water bytes left under old logs. Upright trunks
+/// need no sparse entry. The two low facing codes denote the positive end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LogAxis {
+    X,
+    Y,
+    Z,
+}
+
+impl LogAxis {
+    const X_META: u8 = 0xd0 | Facing::East as u8;
+    const Z_META: u8 = 0xd0 | Facing::South as u8;
+
+    pub(crate) fn from_meta(m: u8) -> Self {
+        match m {
+            Self::X_META => Self::X,
+            Self::Z_META => Self::Z,
+            _ => Self::Y,
+        }
+    }
+
+    pub(crate) fn meta(self) -> u8 {
+        match self {
+            Self::X => Self::X_META,
+            Self::Y => 0,
+            Self::Z => Self::Z_META,
+        }
+    }
+}
+
 /// Read the facing field.
 pub fn facing(m: u8) -> Facing {
     Facing::from_bits(m)

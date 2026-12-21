@@ -69,11 +69,20 @@ impl Rig {
         }
     }
 
-    /// One growth pass: the clock set one tick short of the next multiple of 200
+    /// One growth pass: the clock set one tick short of the next farm scan
     /// (a clock restored mid-count, with the beat counter following it as a
     /// restore does), so this tick steps the clock onto the cadence.
     fn pass(&mut self) {
-        self.hs.server.tick_counter = (self.hs.server.tick_counter / 200 + 1) * 200 - 1;
+        // Put each growing crop one check from a blight roll. Each cell's
+        // normal phase still decides whether this pass reaches it.
+        let world = &mut self.hs.server.world;
+        for cell in crate::growth::collect_crop_positions(world) {
+            if crate::growth::next_stage(world.get_block(cell.0, cell.1, cell.2)).is_some() {
+                crate::growth::prime_last_check(world, cell);
+            }
+        }
+        let scan = crate::growth::FARM_SCAN_TICKS;
+        self.hs.server.tick_counter = (self.hs.server.tick_counter / scan + 1) * scan - 1;
         self.hs.server.falling_tick_counter = crate::sim_clock::beat_counter_for(self.hs.server.tick_counter);
         self.tick();
     }

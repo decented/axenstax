@@ -586,7 +586,6 @@ impl OwnedSimParts {
     pub(crate) fn machine_phases(&mut self, hs: &mut HostedServer) {
         if hs.server.falling_tick_counter.wrapping_add(1).is_multiple_of(4) {
             let rules = crate::sim_machines::MachineRules {
-                raining: self.clock.tick_counter < self.clock.weather.rain_until,
                 seed: hs.server.biome_gen.seed,
                 can_detonate: crate::explosion::detonation_permitted(hs.server.explosives_enabled, hs.server.play_mode.can_edit_world()),
                 mode: hs.server.play_mode,

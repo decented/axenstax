@@ -9,12 +9,12 @@
 //!   third person; [`HANGING_FIST_RAISE_NDC`], first person) and the item keeps
 //!   upright under its handle while the hand carries it through every arm pose.
 //!
-//! * [`HoldPose::Sprite`] - a flat item (a torch, a sapling, bread: any block or
-//!   material held as a cut-out sprite): gripped by its foot in the fist, standing
+//! * [`HoldPose::Sprite`] - a torch, book or model shaped from an icon
+//!   (a sapling, bread or a Plan), gripped by its foot in the fist, standing
 //!   upright above it. Third person, the forearm lifts [`SPRITE_ARM_RAISE`] so the
 //!   item stands out in front of the arm instead of inside it, and the item's own
 //!   angle stays upright through every arm pose ([`sprite_grip_shift`]). First
-//!   person has its own placement (`viewmodel::held_item_placement`) and is unchanged.
+//!   person measures the same outline and sits the foot just inside the fist.
 //!
 //! The lantern and drafting stamp hang below their handles. Another hanging item joins by
 //! returning `Hanging { handle }` from [`hold_pose`], with its own handle height.
@@ -35,7 +35,7 @@ pub enum HoldPose {
     /// mesh's own origin, so the caller puts the grip at the fist by moving the
     /// mesh down by that much.
     Hanging { handle: f32 },
-    /// A cut-out sprite held by its foot in the fist (see the module).
+    /// An upright item held by its foot in the fist.
     Sprite,
 }
 
@@ -71,15 +71,15 @@ pub fn hold_pose(held: HeldItem, registry: &crate::block::BlockRegistry) -> Hold
             Shield => HoldPose::Shield,
             DraftingStamp => HoldPose::Hanging { handle: 0.21 },
             // Heights are measured at the grip on the authored model.
-            Bow => HoldPose::WorkingTool { grip_y: 0.0 },
+            Bow | Axe | Pickaxe | Hoe | Shovel | Sword | Scythe => HoldPose::WorkingTool { grip_y: 0.0 },
             Eraser => HoldPose::WorkingTool { grip_y: -0.10 },
             Slingshot | FlintAndSteel => HoldPose::WorkingTool { grip_y: -0.14 },
             Shears => HoldPose::WorkingTool { grip_y: -0.25 },
-            Axe | Pickaxe | Hoe | Shovel | Sword | FishingRod | Spyglass | GrapplingHook =>
+            FishingRod | Spyglass | GrapplingHook =>
                 HoldPose::WorkingTool { grip_y: -0.20 },
         };
     }
-    if held.plan {
+    if held.plan || held.book_signed.is_some() {
         return HoldPose::Sprite;
     }
     match held.item {
@@ -139,7 +139,7 @@ mod tests {
         let bread = crate::item::Item::Material(crate::item::MaterialId::Bread);
         assert_eq!(hold_pose(HeldItem::of(&bread), &reg), HoldPose::Sprite);
         let sword = crate::item::Item::Tool(Tool::new(ToolType::Sword, ToolMaterial::Iron));
-        assert_eq!(hold_pose(HeldItem::of(&sword), &reg), HoldPose::WorkingTool { grip_y: -0.20 });
+        assert_eq!(hold_pose(HeldItem::of(&sword), &reg), HoldPose::WorkingTool { grip_y: 0.0 });
         let shield = crate::item::Item::Tool(Tool::new(ToolType::Shield, ToolMaterial::Wood));
         assert_eq!(hold_pose(HeldItem::of(&shield), &reg), HoldPose::Shield);
         // The wire form (a peer's avatar) says the same as the local item.
@@ -200,6 +200,31 @@ mod tests {
         }
         let reg = BlockRegistry::new();
         entity_model::build_player_avatar_vertices(&ps, swing, ticks, 0, 1.0, &reg, ArmModel::Classic).1
+    }
+
+    #[test]
+    fn every_inventory_entry_reaches_both_views_in_either_hand() {
+        let reg = BlockRegistry::new();
+        for entry in crate::inventory_explorer::enumerate_all_items(&reg) {
+            let held = HeldItem::of(&entry.item);
+            assert_eq!(held, HeldItem::from_wire(HeldWire::of(Some(&entry.item))), "{}", entry.label);
+            for side in [HandSide::Left, HandSide::Right] {
+                let avatar = held_verts(side, entry.item.clone(), 0, 0, 0.);
+                assert!(!avatar.is_empty(), "empty avatar hand for {}", entry.label);
+                for aspect in [16./9., 9./16.] {
+                    let (_, first) = viewmodel::build_viewmodel_vertices(
+                        side, held, 0., 0., 0, &reg, ArmModel::Classic, aspect,
+                    );
+                    assert_eq!(first.len(), avatar.len(), "different geometry for {}", entry.label);
+                    let projection = viewmodel::viewmodel_projection(aspect);
+                    for v in first {
+                        let p = projection * Vec3::from(v.position).extend(1.);
+                        assert!(p.w > 0. && p.x.abs() < p.w && p.y.abs() < p.w,
+                            "{} {side:?} at {aspect} projects outside the view: {p:?}", entry.label);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

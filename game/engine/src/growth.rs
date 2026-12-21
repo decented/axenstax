@@ -5,16 +5,12 @@
 //! paths share one implementation and the multiplayer broadcast layer
 //! re-uses the returned [`BlockChange`] vec.
 //!
-//! Per Spec 16 / `2026-05-14-farming-system.md` Phase 6:
-//! - Base interval: 200 ticks per stage (10 s at 20 TPS).
-//! - Water within 4 blocks horizontally → halved interval (100 ticks).
-//! - Light gate: dropped for Tier 1 per spec ("if light propagation isn't
-//!   viable yet, drop the gate"). Re-add when the engine's block-light
-//!   propagation is mature.
-//! - Mature stage (3) never advances further.
+//! Each plant has a private clock. Only visible changes are broadcast.
+//! All eleven crops have three steps from planting to harvest. Light below
+//! nine pauses the clock and irrigation does not shorten it.
 
 use crate::block::{
-    self, BlockId,
+    self, BlockId, BERRY_BUSH_0, BERRY_BUSH_1, BERRY_BUSH_2, BERRY_BUSH_3,
     WHEAT_STAGE_0, WHEAT_STAGE_1, WHEAT_STAGE_2, WHEAT_STAGE_3,
     CARROT_STAGE_0, CARROT_STAGE_1, CARROT_STAGE_2, CARROT_STAGE_3,
     POTATO_STAGE_0, POTATO_STAGE_1, POTATO_STAGE_2, POTATO_STAGE_3,
@@ -30,20 +26,61 @@ use crate::block::{
 use crate::protocol::BlockChange;
 use crate::world::World;
 
-/// Base interval (in 20-TPS ticks) between crop-stage advancements.
-/// 200 ticks = 10 s = a single stage. Sprout → mature = 600 ticks ≈ 30 s.
-pub const CROP_GROWTH_TICKS_PER_STAGE: u64 = 200;
+/// The machine checks the farm every five seconds and samples each plant
+/// on one of four phases. Saplings keep their own ten-second cadence.
+pub const FARM_SCAN_TICKS: u64 = 100;
+pub const SAPLING_SCAN_TICKS: u64 = 200;
+const PLANT_CHECK_TICKS: u64 = FARM_SCAN_TICKS * 4;
+type Cell = (i32, i32, i32);
 
-/// Water-adjacency speed multiplier. A crop with water within
-/// [`WATER_SEARCH_RADIUS`] blocks horizontally grows in
-/// `CROP_GROWTH_TICKS_PER_STAGE / WATER_GROWTH_DIVISOR` ticks per stage.
-pub const WATER_GROWTH_DIVISOR: u64 = 2;
+/// The first check may come immediately or up to 20 seconds after sowing.
+/// 46 checks take at least 45 full intervals (15 minutes), 75 take at most
+/// 75 full intervals (25 minutes). The bands are symmetric around 20 minutes.
+const CHECKS_TO_HARVEST: [u8; 8] = [46, 50, 54, 58, 63, 67, 71, 75];
+
+/// The three high bits select a duration once. The five low bits count
+/// completed checks in this stage plus one, so zero always means absent.
+/// A plant's stage is already in the block id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PlantClock(u8);
+
+impl PlantClock {
+    fn planted(cell: Cell, tick: u64) -> Self {
+        let band = position_roll(cell, tick) as u8 & 7;
+        Self((band << 5) | 1)
+    }
+
+    pub(crate) fn byte(self) -> u8 { self.0 }
+
+    pub(crate) fn restore(byte: u8, id: BlockId) -> Option<Self> {
+        let next = next_stage(id)?;
+        let clock = Self(byte);
+        (1..=clock.quota(next)).contains(&(byte & 31)).then_some(clock)
+    }
+
+    fn quota(self, next: BlockId) -> u8 {
+        let total = CHECKS_TO_HARVEST[(self.0 >> 5) as usize];
+        // The final stage takes the remainder as well.
+        if next_stage(next).is_none() { total - 2 * (total / 3) } else { total / 3 }
+    }
+
+    fn step(&mut self, next: BlockId) -> bool {
+        if self.0 & 31 >= self.quota(next) {
+            return true;
+        }
+        self.0 += 1;
+        false
+    }
+}
+
+/// The upper leaves are part of the rooted plant, never a second block.
+pub(crate) const RIPE_CORN_HEIGHT: f32 = 1.8;
 
 /// Radius (in blocks) of the horizontal water search around a crop.
 pub const WATER_SEARCH_RADIUS: i32 = 4;
 
 /// If this block id is a crop, return the next stage's id (or `None` if
-/// already mature). Centralises the 12-crop ladder.
+/// already mature). Covers all eleven crop ladders.
 pub fn next_stage(block: BlockId) -> Option<BlockId> {
     match block {
         WHEAT_STAGE_0 => Some(WHEAT_STAGE_1),
@@ -58,10 +95,10 @@ pub fn next_stage(block: BlockId) -> Option<BlockId> {
         CORN_STAGE_0 => Some(CORN_STAGE_1),
         CORN_STAGE_1 => Some(CORN_STAGE_2),
         CORN_STAGE_2 => Some(CORN_STAGE_3),
-        // Spec 23 — Papyrus Reed. Same 4-stage ladder; stage 3 is
-        // mature + harvestable. Water-adjacency boost from the crop
-        // tick fires automatically (papyrus is water-adjacent at
-        // placement time per `papyrus::is_valid_planting_base`).
+        BERRY_BUSH_0 => Some(BERRY_BUSH_1),
+        BERRY_BUSH_1 => Some(BERRY_BUSH_2),
+        BERRY_BUSH_2 => Some(BERRY_BUSH_3),
+        // Papyrus still needs water at planting.
         PAPYRUS_STAGE_0 => Some(PAPYRUS_STAGE_1),
         PAPYRUS_STAGE_1 => Some(PAPYRUS_STAGE_2),
         PAPYRUS_STAGE_2 => Some(PAPYRUS_STAGE_3),
@@ -98,6 +135,7 @@ pub fn is_crop(block: BlockId) -> bool {
             | CARROT_STAGE_0 | CARROT_STAGE_1 | CARROT_STAGE_2 | CARROT_STAGE_3
             | POTATO_STAGE_0 | POTATO_STAGE_1 | POTATO_STAGE_2 | POTATO_STAGE_3
             | CORN_STAGE_0 | CORN_STAGE_1 | CORN_STAGE_2 | CORN_STAGE_3
+            | BERRY_BUSH_0..=BERRY_BUSH_3
             | PAPYRUS_STAGE_0 | PAPYRUS_STAGE_1 | PAPYRUS_STAGE_2 | PAPYRUS_STAGE_3
             | COTTON_STAGE_0 | COTTON_STAGE_1 | COTTON_STAGE_2 | COTTON_STAGE_3
             | HEMP_STAGE_0 | HEMP_STAGE_1 | HEMP_STAGE_2 | HEMP_STAGE_3
@@ -130,10 +168,7 @@ pub fn bonemeal_advance(block: BlockId, seed: u64) -> Option<BlockId> {
     Some(next)
 }
 
-/// Scan the WATER_SEARCH_RADIUS-wide horizontal disk around `(x, y, z)`
-/// for `block::WATER`. Returns true if any tile within radius (Chebyshev
-/// distance) is water. Matches Minecraft's "any water within 4 blocks"
-/// crop-growth boost.
+/// The hoe recognises an irrigation channel within four blocks.
 fn water_within_radius(world: &World, x: i32, y: i32, z: i32) -> bool {
     for dz in -WATER_SEARCH_RADIUS..=WATER_SEARCH_RADIUS {
         for dx in -WATER_SEARCH_RADIUS..=WATER_SEARCH_RADIUS {
@@ -153,8 +188,7 @@ fn water_within_radius(world: &World, x: i32, y: i32, z: i32) -> bool {
     false
 }
 
-/// The local hoe reading and the next growth pass must agree. Rain
-/// replaces irrigation throughout this world. It cannot replace light.
+/// The hoe reports water and rain separately from the light gate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Conditions {
     TooDark,
@@ -172,32 +206,48 @@ pub(crate) fn conditions(world: &World, (x, y, z): (i32, i32, i32), raining: boo
     }
 }
 
-/// Try to advance every crop block in `crops` according to the current
-/// tick + per-position water-adjacency multiplier. Returns the list of
-/// block changes that actually fired this call.
-///
-/// `crops` is the caller-provided iterator over candidate crop positions
-/// — typically derived from the loaded chunks at the cost of an iteration
-/// over chunk blocks. The function itself is pure: deterministic given
-/// the world state + tick counter.
-///
-/// `tick` is the engine-wide monotonic tick counter. The per-stage
-/// timing rule fires on every multiple of [`CROP_GROWTH_TICKS_PER_STAGE`]
-/// (or its water-accelerated counterpart). This means **all crops on
-/// the same growth-rate tick advance together** — a deliberate
-/// simplification that avoids per-block growth-timer storage in the
-/// chunk format.
-/// Whether [`advance_crops`] would advance any crop this tick. Callers gate the
-/// expensive full-world `collect_crop_positions` scan on this so they don't scan
-/// ~39 of every 40 ticks for nothing (engine audit 2026-06-04, B). The growth
-/// cadence fires on the per-stage interval (dry crops) and the faster watered
-/// interval; off-cadence ticks do no work.
+/// Check the field only on a farm pass.
 pub fn crops_should_advance(tick: u64) -> bool {
-    if tick == 0 {
-        return false;
+    tick != 0 && tick.is_multiple_of(FARM_SCAN_TICKS)
+}
+
+/// A later stage of the same crop keeps its duration, even when advanced
+/// by fertiliser. A harvest, replacement or papyrus regrowth starts afresh.
+pub(crate) fn cell_written(world: &mut World, cell: Cell, was: BlockId, now: BlockId) {
+    if next_stage(now).is_some() {
+        // A previous occupant (for example, a stair) can leave facing data.
+        world.set_meta(cell, 0);
+        if later_stage(was, now)
+            && let Some(clock) = world.crop_clocks.get_mut(&cell)
+        {
+            clock.0 = (clock.0 & !31) | 1;
+        } else {
+            world.crop_clocks.insert(cell, PlantClock::planted(cell, world.total_ticks));
+        }
+    } else if next_stage(was).is_some() {
+        world.crop_clocks.remove(&cell);
     }
-    tick.is_multiple_of(CROP_GROWTH_TICKS_PER_STAGE)
-        || tick.is_multiple_of(CROP_GROWTH_TICKS_PER_STAGE / WATER_GROWTH_DIVISOR)
+}
+
+/// Is `now` a later stage of the crop `was` (its growth, bone meal or fertiliser)?
+pub(crate) fn later_stage(was: BlockId, now: BlockId) -> bool {
+    let mut b = was;
+    while let Some(n) = next_stage(b) {
+        if n == now {
+            return true;
+        }
+        b = n;
+    }
+    false
+}
+
+/// Set up the last check of a stage without running ten thousand game ticks
+/// in tests of the machine cadence, broadcast and save paths.
+#[cfg(test)]
+pub(crate) fn prime_last_check(world: &mut World, cell: Cell) {
+    let next = next_stage(world.get_block(cell.0, cell.1, cell.2)).unwrap();
+    let clock = world.crop_clocks.entry(cell).or_insert_with(|| PlantClock::planted(cell, 0));
+    clock.0 = (clock.0 & !31) | clock.quota(next);
 }
 
 /// Plain growth, no blight: the tests' entry point (the pass itself runs
@@ -206,13 +256,12 @@ pub fn crops_should_advance(tick: u64) -> bool {
 pub fn advance_crops<I>(
     world: &mut World,
     tick: u64,
-    raining: bool,
     crops: I,
 ) -> Vec<BlockChange>
 where
     I: IntoIterator<Item = (i32, i32, i32)>,
 {
-    advance_crops_blight(world, tick, raining, crops, None)
+    advance_crops_blight(world, tick, crops, None)
 }
 
 /// [`advance_crops`] with blight (living world Tier 2 S8): a crop that would
@@ -223,7 +272,6 @@ where
 pub fn advance_crops_blight<I>(
     world: &mut World,
     tick: u64,
-    raining: bool,
     crops: I,
     blight: Option<&crate::blight::Monocultures>,
 ) -> Vec<BlockChange>
@@ -234,29 +282,20 @@ where
     if !crops_should_advance(tick) {
         return changes;
     }
-    // Per-crop rate gate: watered crops advance on the faster cadence, dry crops
-    // on the per-stage cadence. (tick > 0 already guaranteed above.)
-    let base_fire = tick.is_multiple_of(CROP_GROWTH_TICKS_PER_STAGE);
-    let fast_fire = tick.is_multiple_of(CROP_GROWTH_TICKS_PER_STAGE / WATER_GROWTH_DIVISOR);
-
-    for (x, y, z) in crops {
+    for cell @ (x, y, z) in crops {
         let blk = world.get_block(x, y, z);
         let Some(next) = next_stage(blk) else { continue };
-        // Spec 30 — crops require effective_light ≥ 9 to advance.
-        // Closes the loop on Spec 5 §3.10's "light gate dropped for
-        // Tier 1" callout that Spec 30 lifts. Sky-lit crops grow
-        // naturally during the day; underground/under-roof crops need
-        // a torch nearby. Effective-light uses max(block, sky-4) so
-        // overnight crops sky-light is exactly 11 → still ≥ 9 → growth
-        // continues through the night (good kid-game ergonomics).
-        let advance = match conditions(world, (x, y, z), raining) {
-            Conditions::TooDark => continue,
-            Conditions::Ordinary => base_fire,
-            Conditions::Watered => fast_fire,
-        };
-        if advance {
+        // Split a field across four passes. Neither the scan order nor the
+        // number of plants in the world enters the duration or phase.
+        let phase = position_roll(cell, 0) % 4;
+        if tick % PLANT_CHECK_TICKS != phase * FARM_SCAN_TICKS || world.effective_light_at(x, y, z) < 9 {
+            continue;
+        }
+        // Generated crops and pre-clock saves start at their existing stage.
+        let clock = world.crop_clocks.entry(cell).or_insert_with(|| PlantClock::planted(cell, tick));
+        if clock.step(next) {
             if let Some(m) = blight
-                && let Some(kind) = crate::blight::kind_of_block(blk)
+                && let Some(kind) = crate::blight::crop_kind(world, x, y, z, blk)
                 && m.dominant_at(x, z) == Some(kind)
                 && crate::blight::blight_roll(x, y, z, tick)
             {
@@ -271,7 +310,12 @@ where
     changes
 }
 
-/// The plant cell clears above its soil, except for regrowing papyrus.
+/// Picking ripe berries leaves the original rooted plant and its owner in place.
+pub(crate) fn keeps_root(old: BlockId, new: BlockId) -> bool {
+    old == BERRY_BUSH_3 && new == BERRY_BUSH_2
+}
+
+/// The plant cell clears above its soil, except for regrowing papyrus and berries.
 pub struct CropBreakResult {
     pub replacement: BlockId,
     pub drops: Vec<crate::item::ItemStack>,
@@ -303,13 +347,13 @@ pub fn crop_break(blk: BlockId, rng_seed: u64) -> Option<CropBreakResult> {
             replacement: block::AIR,
             drops: vec![ItemStack::new_material(MaterialId::Potato, roll(rng_seed, 1, 4))],
         }),
-        // Corn (Wave 28) — mature drops 1 ear + 1-3 seeds (wheat-style
+        // Corn — mature drops 2–3 ears and 1–3 seeds (wheat-style
         // seed-on-harvest so the player can replant without grinding for
         // seeds the same way they would for wheat).
         CORN_STAGE_3 => Some(CropBreakResult {
             replacement: block::AIR,
             drops: vec![
-                ItemStack::new_material(MaterialId::Corn, 1),
+                ItemStack::new_material(MaterialId::Corn, roll(rng_seed, 2, 3)),
                 ItemStack::new_material(MaterialId::CornSeeds, roll(rng_seed, 1, 3)),
             ],
         }),
@@ -361,11 +405,16 @@ pub fn crop_break(blk: BlockId, rng_seed: u64) -> Option<CropBreakResult> {
                 ItemStack::new_material(MaterialId::ButtercupSeeds, roll(rng_seed, 1, 2)),
             ],
         }),
+        BERRY_BUSH_3 => Some(CropBreakResult {
+            replacement: crate::crop_growth::berry_bush_after_harvest(),
+            drops: vec![ItemStack::new_material(MaterialId::Berries, roll(rng_seed, 2, 3))],
+        }),
         // Immature crops drop nothing — wasted growth.
         WHEAT_STAGE_0 | WHEAT_STAGE_1 | WHEAT_STAGE_2
         | CARROT_STAGE_0 | CARROT_STAGE_1 | CARROT_STAGE_2
         | POTATO_STAGE_0 | POTATO_STAGE_1 | POTATO_STAGE_2
         | CORN_STAGE_0 | CORN_STAGE_1 | CORN_STAGE_2
+        | BERRY_BUSH_0 | BERRY_BUSH_1 | BERRY_BUSH_2
         | COTTON_STAGE_0 | COTTON_STAGE_1 | COTTON_STAGE_2
         | HEMP_STAGE_0 | HEMP_STAGE_1 | HEMP_STAGE_2
         // Spec 35 farmable-flower — half-grown flowers drop nothing.
@@ -434,11 +483,10 @@ fn scan_crops(world: &World) -> (Vec<(i32, i32, i32)>, Vec<(i32, i32, i32)>) {
 /// (~10 s per scan on the base cadence → ~5 min average).
 const SAPLING_GROW_ONE_IN: u64 = 30;
 
-/// Saplings roll to grow only on the base cadence (every 200 ticks), not on the
-/// faster watered-crop passes: [`advance_saplings`] is inert on any other tick,
+/// Saplings roll to grow every 200 ticks: [`advance_saplings`] is inert on any other tick,
 /// so [`tick_growth`] does not even collect them then.
 fn saplings_should_advance(tick: u64) -> bool {
-    tick != 0 && tick.is_multiple_of(CROP_GROWTH_TICKS_PER_STAGE)
+    tick != 0 && tick.is_multiple_of(SAPLING_SCAN_TICKS)
 }
 
 /// Scan loaded chunks for planted sapling blocks (2026-07-04).
@@ -464,6 +512,21 @@ pub fn collect_sapling_positions(world: &World) -> Vec<(i32, i32, i32)> {
     out
 }
 
+fn position_roll((x, y, z): Cell, tick: u64) -> u64 {
+    // Full avalanche mix — a plain xor of position and tick keeps the
+    // tick's parity (cadence ticks are always even) and can make the
+    // modulo unreachable. Murmur-style finalizer avoids that trap.
+    let mut h = (x as u64 & 0xFFFF)
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add((z as u64 & 0xFFFF) << 20)
+        .wrapping_add(y as u64)
+        ^ tick.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xC4CE_B9FE_1A85_EC53);
+    h ^= h >> 33;
+    h
+}
+
 /// Advance planted saplings (2026-07-04): on the growth cadence, each sapling
 /// rolls a deterministic position+tick hash; a hit replaces it with its
 /// species' REAL worldgen tree (`tree_shapes::place_tree` — same shapes, same
@@ -486,17 +549,7 @@ pub fn advance_saplings(
         if world.effective_light_at(x, y, z) < 9 {
             continue;
         }
-        // Full avalanche mix — a plain xor of position and tick keeps the
-        // tick's parity (cadence ticks are always even) and can make the
-        // modulo unreachable. Murmur-style finalizer avoids that trap.
-        let mut h = (x as u64 & 0xFFFF)
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            .wrapping_add((z as u64 & 0xFFFF) << 20)
-            .wrapping_add(y as u64)
-            ^ tick.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
-        h ^= h >> 33;
-        h = h.wrapping_mul(0xC4CE_B9FE_1A85_EC53);
-        h ^= h >> 33;
+        let h = position_roll((x, y, z), tick);
         if !h.is_multiple_of(SAPLING_GROW_ONE_IN) {
             continue;
         }
@@ -550,7 +603,7 @@ pub struct GrowthTick {
 /// The farming growth pass (Spec 16 crops + 2026-07-04 saplings), shared by the
 /// client loop and the dedicated server (T1-3, 2026-10-05) so neither forks the
 /// cadence or the scan. Hoists the [`crops_should_advance`] gate BEFORE the
-/// scans: growth only fires on ~1 tick in 40 (engine audit 2026-06-04, B). The
+/// scans: growth only fires on one tick in 100 (engine audit 2026-06-04, B). The
 /// scans read cell by cell only the chunks whose maintained counters (`Chunk`:
 /// crops, blighted crops, saplings) say they hold something, and the sapling
 /// scan runs only on the 200-tick passes that advance saplings. Deterministic: crops advance on the tick cadence + light gate,
@@ -559,18 +612,18 @@ pub struct GrowthTick {
 /// `blight` (living world Tier 2 S8, `blight::allowed`: not creative, not in a
 /// trial) turns on the monoculture roll and the spread. Blight is judged on the
 /// pass's own scan, so a crop blighted this pass spreads from the next one.
-pub fn tick_growth(world: &mut World, tick: u64, raining: bool, seed: u32, blight: bool) -> GrowthTick {
+pub fn tick_growth(world: &mut World, tick: u64, seed: u32, blight: bool) -> GrowthTick {
     if !crops_should_advance(tick) {
         return GrowthTick::default();
     }
     let (crop_positions, blighted) = scan_crops(world);
     let monocultures = blight.then(|| crate::blight::find_monocultures(world, &crop_positions));
-    let mut crop_changes = advance_crops_blight(world, tick, raining, crop_positions, monocultures.as_ref());
+    let mut crop_changes = advance_crops_blight(world, tick, crop_positions, monocultures.as_ref());
     if blight {
         crop_changes.extend(crate::blight::spread(world, tick, blighted));
     }
     // `advance_saplings` acts only on the base cadence (every 200 ticks), so the
-    // 100-tick watered passes skip the sapling scan.
+    // intervening farm passes skip the sapling scan.
     let saplings = if saplings_should_advance(tick) { collect_sapling_positions(world) } else { Vec::new() };
     let grown_cells = advance_saplings(world, tick, seed, saplings);
     GrowthTick { crop_changes, grown_cells }
@@ -643,18 +696,18 @@ mod tests {
     fn tick_growth_collects_saplings_only_on_the_passes_that_advance_them() {
         let mut w = scattered_farm_world();
         reset_walked();
-        // Tick 100 is a watered-crop pass: crops advance, saplings do not.
-        let _ = tick_growth(&mut w, CROP_GROWTH_TICKS_PER_STAGE / WATER_GROWTH_DIVISOR, false, 7, false);
+        // Tick 100 is a farm pass: crops advance, saplings do not.
+        let _ = tick_growth(&mut w, FARM_SCAN_TICKS, 7, false);
         let (crop_chunks, sapling_chunks) = walked();
         assert!(crop_chunks > 0, "the crop scan ran");
         assert_eq!(sapling_chunks, 0, "no sapling scan on a pass that cannot grow one");
         reset_walked();
-        let _ = tick_growth(&mut w, CROP_GROWTH_TICKS_PER_STAGE, false, 7, false);
+        let _ = tick_growth(&mut w, SAPLING_SCAN_TICKS, 7, false);
         assert_eq!(walked().1, 2, "the 200-tick pass scans the sapling chunks");
     }
 
-    /// The pass as it was before the counters: full walks of every chunk.
-    fn full_walk_growth(world: &mut World, tick: u64, raining: bool, seed: u32, blight: bool) -> (Vec<BlockChange>, Vec<(i32, i32, i32)>) {
+    /// Same growth, using full walks of every chunk instead of chunk counters.
+    fn full_walk_growth(world: &mut World, tick: u64, seed: u32, blight: bool) -> (Vec<BlockChange>, Vec<(i32, i32, i32)>) {
         if !crops_should_advance(tick) {
             return (Vec::new(), Vec::new());
         }
@@ -681,7 +734,7 @@ mod tests {
             }
         }
         let monocultures = blight.then(|| crate::blight::find_monocultures(world, &crops));
-        let mut changes = advance_crops_blight(world, tick, raining, crops, monocultures.as_ref());
+        let mut changes = advance_crops_blight(world, tick, crops, monocultures.as_ref());
         if blight {
             changes.extend(crate::blight::spread(world, tick, blighted));
         }
@@ -710,8 +763,8 @@ mod tests {
         let mut grew = 0usize;
         for pass in 1..=80u64 {
             let tick = pass * 100;
-            let new = tick_growth(&mut a, tick, pass % 7 == 0, 11, true);
-            let (old_changes, old_grown) = full_walk_growth(&mut b, tick, pass % 7 == 0, 11, true);
+            let new = tick_growth(&mut a, tick, 11, true);
+            let (old_changes, old_grown) = full_walk_growth(&mut b, tick, 11, true);
             let key = |c: &BlockChange| (c.x, c.y, c.z, c.new_block, c.meta);
             assert_eq!(
                 sorted(new.crop_changes.iter().map(key).collect()),
@@ -732,16 +785,23 @@ mod tests {
     }
 
     #[test]
-    fn tick_growth_is_inert_off_cadence_and_grows_on_it() {
+    fn tick_growth_is_inert_off_cadence_and_only_broadcasts_stage_changes() {
         let mut world = World::new();
+        let cell = (0, 70, 0);
         world.set_block(0, 70, 0, WHEAT_STAGE_0);
         world.set_sky_light_at(0, 70, 0, 15);
-        let off = tick_growth(&mut world, CROP_GROWTH_TICKS_PER_STAGE - 1, false, 7, false);
+        let before = world.crop_clocks[&cell];
+        let off = tick_growth(&mut world, FARM_SCAN_TICKS - 1, 7, false);
         assert!(off.crop_changes.is_empty() && off.grown_cells.is_empty());
-        assert_eq!(world.get_block(0, 70, 0), WHEAT_STAGE_0);
-        let on = tick_growth(&mut world, CROP_GROWTH_TICKS_PER_STAGE, false, 7, false);
-        assert_eq!(on.crop_changes.len(), 1, "the lit wheat advances on the base cadence");
-        assert_eq!(world.get_block(0, 70, 0), WHEAT_STAGE_1);
+        assert_eq!(world.crop_clocks[&cell], before);
+        let mut changes = Vec::new();
+        for pass in 1..=300 {
+            changes.extend(tick_growth(&mut world, pass * FARM_SCAN_TICKS, 7, false).crop_changes);
+            assert_eq!(world.meta_at(0, 70, 0), 0);
+        }
+        assert_eq!(changes.iter().map(|c| (c.new_block, c.meta)).collect::<Vec<_>>(),
+            [(WHEAT_STAGE_1, 0), (WHEAT_STAGE_2, 0), (WHEAT_STAGE_3, 0)]);
+        assert!(world.crop_clocks.is_empty());
     }
 
     #[test]
@@ -760,7 +820,7 @@ mod tests {
         let saplings = vec![(0, 21, 0)];
         let mut grown = Vec::new();
         for k in 1..400u64 {
-            let t = k * CROP_GROWTH_TICKS_PER_STAGE;
+            let t = k * SAPLING_SCAN_TICKS;
             grown = advance_saplings(&mut w, t, 7, saplings.clone());
             if !grown.is_empty() {
                 break;
@@ -793,7 +853,7 @@ mod tests {
         w.set_block_light_at(at.0, at.1, at.2, 15);
         let mut grown = Vec::new();
         for k in 1..400u64 {
-            grown = advance_saplings(&mut w, k * CROP_GROWTH_TICKS_PER_STAGE, 7, vec![at]);
+            grown = advance_saplings(&mut w, k * SAPLING_SCAN_TICKS, 7, vec![at]);
             if !grown.is_empty() {
                 break;
             }
@@ -817,7 +877,7 @@ mod tests {
         w.set_block(0, 21, 0, crate::block::SAPLING_OAK);
         // No light set → effective light 0 (underground vibes).
         for k in 1..200u64 {
-            let t = k * CROP_GROWTH_TICKS_PER_STAGE;
+            let t = k * SAPLING_SCAN_TICKS;
             let grown = advance_saplings(&mut w, t, 7, vec![(0, 21, 0)]);
             assert!(grown.is_empty(), "no growth in the dark (light gate)");
         }
@@ -829,12 +889,41 @@ mod tests {
         // The hoisted scan-gate must fire exactly when advance_crops would do
         // work; an off-cadence skip would silently drop growth (engine audit B).
         assert!(!crops_should_advance(0), "tick 0 never grows");
-        assert!(crops_should_advance(CROP_GROWTH_TICKS_PER_STAGE), "per-stage cadence (200)");
-        assert!(crops_should_advance(CROP_GROWTH_TICKS_PER_STAGE / WATER_GROWTH_DIVISOR), "watered cadence (100)");
-        assert!(crops_should_advance(2 * CROP_GROWTH_TICKS_PER_STAGE), "later multiple");
+        assert!(crops_should_advance(SAPLING_SCAN_TICKS), "saplings and crops share this pass");
+        assert!(crops_should_advance(FARM_SCAN_TICKS), "farm cadence (100)");
+        assert!(crops_should_advance(2 * SAPLING_SCAN_TICKS), "later multiple");
         assert!(!crops_should_advance(50), "off-cadence");
         assert!(!crops_should_advance(101), "off-cadence");
         assert!(!crops_should_advance(199), "off-cadence");
+    }
+
+    #[test]
+    fn picking_berries_leaves_a_living_bush_with_one_stage_to_regrow() {
+        let ripe = crop_break(BERRY_BUSH_3, 7).unwrap();
+        assert_eq!(ripe.replacement, BERRY_BUSH_2);
+        assert!(keeps_root(BERRY_BUSH_3, ripe.replacement));
+        assert!(!keeps_root(BERRY_BUSH_2, block::AIR));
+        assert_eq!(next_stage(ripe.replacement), Some(BERRY_BUSH_3));
+        assert_eq!(ripe.drops[0].item, crate::item::Item::Material(crate::item::MaterialId::Berries));
+        assert!((2..=3).contains(&ripe.drops[0].count));
+        let cleared = crop_break(BERRY_BUSH_2, 7).unwrap();
+        assert_eq!(cleared.replacement, block::AIR);
+        assert!(cleared.drops.is_empty());
+    }
+
+    #[test]
+    fn ripe_corn_yields_two_or_three_ears_and_replanting_seed() {
+        use crate::item::{Item, MaterialId};
+        let mut seen = [false; 2];
+        for seed in 0..32 {
+            let crop = crop_break(CORN_STAGE_3, seed).unwrap();
+            assert_eq!(crop.drops[0].item, Item::Material(MaterialId::Corn));
+            assert_eq!(crop.drops[1].item, Item::Material(MaterialId::CornSeeds));
+            assert!((1..=3).contains(&crop.drops[1].count));
+            assert!((2..=3).contains(&crop.drops[0].count));
+            seen[(crop.drops[0].count - 2) as usize] = true;
+        }
+        assert_eq!(seen, [true, true]);
     }
 
     #[test]
@@ -871,34 +960,6 @@ mod tests {
         for id in PAPYRUS_STAGE_0..=PAPYRUS_STAGE_3 {
             assert!(is_crop(id), "papyrus stage {id} should register as a crop");
         }
-    }
-
-    #[test]
-    fn papyrus_advances_when_water_adjacent() {
-        // Plant a stage-0 reed next to water; advance_crops at the
-        // fast-fire tick (100) advances it to stage 1.
-        let mut world = World::new();
-        world.set_block(0, 70, 0, PAPYRUS_STAGE_0); world.set_sky_light_at(0, 70, 0, 15);
-        world.set_block(2, 70, 0, block::WATER);
-        let changes = advance_crops(&mut world, 100, false, [(0, 70, 0)]);
-        assert_eq!(changes.len(), 1);
-        assert_eq!(world.get_block(0, 70, 0), PAPYRUS_STAGE_1);
-    }
-
-    #[test]
-    fn papyrus_advances_at_base_interval_when_no_water_nearby() {
-        // If the world somehow ends up with a papyrus on a dry tile
-        // (water removed post-placement), growth falls back to the
-        // 200-tick base interval — papyrus doesn't have a special-case
-        // dry-out mechanic for v1. Documents the chosen behaviour.
-        let mut world = World::new();
-        world.set_block(0, 70, 0, PAPYRUS_STAGE_0); world.set_sky_light_at(0, 70, 0, 15);
-        // No water nearby.
-        let changes = advance_crops(&mut world, 100, false, [(0, 70, 0)]);
-        assert!(changes.is_empty(), "tick 100 is fast_fire but not base — dry papyrus stays");
-        let changes = advance_crops(&mut world, 200, false, [(0, 70, 0)]);
-        assert_eq!(changes.len(), 1, "tick 200 is base_fire — dry papyrus advances");
-        assert_eq!(world.get_block(0, 70, 0), PAPYRUS_STAGE_1);
     }
 
     #[test]
@@ -957,58 +1018,73 @@ mod tests {
     }
 
     #[test]
-    fn dry_crop_advances_at_base_interval() {
-        // No water nearby — advance fires only on multiples of
-        // CROP_GROWTH_TICKS_PER_STAGE (200).
+    fn every_crop_ripens_in_fifteen_to_twenty_five_minutes_wet_or_dry() {
         let mut world = World::new();
-        world.set_block(0, 70, 0, WHEAT_STAGE_0); world.set_sky_light_at(0, 70, 0, 15);
-        let changes = advance_crops(&mut world, 200, false, [(0, 70, 0)]);
-        assert_eq!(changes.len(), 1);
-        assert_eq!(world.get_block(0, 70, 0), WHEAT_STAGE_1);
+        let starts = [BERRY_BUSH_0, WHEAT_STAGE_0, CARROT_STAGE_0, POTATO_STAGE_0, CORN_STAGE_0, PAPYRUS_STAGE_0,
+            COTTON_STAGE_0, HEMP_STAGE_0, CORNFLOWER_STAGE_0, FIELD_POPPY_STAGE_0, BUTTERCUP_STAGE_0];
+        let mut durations = std::collections::BTreeSet::new();
+        for (i, start) in starts.into_iter().enumerate() {
+            let x = i as i32;
+            let cell = (x, 70, -1);
+            for wet in [false, true] {
+                world.set_block(x, 69, 0, if wet { block::WATER } else { block::AIR });
+                // Exercise both edges of the planting window and all eight durations.
+                let phase = (position_roll(cell, 0) % 4 + 4) * FARM_SCAN_TICKS;
+                for sow in [phase - PLANT_CHECK_TICKS, phase - 1, phase] {
+                    for band in 0..8u8 {
+                        world.set_block(x, 70, -1, start);
+                        world.set_sky_light_at(x, 70, -1, 15);
+                        world.crop_clocks.insert(cell, PlantClock((band << 5) | 1));
+                        let mut stages = Vec::new();
+                        for tick in (sow + 1..=sow + 25 * 1200).filter(|t| crops_should_advance(*t)) {
+                            if !advance_crops(&mut world, tick, [cell]).is_empty() {
+                                stages.push(tick - sow);
+                            }
+                        }
+                        assert_eq!(stages.len(), 3, "{start} {wet} {sow} {band}");
+                        assert!((15 * 1200..=25 * 1200).contains(&stages[2]));
+                        assert!(stages[0] < stages[1] && stages[1] < stages[2]);
+                        durations.insert(stages[2]);
+                        assert!(world.crop_clocks.is_empty());
+                    }
+                }
+                world.set_block(x, 69, 0, block::AIR);
+            }
+        }
+        assert!(durations.contains(&(15 * 1200 + 1)) && durations.contains(&(25 * 1200)));
     }
 
     #[test]
-    fn dry_crop_does_not_advance_off_interval() {
-        let mut world = World::new();
-        world.set_block(0, 70, 0, WHEAT_STAGE_0); world.set_sky_light_at(0, 70, 0, 15);
-        let changes = advance_crops(&mut world, 199, false, [(0, 70, 0)]);
-        assert_eq!(changes.len(), 0);
-        assert_eq!(world.get_block(0, 70, 0), WHEAT_STAGE_0);
-    }
-
-    #[test]
-    fn water_adjacent_crop_advances_faster() {
-        // Water within radius 4 horizontally. fast_fire interval = 100.
-        let mut world = World::new();
-        world.set_block(0, 70, 0, CARROT_STAGE_0); world.set_sky_light_at(0, 70, 0, 15);
-        world.set_block(2, 70, 0, block::WATER);
-        let changes = advance_crops(&mut world, 100, false, [(0, 70, 0)]);
-        assert_eq!(changes.len(), 1);
-        assert_eq!(world.get_block(0, 70, 0), CARROT_STAGE_1);
-    }
-
-    #[test]
-    fn rain_advances_a_dry_crop_on_the_fast_interval() {
-        // P8 — rain waters every crop, so a dry crop with no water nearby
-        // advances on the fast (100-tick) cadence when raining=true.
-        let mut world = World::new();
-        world.set_block(0, 70, 0, CARROT_STAGE_0);
-        world.set_sky_light_at(0, 70, 0, 15);
-        // raining=true, dry tile, tick 100 (fast cadence).
-        let changes = advance_crops(&mut world, 100, true, [(0, 70, 0)]);
-        assert_eq!(changes.len(), 1, "rain should water the dry crop");
-        assert_eq!(world.get_block(0, 70, 0), CARROT_STAGE_1);
-    }
-
-    #[test]
-    fn dry_crop_does_not_advance_on_fast_interval() {
-        // Tick 100 is fast_fire but not base_fire. A dry crop must NOT
-        // advance on this tick — only on multiples of 200.
-        let mut world = World::new();
-        world.set_block(0, 70, 0, POTATO_STAGE_0); world.set_sky_light_at(0, 70, 0, 15);
-        let changes = advance_crops(&mut world, 100, false, [(0, 70, 0)]);
-        assert_eq!(changes.len(), 0);
-        assert_eq!(world.get_block(0, 70, 0), POTATO_STAGE_0);
+    fn darkness_pauses_the_same_clock_and_replanting_rolls_again() {
+        let mut w = World::new();
+        let cell = (5, 70, -1);
+        for (seed, ripe, replacement) in [
+            (WHEAT_STAGE_0, WHEAT_STAGE_3, block::AIR),
+            (PAPYRUS_STAGE_0, PAPYRUS_STAGE_3, PAPYRUS_STAGE_0),
+        ] {
+            let mut rolls = std::collections::BTreeSet::new();
+            for tick in 1..=32 {
+                w.total_ticks = tick;
+                w.set_block(5, 70, -1, seed);
+                let clock = w.crop_clocks[&cell];
+                rolls.insert(clock.byte());
+                w.set_sky_light_at(5, 70, -1, 0);
+                w.set_block_light_at(5, 70, -1, 8);
+                for pass in 1..=4 {
+                    assert!(advance_crops(&mut w, FARM_SCAN_TICKS * pass, [cell]).is_empty());
+                }
+                assert_eq!(w.crop_clocks[&cell], clock);
+                w.set_block_light_at(5, 70, -1, 9);
+                for pass in 5..=8 {
+                    assert!(advance_crops(&mut w, FARM_SCAN_TICKS * pass, [cell]).is_empty());
+                }
+                assert_eq!(w.crop_clocks[&cell].byte(), clock.byte() + 1);
+                w.set_block(5, 70, -1, ripe);
+                assert!(w.crop_clocks.is_empty());
+                w.set_block(5, 70, -1, replacement);
+            }
+            assert!(rolls.len() >= 6, "replantings should vary: {rolls:?}");
+        }
     }
 
     #[test]
@@ -1016,7 +1092,7 @@ mod tests {
         let mut world = World::new();
         world.set_block(0, 70, 0, WHEAT_STAGE_3); world.set_sky_light_at(0, 70, 0, 15);
         world.set_block(2, 70, 0, block::WATER);
-        let changes = advance_crops(&mut world, 200, false, [(0, 70, 0)]);
+        let changes = advance_crops(&mut world, 200, [(0, 70, 0)]);
         assert!(changes.is_empty());
         assert_eq!(world.get_block(0, 70, 0), WHEAT_STAGE_3);
     }
@@ -1026,20 +1102,8 @@ mod tests {
         // Guard against the modulo-zero false positive at startup.
         let mut world = World::new();
         world.set_block(0, 70, 0, WHEAT_STAGE_0); world.set_sky_light_at(0, 70, 0, 15);
-        let changes = advance_crops(&mut world, 0, false, [(0, 70, 0)]);
+        let changes = advance_crops(&mut world, 0, [(0, 70, 0)]);
         assert!(changes.is_empty());
-    }
-
-    #[test]
-    fn water_below_also_counts() {
-        // Irrigation channels often sit one block below the crop;
-        // water at (dx, y-1, dz) is also valid.
-        let mut world = World::new();
-        world.set_block(0, 70, 0, CARROT_STAGE_0); world.set_sky_light_at(0, 70, 0, 15);
-        world.set_block(1, 69, 0, block::WATER);
-        let changes = advance_crops(&mut world, 100, false, [(0, 70, 0)]);
-        assert_eq!(changes.len(), 1);
-        assert_eq!(world.get_block(0, 70, 0), CARROT_STAGE_1);
     }
 
     #[test]
@@ -1151,21 +1215,23 @@ mod tests {
     }
 
     #[test]
-    fn all_three_crops_grow_independently() {
-        let mut world = World::new();
-        world.set_block(0, 70, 0, WHEAT_STAGE_0); world.set_sky_light_at(0, 70, 0, 15);
-        world.set_block(1, 70, 0, CARROT_STAGE_0); world.set_sky_light_at(1, 70, 0, 15);
-        world.set_block(2, 70, 0, POTATO_STAGE_0); world.set_sky_light_at(2, 70, 0, 15);
-        let changes = advance_crops(
-            &mut world,
-            200,
-            false,
-            [(0, 70, 0), (1, 70, 0), (2, 70, 0)],
-        );
-        assert_eq!(changes.len(), 3);
-        assert_eq!(world.get_block(0, 70, 0), WHEAT_STAGE_1);
-        assert_eq!(world.get_block(1, 70, 0), CARROT_STAGE_1);
-        assert_eq!(world.get_block(2, 70, 0), POTATO_STAGE_1);
+    fn a_field_staggers_without_changing_the_clock_of_a_plant_grown_alone() {
+        let mut field = World::new();
+        let mut lone = World::new();
+        for x in 0..64 {
+            field.set_block(x, 70, 0, WHEAT_STAGE_0);
+            field.set_sky_light_at(x, 70, 0, 15);
+        }
+        lone.set_block(0, 70, 0, WHEAT_STAGE_0);
+        lone.set_sky_light_at(0, 70, 0, 15);
+        let mut harvests = std::collections::BTreeSet::new();
+        for tick in (100..=30_000).step_by(100) {
+            let changes = advance_crops(&mut field, tick, (0..64).map(|x| (x, 70, 0)));
+            advance_crops(&mut lone, tick, [(0, 70, 0)]);
+            assert_eq!(field.get_block(0, 70, 0), lone.get_block(0, 70, 0));
+            if changes.iter().any(|c| c.new_block == WHEAT_STAGE_3) { harvests.insert(tick); }
+        }
+        assert!(harvests.len() >= 8, "{harvests:?}");
     }
 
     #[test]

@@ -126,10 +126,22 @@ pub fn tick_mob_spawning(
                         };
                         let spawn_pos = Vec3::new(sx as f32 + 0.5, sy as f32 + 1.0, sz as f32 + 0.5);
                         if matches!(kind, MobType::Hyena) {
-                            // HP-2 pack-spawn. 2-4 hyenas in a tight cluster.
+                            // HP-2 pack-spawn. Each of the 2-4 candidates must
+                            // have its own ground, body clearance and darkness.
+                            // Keep the group within a one-block terrain step.
+                            let Some(base) = night_animal_position(world, kind, sx, sz) else { continue };
                             let pack = hyena_ai::pack_size_for_seed(h);
-                            for pos in night_hyena_positions(&world.places, world.pace, spawn_pos, pack) {
+                            for pos in night_hyena_positions(&world.places, world.pace, base, pack)
+                                .filter_map(|pos| night_animal_position(world, kind, pos.x.floor() as i32, pos.z.floor() as i32))
+                                .filter(|pos| (pos.y - base.y).abs() <= 1.0)
+                            {
                                 spawn_night_mob(ecs, MobType::Hyena, pos);
+                            }
+                        } else if kind == MobType::Bear {
+                            if let Some(pos) = night_animal_position(world, kind, sx, sz)
+                                .filter(|&pos| night_spawn_allowed(&world.places, world.pace, pos))
+                            {
+                                spawn_night_mob(ecs, kind, pos);
                             }
                         } else if night_spawn_allowed(&world.places, world.pace, spawn_pos) {
                             spawn_night_mob(ecs, kind, spawn_pos);
@@ -139,6 +151,13 @@ pub fn tick_mob_spawning(
             }
         }
     }
+}
+
+/// Night wildlife uses the same physical spawn position rule as the daytime
+/// scatter, then checks block light at the actual foot cell it would occupy.
+fn night_animal_position(world: &World, kind: MobType, x: i32, z: i32) -> Option<Vec3> {
+    let pos = entity::wild_spawn_position(world, kind, x, z)?;
+    (world.block_light_at(x, pos.y.floor() as i32, z) == 0).then_some(pos)
 }
 
 pub(crate) fn night_hyena_positions(
@@ -449,6 +468,74 @@ mod tests {
                 MobType::Brigand | MobType::Marauder | MobType::Bear | MobType::Hyena
             ), "night spawn produced unexpected mob {:?} post-cutover", kind.0);
         }
+    }
+
+    #[test]
+    fn night_hyena_pack_checks_each_members_actual_support_and_light() {
+        // With world time 7 and a player at the origin the deterministic
+        // first attempt is a four-member Hyena pack centred on (10,25).
+        let mut world = World::new();
+        let (x, y, z) = (10, 63, 25);
+        for (dx, dz) in hyena_ai::pack_offsets(4) {
+            world.set_block(x + dx, y, z + dz, block::SAND);
+        }
+        let players = [Vec3::new(0.5, 64.0, 0.5)];
+        let pack = |world: &World| {
+            let mut ecs = hecs::World::new();
+            tick_mob_spawning(&mut ecs, world, 7, &players);
+            ecs.query::<(&MobKind, &entity::Position)>().iter()
+                .filter(|(_, (kind, _))| kind.0 == MobType::Hyena)
+                .map(|(_, (_, pos))| pos.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pack(&world).len(), 4, "level, dark sand supports the full pack");
+
+        world.set_block(x + 1, y + 1, z, block::OAK_LEAVES);
+        world.set_block(x - 1, y + 1, z, block::WATER);
+        world.set_block(x, y + 1, z + 1, block::STONE);
+        let base = Vec3::new(x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5);
+        let higher = base + Vec3::new(0.0, 1.0, 1.0);
+        let positions = pack(&world);
+        assert_eq!(positions.len(), 2, "canopy and water cannot support the other members");
+        assert!(positions.contains(&base));
+        assert!(positions.contains(&higher), "the member on a ledge stands on its own ground");
+
+        world.set_block_light_at(x, y + 2, z + 1, 1);
+        assert_eq!(pack(&world), [base], "light at the raised member's actual foot cell excludes it");
+    }
+
+    #[test]
+    fn night_bear_checks_its_body_clearance_above_grass() {
+        // World time 3 selects Bear on grass at (16,-26).
+        let (x, y, z) = (16, 63, -26);
+        let mut world = World::new();
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                world.set_block(x + dx, y, z + dz, block::GRASS);
+            }
+        }
+        let players = [Vec3::new(0.5, 64.0, 0.5)];
+        let count = |world: &World| {
+            let mut ecs = hecs::World::new();
+            tick_mob_spawning(&mut ecs, world, 3, &players);
+            ecs.query::<&MobKind>().iter().filter(|(_, kind)| kind.0 == MobType::Bear).count()
+        };
+        assert_eq!(count(&world), 1, "the clear grassy footprint supports a bear");
+        // The bear is 1.4 blocks wide. A tree occupying the neighbouring
+        // cell intersects its body even though the centre column is grass.
+        world.set_block(x + 1, y + 1, z, block::OAK_LOG);
+        assert_eq!(count(&world), 0, "a bear cannot overlap a tree trunk");
+    }
+
+    #[test]
+    fn night_brigand_can_still_spawn_on_a_built_surface() {
+        let mut world = World::new();
+        world.set_block(24, 63, 0, block::OAK_PLANKS);
+        let mut ecs = hecs::World::new();
+        tick_mob_spawning(&mut ecs, &world, NIGHT, &[Vec3::new(0.5, 64.0, 0.5)]);
+        let mobs: Vec<_> = ecs.query::<(&MobKind, &entity::Position)>().iter()
+            .map(|(_, (kind, pos))| (kind.0, pos.0)).collect();
+        assert_eq!(mobs, [(MobType::Brigand, Vec3::new(24.5, 64.0, 0.5))]);
     }
 
     /// Playtest 12-01 (owner): night spawns leave at sunrise, staggered over

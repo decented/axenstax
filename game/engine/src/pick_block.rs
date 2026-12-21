@@ -26,19 +26,7 @@ use crate::window::{BAG_START, SLOTS};
 /// Hotbar slots (inventory slots `0..HOTBAR`; the bag is `BAG_START..SLOTS`).
 const HOTBAR: usize = BAG_START;
 
-/// Every seed `use_edits::sown_crop` sows into tilled soil. A table test
-/// checks no material outside this list sows, so it cannot drift.
-const SOWN_SEEDS: [MaterialId; 9] = [
-    MaterialId::WheatSeeds,
-    MaterialId::Carrot,
-    MaterialId::Potato,
-    MaterialId::CornSeeds,
-    MaterialId::CottonSeeds,
-    MaterialId::HempSeeds,
-    MaterialId::CornflowerSeeds,
-    MaterialId::FieldPoppySeeds,
-    MaterialId::ButtercupSeeds,
-];
+use crate::use_edits::SEEDS as SOWN_SEEDS;
 
 /// Blocks that deliberately pick nothing, each with its reason. Crop families
 /// with no planting item are covered by [`no_planting_item`].
@@ -59,13 +47,12 @@ pub const PICKS_NOTHING: &[(BlockId, &str)] = &[
 ];
 
 /// The farm and worldgen crops that have no planting item: sugar beet,
-/// beetroot, pumpkin stems and berry bushes are placed by worldgen and grown
+/// beetroot and pumpkin stems are placed by worldgen and grown
 /// in place (`sown_crop` has no seed for them, and their "seeds" are never
 /// sown), so no item places them back.
 fn no_planting_item(b: BlockId) -> bool {
     (block::SUGAR_BEET_STAGE_0..=block::BEETROOT_STAGE_3).contains(&b)
         || (block::PUMPKIN_STEM_0..=block::PUMPKIN_STEM_4).contains(&b)
-        || (block::BERRY_BUSH_0..=block::BERRY_BUSH_3).contains(&b)
 }
 
 /// Why `b` picks nothing, or `None` if it picks an item.
@@ -334,7 +321,7 @@ mod tests {
             }
         }
         assert!(picked > 280, "the table covered {picked} picking blocks");
-        assert_eq!(nothing, PICKS_NOTHING.len() + 4 + 4 + 5 + 4, "the picks-nothing set is exactly the listed blocks plus the four no-planting-item crops");
+        assert_eq!(nothing, PICKS_NOTHING.len() + 4 + 4 + 5, "the picks-nothing set is exactly the listed blocks plus the three no-planting-item crops");
     }
 
     #[test]
@@ -363,6 +350,7 @@ mod tests {
             (vec![WHEAT_STAGE_0, WHEAT_STAGE_1, WHEAT_STAGE_2, WHEAT_STAGE_3], Item::Material(MaterialId::WheatSeeds)),
             (vec![CARROT_STAGE_0, CARROT_STAGE_3], Item::Material(MaterialId::Carrot)),
             (vec![POTATO_STAGE_0, POTATO_STAGE_3], Item::Material(MaterialId::Potato)),
+            (vec![BERRY_BUSH_0, BERRY_BUSH_3], Item::Material(MaterialId::Berries)),
             (vec![CORN_STAGE_1, CORN_STAGE_3], Item::Material(MaterialId::CornSeeds)),
             (vec![COTTON_STAGE_2, COTTON_STAGE_3], Item::Material(MaterialId::CottonSeeds)),
             (vec![HEMP_STAGE_0, HEMP_STAGE_3], Item::Material(MaterialId::HempSeeds)),
@@ -470,7 +458,6 @@ mod tests {
             block::SUGAR_BEET_STAGE_3,
             block::BEETROOT_STAGE_0,
             block::PUMPKIN_STEM_4,
-            block::BERRY_BUSH_3,
         ] {
             assert_eq!(pick_item_for(b), None, "block {b}");
         }

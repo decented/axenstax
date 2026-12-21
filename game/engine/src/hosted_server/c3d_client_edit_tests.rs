@@ -225,7 +225,9 @@ impl Joined {
     /// the client predicted.
     fn place_facing(&mut self, cell: [i32; 3], slot: usize, face: [i32; 3], fwd: glam::Vec3) -> u8 {
         let new = self.inv.slot(slot).and_then(|s| crate::joiner_inventory::placeable_block(&s.item)).expect("a placeable block");
-        let stamped = crate::placement_meta::placement_meta(new, face, fwd);
+        let stamped = crate::placement_meta::placement_meta_in(
+            &self.world, &self.reg, new, cell, face, fwd, self.sp().player.pos,
+        );
         let meta = stamped.unwrap_or_else(|| self.world.meta_at(cell[0], cell[1], cell[2]));
         let change = protocol::BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: new, meta };
         let old = self.world.get_block(cell[0], cell[1], cell[2]);
@@ -481,6 +483,64 @@ fn c3d_client_shaped_placement_meta_is_the_servers() {
         j.assert_honest(what);
         assert_eq!(j.world.meta_at(cell[0], cell[1], cell[2]), predicted, "{what}: the client's world still agrees");
     }
+}
+
+#[test]
+fn each_log_axis_reaches_the_host_and_a_second_joiner() {
+    use crate::block::SPRUCE_LOG;
+    use crate::meta::LogAxis;
+
+    let mut j = joined("beam", &[(0, ItemStack::new_block(SPRUCE_LOG, 4))], true);
+    let (mut other, mut other_world) = super::c3d_door_tests::second_guest(&mut j.hs);
+    let cases = [([-1, 0, 0], LogAxis::X), ([0, 0, 1], LogAxis::Z), ([0, -1, 0], LogAxis::Y)];
+    for ([x, y, z], (face, axis)) in CELLS.into_iter().zip(cases) {
+        let predicted = j.place_facing([x, y, z], 0, face, glam::Vec3::NEG_Z);
+        assert_eq!(predicted, axis.meta());
+        j.pump();
+        j.assert_honest("log placement");
+        other.poll();
+        for change in std::mem::take(&mut other.pending_block_changes) {
+            other_world.apply_remote_block_change(&change);
+        }
+        for world in [&j.hs.server.world, &j.world, &other_world] {
+            assert_eq!((world.get_block(x, y, z), world.meta_at(x, y, z)), (SPRUCE_LOG, axis.meta()));
+        }
+    }
+}
+
+#[test]
+fn furnace_front_reaches_a_second_joiner_through_both_lit_swaps() {
+    use crate::block::{FURNACE, FURNACE_LIT};
+    use crate::item::MaterialId;
+    use crate::meta::Facing;
+
+    let mut j = joined("furnace-front", &[(0, ItemStack::new_block(FURNACE, 2))], true);
+    let (mut other, mut other_world) = super::c3d_door_tests::second_guest(&mut j.hs);
+    let [x, y, z] = CELLS[0];
+    let front = j.place_facing([x, y, z], 0, [0, 1, 0], glam::Vec3::X);
+    assert_eq!(front, Facing::West.to_bits());
+
+    let mut check = |j: &mut Joined, block| {
+        // Machines step every fourth tick. assert_honest pumps three more.
+        j.pump();
+        j.assert_honest("furnace placement and lit changes");
+        other.poll();
+        for change in std::mem::take(&mut other.pending_block_changes) {
+            other_world.apply_remote_block_change(&change);
+        }
+        for world in [&j.hs.server.world, &j.world, &other_world] {
+            assert_eq!((world.get_block(x, y, z), world.meta_at(x, y, z)), (block, front));
+        }
+    };
+    check(&mut j, FURNACE);
+    j.hs.server.world.insert_furnace((x, y, z), crate::furnace::FurnaceData {
+        input: Some(ItemStack::new_material(MaterialId::Copper, 1)),
+        fuel: Some(ItemStack::new_material(MaterialId::GreenLog, 1)),
+        ..Default::default()
+    });
+    check(&mut j, FURNACE_LIT);
+    j.hs.server.world.furnace_at_mut((x, y, z)).unwrap().input = None;
+    check(&mut j, FURNACE);
 }
 
 /// Run 11 (run-9b review LOW-3) — typed breaks whose cell keeps a block: a

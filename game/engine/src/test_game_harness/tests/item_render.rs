@@ -4,7 +4,7 @@
 //! from the front, the side and above, each also with the frame empty), a
 //! torch and a stone block held in the hand (first person mid-swing, when the
 //! hand comes into view, and third person from behind, each also empty-handed),
-//! a dropped torch, stone block and tall grass on the ground, a placed tall
+//! a dropped torch, stone block and tall grass, six dropped iron tools, a placed tall
 //! grass at noon (log only: its texture's background is transparent since
 //! the item-model follow-up), a blighted crop next to a mature wheat crop at
 //! noon and by torchlight at midnight, and a placed torch at noon and midnight
@@ -418,6 +418,36 @@ fn game_harness_item_looks() {
             changed(&drops_base, &img, rect),
             dark_changed(&drops_base, &img, rect),
         );
+    }
+
+    // Same material, six different silhouettes. Use the actual pickup path,
+    // at a spin angle where both hafted heads and blades show their faces.
+    {
+        use crate::crafting::{Tool, ToolMaterial, ToolType::*};
+        let eye = [fx + 3.5, fy + 1.7, fz + 6.5];
+        let target = [fx + 3.5, fy + 0.3, fz + 4.];
+        let base = shot(&mut hg, &out, "drops-tools-base", eye, target);
+        let kinds = [Pickaxe, Axe, Shovel, Sword, Hoe, Scythe];
+        let point = |i: usize| glam::Vec3::new(fx + 2. + i as f32 * 0.6, fy, fz + 4.);
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let stack = ItemStack::new_tool(Tool::new(kind, ToolMaterial::Iron));
+            // Both horizontal scatter rolls in spawn_item are 50 (no drift).
+            crate::entity::spawn_item(&mut hg.state.ecs, point(i), stack, 50 | (50 << 8));
+        }
+        hg.ticks(30);
+        let now = hg.state.falling_tick_counter;
+        hg.state.falling_tick_counter = (now..now + 150)
+            .min_by_key(|&tick| (((tick as f32 * 0.045).rem_euclid(std::f32::consts::TAU) - 0.88).abs() * 1000.) as u32)
+            .unwrap();
+        hg.tickless_frames(1);
+        let img = snap(&mut hg, &out, "drops-tools", eye);
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let p = point(i);
+            let rect = screen_rect(&hg, [p.x - 0.22, fy, p.z - 0.2], [p.x + 0.22, fy + 0.6, p.z + 0.2]);
+            let visible = changed(&base, &img, rect);
+            eprintln!("ITEMDIAG drop-{kind:?} rect={rect:?} changed={visible}");
+            assert!(visible > 25, "dropped {kind:?} is visible ({visible} pixels)");
+        }
     }
 
     // ── A placed tall grass at noon (log only) ──────────────────────────────

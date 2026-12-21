@@ -719,9 +719,10 @@ If the tool is the wrong type for the block (e.g., pickaxe vs dirt), `tool_speed
 
 **Logs keep their tree type (as built, 2026-11-15; supersedes the species-neutral GreenLog drop of Wave 29 and Spec 28b).** The tester broke birch and oak and got the same olive "Green Log" from both, a placed "birch" came out oak, and oak took far longer to break than birch. Cause: every species' log mined to the one material `GreenLog`, which always placed as an oak log and crafted oak planks, and only `OAK_LOG` had a hardness entry. Now:
 - *Drops.* Breaking a log of any species, natural or placed, by any path (hand, tool, tree felling, explosions, a joiner's break the server judges) drops that species' log **block**, one per block (`BlockRegistry::mine_drop`: a log is a self-drop; a tapped rubber log drops the plain rubber log). Nothing drops `GreenLog` any more, a Drying Rack broken with logs on it spills oak log blocks (the rack is species-neutral), and there is no save or wire change: the `GreenLog`, `SeasonedLog` and `KilnDriedLog` materials stay, so a legacy `GreenLog` stack still places as oak, crafts oak planks, hangs on the rack and burns.
+- *Placing logs.* Click the top or underside to stand the trunk upright. Click an east or west face to lay an east–west beam, or a north or south face to lay a north–south beam. The clicked face sets the axis for all seven species, including tapped rubber. Changing the view leaves it fixed. A Plan keeps that axis, a quarter turn swaps the two horizontal directions and a guided build checks the axis. Picking up the log returns its usual species and the next placement chooses its axis afresh.
 - *A log block is fresh (green) wood.* `block::is_any_log_block` is the one predicate. The Drying Rack takes any species' log block or a legacy `GreenLog` and seasons it into the species-neutral `SeasonedLog` (`drying_rack::species_of_green_item`; the joiner block-use rule and its pay path use the same check). The campfire and furnace share `campfire::fuel_value`. A log block gives the same 600 machine steps as a `GreenLog`, half the fuel of a `SeasonedLog` and a quarter of a `KilnDriedLog` (§3.10). Fresh wood also makes the campfire smoke. Recipes that take "any log" (the campfire, the 1x1 plank recipe, `crafting::is_logish_slot`) accept every species log block and the three materials; a species log block crafts its own species' planks (`block::species_for_log`, `planks_block_for`; rubber included). **The matcher's one wood rule (`crafting::match_recipe`).** The grid is matched exactly first, so a tree-specific recipe wins (birch planks make a birch fence post; a birch log makes its own planks). If nothing matches, it is matched again with every species' planks read as `OAK_PLANKS` and every species' log block as `OAK_LOG` (`materials_normalised`, which since pt1124 also applies the stone rule below), mixed species included, and that result is returned, unless it is species-dependent (any species' planks or log, a fence post, or a wooden slab, stairs, door, trapdoor or fence gate: `crafting::species_dependent_output`), in which case the grid makes nothing: those come from an exact match alone, so a mixed row of birch, spruce and birch planks is still rejected rather than read as oak slabs. So wherever the tree doesn't matter (wooden tools, a crafting table, sticks, a chest, a door...) any planks and any log work, and a birch-plank pickaxe is a wooden pickaxe; the three log materials keep their own rules (`is_logish_slot`). The recipe book's "can I craft this" (`crafting_catalogue::can_craft`) and Fill from bag share one test (`crafting::affordable_grid`), so all three agree. **"Fill from bag" substitutes the wood species** (`crafting::affordable_grid`): the exact card grid is tried first; if the bag can't pay for it, every `OAK_PLANKS` cell becomes one species' planks (or, last, planks taken species by species from a mixed bag) and every `OAK_LOG` cell that species' log block or one of the three log materials, in `ALL_WOOD_SPECIES` order (oak first), and the first grid the bag affords whose `match_recipe` output equals the card's output (item and count) is laid. So a bag of birch planks fills the Crafting Table card and a bag of birch logs or legacy Green Logs fills the Campfire card, while a species-specific card (Oak Fence Post) never quietly makes another species' item. It is deterministic from the example and the bag alone, so a joiner's client and the server's window choose the same grid (no wire change).
 - *One hardness.* Every log block (any species, the tapped rubber log) breaks in oak's owner-tuned 4.5 s by hand and gets the same axe speed-up (`crafting::block_hardness` and `best_tool_for` over `is_any_log_block`). The "Wood (log) 2.0" row below is the original design number; 4.5 s is what is built. Every species' planks break like oak planks (2.0 s, axe) and every species' leaves like oak leaves (0.2 s), over `is_any_planks` / `is_any_leaves` (before 2026-11-15 they fell to the 1.0 s default).
-- *Icons.* The three log materials are no longer a flat colour swatch: the hotbar, off-hand box, inventory, crafting grid and cursor draw the oak log's icon with a per-stage tint (`item::log_material_icon`). The dropped or held 3D cube already used the oak log's bark and takes no tint. (pt1124) The same one painter (`item_icon::paint_item_icon`, Spec 03 §5.10) now draws tools as their held shape, armour as a per-slot silhouette in the material's colour, a Plan as a blueprint scroll, every other material as its own texture layer, and shaped blocks (slabs, stairs, doors, trapdoors, gates, walls, fence posts) as their shape: no slot shows a flat colour square and a letter any more.
+- *Icons.* The three log materials are no longer a flat colour swatch: the hotbar, off-hand box, inventory, crafting grid and cursor draw the oak log's icon with a per-stage tint (`item::log_material_icon`). The held and dropped log materials use their 32-texel artwork (Spec 03 §7.5a). (pt1124) The same one painter (`item_icon::paint_item_icon`, Spec 03 §5.10) now draws tools as their held shape, armour as a per-slot silhouette in the material's colour, a Plan as a blueprint scroll, every other material as its own texture layer, and shaped blocks (slabs, stairs, doors, trapdoors, gates, walls, fence posts) as their shape: no slot shows a flat colour square and a letter any more.
 - *Pick block.* A carried birch log answers for a birch log (the exact item); the log materials remain alternates for an oak log, for legacy stacks.
 
 **Cobbled Deepslate and the one stone rule (pt1124, 2026-11-25).** Mining pure deepslate, or any of its three
@@ -768,7 +769,7 @@ placed bit at Y 384 used to conjure a phantom section 24 that the save omitted a
 
 **Harvest rules**: Certain blocks require a minimum tool tier to drop items. Mining stone without a pickaxe breaks the block but drops nothing. Mining iron ore without at least a stone pickaxe drops nothing. These rules are defined in the block registry and are plugin-extensible.
 
-**Drops — one set of rules, two places they run (as built, C1 2026-10-07).** What a survival break yields lives in one module, `break_drops` (`break_yield`), read from the world *before* the block leaves it: a harvested crop's drops and replacement (`growth::crop_break`); **lava, water, fire, smoke and air yield nothing to every breaker** (`break_drops::yields_drops`, FU2 2026-10-07: the survival raycast can target and dig lava and fire, and single-player used to get a placeable LAVA block from it while a joiner got nothing); otherwise, when `crafting::can_harvest` allows the held tool, the mine drop (`BlockRegistry::mine_drop_with_seed`) plus any bonus stack (`bonus_mine_drop`); and a Satori alongside when §3.8's conditions pass, never from a player-placed block. Chance rolls are seeded by tick and cell (`drop_seed`). Single-player and a host's own players run it in the client's break arm and take the yield straight into the breaker's inventory (`take_yield`; **what doesn't fit spills as ground items at the breaker's feet** (`spill_at_feet`, FU2 2026-10-07), the rule a joiner's overflowing grant has — the pickup pass takes it back when space frees up, so nothing is lost; a crop harvest that overflows also says "Inventory full — harvest dropped at your feet", because players repeat-harvest; a Satori that finds no slot spills too and is still counted as found). **A joiner's break is the server's to yield:** the joined client still breaks the block in its own world, tells the server it mined it (and with which tool) and takes nothing itself; the server runs the same `break_yield` on its world and Proof-of-Play secret and grants the stacks by `InventoryGrant` (Spec 04 §4.2e). The joiner gets each drop exactly once; a stack that doesn't fit comes back as a real ground item at its feet (the grant rule: since C3a-fix-1 the client reports the unfit part, `ItemAction::GrantUnfit`, and the server spawns it where everyone sees it — never a ground item only the joiner sees). Face attachments recovered on a break are the server's to spill since C3c-3b (below, §2.9 "Joiners"): the joined client grants itself none; tool wear stays client-side. (A drying rack's logs, an item frame's item and a composter's contents broken by a joiner spill from the server's block as ground items since C3b-2.)
+**Drops — one set of rules, two places they run (as built, C1 2026-10-07).** What a survival break yields lives in one module, `break_drops` (`break_yield`), read from the world *before* the block leaves it: a harvested crop's drops and replacement (`growth::crop_break`); **lava, water, fire, smoke and air yield nothing to every breaker** (`break_drops::yields_drops`, since 0.11.0 a Survival ray may still target lava, but the mining gate refuses both fluids before a strike, leaving collection to an empty bucket); otherwise, when `crafting::can_harvest` allows the held tool, the mine drop (`BlockRegistry::mine_drop_with_seed`) plus any bonus stack (`bonus_mine_drop`); and a Satori alongside when §3.8's conditions pass, never from a player-placed block. Chance rolls are seeded by tick and cell (`drop_seed`). Single-player and a host's own players run it in the client's break arm and take the yield straight into the breaker's inventory (`take_yield`; **what doesn't fit spills as ground items at the breaker's feet** (`spill_at_feet`, FU2 2026-10-07), the rule a joiner's overflowing grant has — the pickup pass takes it back when space frees up, so nothing is lost; a crop harvest that overflows also says "Inventory full — harvest dropped at your feet", because players repeat-harvest; a Satori that finds no slot spills too and is still counted as found). **A joiner's break is the server's to yield:** the joined client still breaks the block in its own world, tells the server it mined it (and with which tool) and takes nothing itself; the server runs the same `break_yield` on its world and Proof-of-Play secret and grants the stacks by `InventoryGrant` (Spec 04 §4.2e). The joiner gets each drop exactly once; a stack that doesn't fit comes back as a real ground item at its feet (the grant rule: since C3a-fix-1 the client reports the unfit part, `ItemAction::GrantUnfit`, and the server spawns it where everyone sees it — never a ground item only the joiner sees). Face attachments recovered on a break are the server's to spill since C3c-3b (below, §2.9 "Joiners"): the joined client grants itself none; tool wear stays client-side. (A drying rack's logs, an item frame's item and a composter's contents broken by a joiner spill from the server's block as ground items since C3b-2.)
 
 ### 2.2 Break Animation
 
@@ -962,7 +963,7 @@ On success, confirm the Plan is in the bag. The next local autosave is still to 
 
 Since Tier 3 S6a the licence is not shown or chosen anywhere: the capture dialog has no picker, the first-time licence screen is gone, and a new capture always carries the default licence (§16.13).
 
-**Block state (2026-12-11).** A capture keeps each block's state with its id (a stair's facing and upside-down bit, a slab's half, a door's facing, hinge and open bit, a bed's way, a torch's or ladder's wall: `plan_meta::kept`; Spec 02 §8 "Block state in a Plan"), and leaves out a door's top half and a bed's head when their first cell is captured too. Every path honours it: the four turns turn each state with its cell (`plan_meta::rotate`; a door's hinge is chosen again so it swings to the turned wall); the stamp writes each cell's state and writes a door's top half or a bed's head with its first cell, at no extra cost (one door item, one door); the ghost and the guide draw each block in its own shape, turned (`plan_meta::ghost_boxes`); a guided build marks the right block standing the wrong way as wrong (`plan_meta::guide_matches`: the facing and the stair, trapdoor or door half a hand chooses, never a door's hinge or an open bit); the keep, `.axeplan` files and packets 81 and 86 carry it (protocol 119). A Plan with no state (every Plan made before) builds as before, except that a stamp now writes state 0 under every block it places rather than leaving a stale byte, and its guide matches by block alone (a hand-placed stair completes it). The placement check judges a bed's head and a door's top with the Plan's cells (clear, nobody in them, in the builder's Plot); an automated build settles a cell only when it stands as designed, so a stair a hand turned the wrong way is put right; and a Plan whose state its block cannot stand in (a facing code past the six faces, a door facing Up) is not sound (Spec 02 §8, "Fixes").
+**Block state (2026-12-11).** A capture keeps each block's state with its id (a log's axis, a stair's facing and upside-down bit, a slab's half, a door's facing, hinge and open bit, a bed's way, a torch's or ladder's wall: `plan_meta::kept`; Spec 02 §8 "Block state in a Plan"), and leaves out a door's top half and a bed's head when their first cell is captured too. Every path honours it: the four turns turn each state with its cell (`plan_meta::rotate`; a door's hinge is chosen again so it swings to the turned wall); the stamp writes each cell's state and writes a door's top half or a bed's head with its first cell, at no extra cost (one door item, one door); the ghost and the guide draw each block in its own shape, turned (`plan_meta::ghost_boxes`); a guided build marks the right block standing the wrong way as wrong (`plan_meta::guide_matches`: the facing and the stair, trapdoor or door half a hand chooses, never a door's hinge or an open bit); the keep, `.axeplan` files and packets 81 and 86 carry it (protocol 119). A Plan with no state (every Plan made before) builds as before, except that a stamp now writes state 0 under every block it places rather than leaving a stale byte, and its guide matches by block alone (a hand-placed stair completes it). The placement check judges a bed's head and a door's top with the Plan's cells (clear, nobody in them, in the builder's Plot); an automated build settles a cell only when it stands as designed, so a stair a hand turned the wrong way is put right; and a Plan whose state its block cannot stand in (a facing code past the six faces, a door facing Up) is not sound (Spec 02 §8, "Fixes").
 - **Creative mode** → `DevelopState::Developed` immediately (blue; usable now).
 - **Survival mode** → `DevelopState::Latent { exposure_ticks: 0 }` (pale; requires
   sun-develop, see below).
@@ -1375,7 +1376,7 @@ The full armour set provides **20 total armour points** with **12 toughness** �
 
 > **Status (2026-05-18):** Tier 1 DELIVERED on main, foundation `docs/foundations/2026-05-14-farming-system.md` Phases 2-9. Tier 2 (animal-drawn plough + breeding + fences) is sketched in the foundation doc and needs its own spec post-T1 playtest.
 
-Tier 1 farming is the Minecraft-baseline loop: till → plant → grow → harvest → bake bread → eat. Three crop families to start (wheat, carrot, potato — the canonical Minecraft trio); growth is time-based with a water-adjacency boost; harvest clears the plant cell above tilled soil so the player can immediately replant.
+Tier 1 farming starts with wheat, carrots and potatoes. Till the soil, plant, grow and harvest, then bake bread or eat the produce. Harvest clears the plant cell above the tilled soil for immediate replanting.
 
 **Blocks (ids 30, 31..=42):**
 
@@ -1400,7 +1401,11 @@ Tier 1 farming is the Minecraft-baseline loop: till → plant → grow → harve
 
 **Plant action:** right-click tilled-soil top face with wheat seeds / carrot / potato → stage-0 crop in the air block above. Consumes 1 seed. Requires the air block above to be empty.
 
-**Growth tick:** every 200 ticks (10s @ 20 TPS) a crop advances one stage. Sprout → mature ≈ 30 s. Water within 4 blocks horizontally (or one block below) halves the interval to 100 ticks. Mature crops (`*_STAGE_3`) never advance further. The growth tick is a pure free function (`growth::advance_crops`) returning a `Vec<BlockChange>` so the multiplayer broadcast path picks it up identically to falling-block changes.
+**Natural crop growth (0.11.0).** Planting to harvest takes **15–25 minutes at 20 ticks per second**, centred on 20 minutes, while the plant is loaded and has enough light. This covers wheat, carrot, potato, corn, papyrus, cotton, hemp, cornflower, field poppy and buttercup. Each planting chooses its own duration from the cell and active world tick. The number of other plants has no effect on its timing. Rain and nearby water still register as “Watered” on the hoe. Dry and watered plants follow the same timetable. Bonemeal and fertiliser retain their explicit stage advances.
+
+The authority scans the farm every 100 ticks. Each cell falls into one of four phases, so it gets one check every 400 ticks (20 seconds). The duration is 46, 50, 54, 58, 63, 67, 71 or 75 checks. The first check can be immediate or up to 20 seconds away. Even at those extremes the range is 45–75 full intervals. Each of the first two stages takes one third of the checks rounded down. The final stage takes the remainder. A dark or unloaded plant misses checks without catching up. Saplings retain their separate 200-tick scan.
+
+For a growing crop the saved `crop_clocks` byte (Spec 02, field 72) holds the duration band in the upper three bits and the number of checks completed in the stage plus one in the lower five. The authority restores these into `World::crop_clocks` separately from visible metadata. Only changes of stage or block travel in `BlockChange`, so growth between stages leaves a visitor’s pending interaction valid. Old crops without a clock start from their current stage. Maturity, blight or removal ends the clock. Planting again, including papyrus regrowth, rolls a fresh one.
 
 **Growth cadence after a reload (bug found and fixed, Tier 2 S4/S8 review).** Growth, saplings and blight run in the machine phase, which fires on every fourth beat of a beat counter (`falling_tick_counter`, the same counter that paces falling blocks and fluids), and the growth cadence reads the world clock (`tick_counter`) for multiples of 100 and 200. A new world starts both at 0; a loaded world restored the clock but restarted the beat counter at 0. A clock restored at a tick that is not a multiple of 4 (three saves in four) then never put a multiple of 100 on a machine beat, and crops, saplings and blight never advanced until the next load. The cadence is now robust to the phase: wherever a saved clock is restored (the client's `restore_saved_clock`, the server's) the beat counter is set to `sim_clock::beat_counter_for(tick_counter)`, `tick_counter % 4`, so the two stay in lockstep for the whole session (both advance once per tick). Growth stays deterministic. Tests: `test_integration/growth_after_reload.rs` (a dedicated server saved at ticks 90,000 to 90,005 and restarted) and the headless-game test `game_harness_a_crop_grows_after_a_reload_at_a_tick_off_the_machine_beat` (standalone and lending, run with `--ignored`).
 
@@ -1416,7 +1421,7 @@ Mature crops leave air above the existing tilled soil, ready for replanting at t
 
 **No Bitcoin economy hook:** Tier 1 farming does not interact with Proof-of-Play. You don't "mine" dirt with a hoe in a way that should yield Bitcoin. Tier 2's plough-on-tilled-soil is a future open question.
 
-**Papyrus Reed — Spec 23 (wild plant; not a tilled-soil crop).** Foundation A of Build Schematics. 4-stage water-adjacent plant (`PAPYRUS_STAGE_0..3` = ids 52..=55). Placed by right-clicking `dirt`, `grass`, or `sand` with a `PapyrusReed` material in hand, provided `block::WATER` is within 1 block (4-orthogonal neighbours + cell-below). Same 200-tick-per-stage growth as the field crops, with the water-adjacency fast-fire kicking in by default (papyrus is water-adjacent at placement). Harvest is **sugarcane-style**: mining a mature stage drops 1-2 reeds and replaces with `PAPYRUS_STAGE_0` (the root keeps growing — distinct from field crops, which leave air above their original soil and require replanting). Recipe: `3 reeds horizontal → 3 Papyrus Sheets` (first paper material; Plan Tile in Spec 24 consumes it via the new `crafting::is_paperish_slot` predicate). See foundation `docs/foundations/2026-05-19-papyrus-reed.md`.
+**Papyrus Reed — Spec 23 (wild plant; not a tilled-soil crop).** Foundation A of Build Schematics. 4-stage water-adjacent plant (`PAPYRUS_STAGE_0..3` = ids 52..=55). Placed by right-clicking `dirt`, `grass`, or `sand` with a `PapyrusReed` material in hand, provided `block::WATER` is within 1 block (4-orthogonal neighbours + cell-below). Water is required at placement. The reed follows the same 15–25 minute growth window as the field crops. Harvest is **sugarcane-style**: mining a mature stage drops 1-2 reeds and replaces with `PAPYRUS_STAGE_0` (the root keeps growing — distinct from field crops, which leave air above their original soil and require replanting). Recipe: `3 reeds horizontal → 3 Papyrus Sheets` (first paper material; Plan Tile in Spec 24 consumes it via the new `crafting::is_paperish_slot` predicate). See foundation `docs/foundations/2026-05-19-papyrus-reed.md`.
 
 ### 3.10 Campfire
 
@@ -1490,7 +1495,9 @@ Three independent additions to the campfire:
 
 **Smoke signal pillar.** Burning leaves (any species) grants 60 machine steps (12 s) of smoke per leaf added. While the campfire is lit AND smoke_ticks > 0, a 6-block-tall pillar of `CAMPFIRE_SMOKE` (id 45) is rendered above the campfire — a non-solid, transparent, grey block visible from a long way off. Use case: a "I'm here!" signal for friends. The pillar is managed entirely by the campfire tick; on `campfire::cleanup_campfire` (called when the campfire block is broken or destroyed), the pillar is cleared.
 
-**Corn — new crop.** Single-block-tall stereotypical crop matching the Wheat/Carrot/Potato pattern. 4 growth stages (`CORN_STAGE_0..3` = ids 46..=49). Planted from `CornSeeds` on tilled soil; mature drops 1 `Corn` + 1-3 `CornSeeds` (wheat-style separate-seed pattern so the player can sustain a plot without grinding for seeds). Same 200-tick-per-stage timer + water-adjacency boost as the other Tier 1 crops.
+**Berry bushes (0.11.0).** Sow one Berries item on the top face of tilled soil. Planting takes precedence over eating even when hungry. The normal crop clock advances three stages. A ripe harvest gives two or three berries and leaves stage two to regrow. Breaking an immature bush clears the stem. Pick Block selects berries at every stage. Harvesting retains the rooted bush’s ownership. Only bushes on tilled soil enter the hoe reading and blight calculations. The ten existing Places census entries remain unchanged.
+
+**Corn — new crop.** One rooted cell. Ripe corn reaches 1.8 blocks when there is clear air above. Aiming at the upper leaves targets the same plant. 4 growth stages (`CORN_STAGE_0..3` = ids 46..=49). Planted from `CornSeeds` on tilled soil; mature drops 2–3 `Corn` + 1-3 `CornSeeds` (wheat-style separate-seed pattern so the player can sustain a plot without grinding for seeds). Corn uses the same per-plant clock as the other Tier 1 crops (§3.9).
 
 **Bakeable vegetables at the campfire.** `Potato → BakedPotato`, `Carrot → BakedCarrot`, `Corn → BakedCorn` (display "Corn on the Cob"). Each slot needs the same 200 machine steps as meat (§3.10). Food values: Raw Corn 2.0, Baked Potato 5.0, Baked Carrot 4.0, Baked Corn 5.0. Closes the loop between Wave 26 farming (raw harvests) and Wave 27 cooking (campfire as the workstation).
 
@@ -1501,7 +1508,7 @@ Three independent additions to the campfire:
 | Item | Source | Use |
 |---|---|---|
 | **Corn Seeds** (material) | Drops from mature corn (1-3 per harvest) | Plant on tilled soil → corn |
-| **Corn** (material) | Drops from mature corn (1 per harvest) | Eat (2.0 HP) or bake at campfire |
+| **Corn** (material) | Drops from mature corn (2–3 per harvest) | Eat (2.0 HP) or bake at campfire |
 | **Baked Potato** (material) | Potato in campfire cook slot | Eat (5.0 HP) |
 | **Baked Carrot** (material) | Carrot in campfire cook slot | Eat (4.0 HP) |
 | **Corn on the Cob** (BakedCorn material) | Corn in campfire cook slot | Eat (5.0 HP) |
@@ -1643,7 +1650,7 @@ item carries:
 | Sugar Beet | 4 | tilled-soil plant from `SugarBeetSeeds` | 1–2 sugar beet + 1–2 seeds |
 | Beetroot | 4 | tilled-soil plant from `BeetrootSeeds` | 1–2 beetroot + 1–2 seeds (UK English: distinct cultivar from Sugar Beet) |
 | Pumpkin | 4 | tilled-soil plant, vine-grows adjacent block | 1 pumpkin (block) on stem maturity |
-| Berries | bush | shrub variant, hand-harvest | 1–3 berries on right-click |
+| Berries | bush | shrub variant, hand-harvest | 2–3 berries at maturity, then regrowth |
 
 **Animal products**:
 
@@ -1667,8 +1674,10 @@ item carries:
   obsidian via the lava sim. The fill/empty *rules* live as pure, unit-tested
   functions in `bucket::{fill_result, empty_result}` (mirroring the
   `papyrus`/`rubber` interaction pattern); the world/inventory orchestration is
-  in the block-interaction handler. Single-player/client path only for now (the
-  server path is the same tracked dual-sim debt as other interactions).
+  in the block-interaction handler. A Mirror joiner's bucket fill goes through
+  the server's use checks. Survival mining cannot clear either liquid, even
+  when the aim ray stops on lava or an empty bucket highlights a source.
+  Creative retains its instant break where the ray hits a liquid.
   **The empty bucket aims with its own ray (FU4b, 2026-10-07; FU3 verify M3).**
   The ordinary aim ray (`raycast::cast_ray`: mining, placing, combat) passes
   through water, so before this fix a bucket could never target the pond it
@@ -2669,7 +2678,17 @@ flow down first.
 
 - Spread rate: 5 Hz (every 4 game ticks)
 - Budget: 64 blocks per tick to prevent frame spikes
-- Removing a source block retracts dependent water via BFS (and clears depth meta)
+- Since 0.11.0, removing a source queues checks of that cell, its four
+  horizontal neighbours and the cell below. The former search stopped after
+  seven steps including vertical drops, leaving water at the foot of a fall.
+  Each change now queues the same checks downstream, up to 64 neighbourhoods
+  and 64 changed cells per fluid tick. Water above feeds a fall. On the flat,
+  a flow takes the level one beyond its best remaining feed. A later pour
+  can strengthen an existing flow. Past level seven it drains and clears its meta. A pool
+  below cannot feed a waterfall upwards. Sources stay put, and unsupported
+  spread entries woken by bucket collection do not immediately refill the
+  hole. Collecting between two sources wakes the remaining sources on
+  both local and hosted worlds. See `water::retraction_tests` and `test_integration::use_edits`.
 - World-gen water (oceans, caves) registered as sources on chunk load; a load
   registers only cells whose meta reads as a source, never a flow (below, and
   Spec 02 §7.5 "What is a source", 2026-11-09)
@@ -2678,7 +2697,15 @@ flow down first.
 **Falling blocks (`falling_blocks.rs`).** Every 4 ticks, each sand or gravel block
 within 16 blocks of a player (a square, the full height) that has air or water
 under it moves down one cell. The order is by player, then x, z and y upwards,
-and each block moves once a pass.
+and each block moves once a pass. From 0.11.0 the renderer interpolates a
+moving block from the vacated source to its actual destination over these four
+ticks. Only the moving cube is rendered until the destination mesh is
+restored, while collision, interactions, water and persistence follow the
+existing authoritative cell updates. A joiner animates an adjacent matching
+source/destination pair when both arrive consecutively and match its prior
+cells. A coalesced, interrupted or unrecognisable update shows the new terrain
+immediately. Reduce motion and large falls beyond the bounded moving-cube
+budget use immediate terrain updates.
 
 - **Cost (fixed 2026-12-13).** The pass used to read every cell of the 33 x 33
   square, from the bottom to the top of the column, again for each player. Ten
@@ -2905,7 +2932,7 @@ saved meta field so existing Workshop saves are fixed without a migration.
 The rolls moved out of the middle of the client tick into `weather.rs` as pure
 functions (`advance`, `strike_roll`), which is what makes the exclusion
 testable. Guarding at the **source** is what makes it complete: every
-downstream consumer — 3D rain particles, the 2D rain overlay, crop watering,
+downstream consumer — 3D rain particles, the 2D rain overlay, the hoe’s watering indicator,
 fire dousing, the sky flash — reads `weather_rain_until` / `weather_storm_until`
 / `lightning_flash`, so zeroing those three covers all of them with no
 consumer-side special cases. `advance` returns `CLEAR` rather than merely
@@ -3008,7 +3035,7 @@ the block itself. Full design + implementation notes:
 
 ### 7.4 Crop Growth and Farming
 
-> **Supersession (2026-05-18).** This section was an early Minecraft-clone draft (moisture levels 0-7, 8 growth stages, random-tick model, monoculture penalty, ~24-minute growth, bone-meal force-grow). **None of that shipped.** Tier 1 farming intentionally diverges to a simpler, deterministic model — see §3.9 above for the actual shipped design (4 stages, 200-tick interval, water-adjacency 2× multiplier, no light gate, deterministic per-position growth math, harvest resets to tilled soil). The Minecraft-style moisture / random-tick / monoculture model below is **future / aspirational** and may or may not appear in a later tier; treat it as a reference catalogue of "things Minecraft does that AxeNStax does not (yet)".
+> **Superseded.** See §3.9 for the four-stage growth model, per-plant timing, light gate, watering indicator and harvest behaviour. The crossed-out draft below is historical.
 
 ~~**Farmland**: Created by using a hoe on dirt or grass. Farmland is a block with a moisture level (0-7). Farmland within **4 blocks** (horizontally, including diagonals) of a water source block has maximum moisture (7). Dry farmland (moisture 0) reverts to dirt after a random interval.~~
 
@@ -3334,7 +3361,7 @@ Middle mouse button, native and web; keyboard + mouse only (no gamepad or touch 
 - **Target**: the block `PlayerSlot::target_block` holds, the same ray break and place use (`effective_reach`: `REACH_DISTANCE` 5.0 plus any Reach Claw bonus). Fluids are never a ray target.
 - **Gating**: only with the cursor captured, so not while chat, the inventory or crafting screen, the Explorer, a container or any other panel is open (they free the cursor); not when dead; not during a Director shot, the scenario end card, a ghost (plan) preview or a frozen pack window.
 - **Item** (`pick_block::pick_item_for(block) -> Option<Item>`): the block's item form, built from the engine's existing mappings and not a parallel table. A crop stage gives the item that sows it (`use_edits::sown_crop` inverted: wheat seeds, carrot, potato, corn/cotton/hemp/flower seeds; papyrus gives the reed); a mature wild flower gives the flower block; a sapling or economy block gives the material that places as it (`item::material_as_placeable_block` inverted); lit and animated variants give the idle block (campfire to unlit campfire, lit furnace/cable/lamp/steam generator, turning wheel/wind turbine, deepslate variants, tapped rubber log), matching the normalisations `BlockRegistry::mine_drop` already makes; ore, log, leaves and stone give the block itself (not the raw drop). Doors, beds and torches are one block id each (half or facing is placement metadata), so the block is the item.
-- **Picks nothing** (`pick_block::PICKS_NOTHING`, each with its reason): air, water, lava, fire, campfire smoke, the brigand hideout banner, the transient piston head, latent and cyanotype prints (they place from a per-instance Plan), and the worldgen-only crops that have no planting item (sugar beet, beetroot, pumpkin stems, berry bushes). A table test pins both directions over every registered block.
+- **Picks nothing** (`pick_block::PICKS_NOTHING`, each with its reason): air, water, lava, fire, campfire smoke, the brigand hideout banner, the transient piston head, latent and cyanotype prints (they place from a per-instance Plan), and the worldgen-only crops that have no planting item (sugar beet, beetroot and pumpkin stems). A table test pins both directions over every registered block.
 - **Survival and Adventure**: only if the item is already carried (an item that places as the same block counts, so a legacy green log answers for an oak log; a birch log answers for a birch log). In the hotbar: select that slot (the selected slot first, then the lowest). In the bag: swap it with the selected hotbar slot, the old hotbar item going where the picked one came from. Not carried: nothing happens.
 - **Creative**: item already in the hotbar: select it. Otherwise a full stack goes into the selected slot if it is empty; else the selection moves to the first empty hotbar slot and the stack goes there; with a full hotbar the stack replaces the selected slot's item.
 - **Spectator**: nothing.
@@ -4760,6 +4787,27 @@ States:
 4. **Flee** (passive mobs, when damaged).
 5. **Wander/Idle** (default).
 
+**Animal water movement and food lures (0.11.0).** Fish, Squid, Glow Squid
+and Sharks swim in three dimensions while in water. Their drift selects wet
+destinations and they dive until covered, with no automatic surface flotation.
+Sharks swim after underwater prey when hunting and drift between hunts.
+Terrestrial animals avoid entering water by choice, including when a species'
+own AI overrides the generic wander. Animals knocked or led into water still
+float and seek dry land, and players can use a Lead or steer a ridden mount.
+Crabs retain their tidal shore habitat. A living player holding Wheat in the
+selected hand attracts Sheep and Cows within six blocks; Potato attracts Pigs.
+Each animal approaches the nearest matching holder, stops short and turns to
+face them. Water, pen boundaries and lack of footing still prevent a step.
+Putting the food away or moving out of range ends the lure, and a struck
+animal still flees. Showing food takes no item; feeding and breeding retain
+their own interaction rules. The same mob phases apply to standalone, hosted
+and dedicated worlds using the players' current main-hand item.
+
+**Rabbit hops (0.11.0).** The species dispatcher gives a wandering or fleeing
+rabbit its upward impulse only while it is grounded. Fleeing continues to steer
+away horizontally at panic speed during each hop. Gravity completes each hop
+before the next launch, including when a player keeps following the rabbit.
+
 **Species-specific hit reaction — Bear and Hyena (wired 2026-07-07).** Hitting a Bear
 or Hyena (melee or arrow) now provokes it: it enters an `Aggro` state keyed to the
 attacking player and beelines that player for the aggro duration, rather than the
@@ -4826,6 +4874,29 @@ Pathfinding uses **A\* on the voxel grid** with modifications for the 3D block w
 | Water (fish) | Any | In water, 2+ deep | Ocean, river | Water source blocks |
 
 **Spawn cycle**: Every 400 ticks (20 seconds), the server performs a spawn cycle for each loaded chunk within player range. It selects random positions, checks spawn conditions, and spawns mobs up to the cap.
+
+**Sheep (0.11.0).** Natural sheep are scattered only on exposed Grass blocks. The
+column scatter checks the actual topmost non-air block at the sheep's position,
+including generated terrain, a reopened world and a returned streamed column.
+A leaf canopy, trunk, tall grass, dirt, snow, sand or a built roof above the
+ground prevents that sheep spawn. The check is made after the deterministic
+species pick, so a rejected sheep roll does not produce another species instead.
+Explicit commands, authored Trial mobs and breeding use their existing paths.
+
+**Habitat checks (0.11.0).** Across the thirteen biome tables, all 24 wild
+animal types use live terrain. Land animals start on grass, dirt, sand,
+gravel, stone, sandstone, limestone or snow, subject to species rules.
+Bees and parrots can also start over leaves. Crabs require exposed sand or a sandy bed under up to three water blocks
+within three blocks of sea level. Fish, squid, glow squid and sharks require
+at least two blocks of actual water and space for their whole body in it.
+Rivers exclude sharks. The entire collision box must be clear on land.
+Each member of a hyena or nostrich family needs its own spot within one step
+of the leader, inside the same biome and streamed column.
+
+**Night wildlife (0.11.0).** Bears and hyenas use the physical ground and
+body-clearance rules of the wildlife scatter. Each hyena in a night pack
+stands on its own valid ground, within one terrain step of the pack's origin,
+and must be in darkness and outside a quiet Place at its own spawn cell.
 
 > **As built (Phase B1 review, 2026-10-06).** The night spawner
 > (`spawning::tick_mob_spawning`) caps hostiles at 80 world-wide and counts only
@@ -6901,3 +6972,16 @@ The [shore walk](../testing/millrace-walk.md#torn-sail) follows both routes. `mi
 The [sailmaker’s beds check](../testing/millrace-walk.md#the-sailmakers-beds) in `millrace/tests/sail_beds.rs` compares pulling the sick stem with leaving it across a restart on the ordinary growth clock. It checks the walk, containment, region ecology, replanting, ripening and a paid repair that persists.
 
 The optional [Millrace Return exercise](../test-sheets/2026-12-12-millrace-return.md) in `millrace/tests/town.rs` stages a later visit with the designer absent. It accelerates earlier progress, Life, time and stock solely in the test fixture. The last unit comes from the mill. The ordinary recount, standing, placement, save and break rules decide the result. A shared copy uses the standard export scrub.
+
+### 0.11.0 · Harvesting scythes
+
+Place two matching planks or two iron ingots horizontally, then put one stick under either end. Both directions work in the small crafting grid. Mixed plank species do not match. A straight vertical recipe still makes a sword. A hoe still takes two sticks.
+
+Survival harvesting uses the existing held break input. A ripe crop takes 20 simulation ticks by hand, 12 with a wooden scythe and 6 with an iron one. The scythe confers no speed bonus on immature plants or other blocks. It uses ordinary tier durability and fist damage. Crop yield, replacement, inventory handling and work value follow the same rules as hand harvest.
+
+
+### 0.11.0 pickup and sound preferences
+
+Dropped items collide with terrain and exert no push on players. Pickups fill inventory slots in the usual order. A matching off-hand stack takes any remaining units up to its limit. An empty hand stays empty. Local, guest and server window calculations use the same overflow rule, including partial returns. Local harvests and compost collection also top up matching stacks before spilling any excess at the player’s feet.
+
+The Rain slider scales open rain and roof patter within ambience without changing wheel, thunder or captions. Jump take-off and empty-handed air punches are silent. Landing, splashing and actual impacts retain their surface cues.

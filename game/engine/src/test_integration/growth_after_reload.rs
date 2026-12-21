@@ -7,8 +7,8 @@ use crate::block;
 use crate::hosted_server::{HostedServer, RemoteTransport};
 use crate::save::WorldsRootGuard;
 
-/// Ticks in a dry crop's growth stage; the run below covers two of them.
-const RUN: u32 = 2 * crate::growth::CROP_GROWTH_TICKS_PER_STAGE as u32 + 8;
+/// A full round of plant phases, with a small margin for an off-beat save.
+const RUN: u32 = 4 * crate::growth::FARM_SCAN_TICKS as u32 + 8;
 
 fn start(name: &str) -> HostedServer {
     let mut hs = HostedServer::start(0, name.to_string(), 42, 0, RemoteTransport::WebSocket { port: 0 })
@@ -27,18 +27,23 @@ fn plant(hs: &mut HostedServer) -> (i32, i32, i32) {
 }
 
 /// Save a dedicated server at `saved_tick`, restart it on the same folder,
-/// plant a crop and run: how many stages did the crop advance?
+/// and check the last growth interval still completes after restoring the clock.
 fn stages_grown_after_reload(tag: &str, saved_tick: u64) -> i32 {
     let _g = WorldsRootGuard::new(&format!("growth-reload-{tag}"));
     let name = format!("growth-reload-{tag}");
     let mut hs = start(&name);
     hs.server.tick_counter = saved_tick;
+    let cell = plant(&mut hs);
+    crate::growth::prime_last_check(&mut hs.server.world, cell);
+    let planted = hs.server.world.crop_clocks[&cell];
     hs.server.try_save().unwrap();
     drop(hs);
 
     let mut hs = start(&name);
     assert_eq!(hs.server.tick_counter, saved_tick, "the clock is restored");
-    let cell = plant(&mut hs);
+    assert_eq!(hs.server.world.crop_clocks.get(&cell), Some(&planted));
+    assert_eq!(hs.server.world.meta_at(cell.0, cell.1, cell.2), 0);
+    hs.server.world.set_sky_light_at(cell.0, cell.1, cell.2, 15);
     for _ in 0..RUN {
         hs.tick();
     }

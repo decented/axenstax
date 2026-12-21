@@ -58,13 +58,13 @@ fn plant(w: &mut World, seat: usize, c: Cell, b: BlockId, tick: u64) -> bool {
     judged.is_some_and(|j| garden::commit_planting_local(w, &j, c, b, tick, || None))
 }
 
-/// Ripen each crop at `cells` by the real growth pass (three dry base-cadence passes from `from`).
+/// Ripen each crop at `cells` by the real growth pass (up to 25 minutes from `from`).
 pub(crate) fn ripen(w: &mut World, cells: &[Cell], from: u64) {
     for c in cells {
         w.set_sky_light_at(c.0, c.1, c.2, 15);
     }
-    for k in 0..3 {
-        crate::growth::advance_crops(w, from + k * 200, false, cells.iter().copied());
+    for k in 1..=300 {
+        crate::growth::advance_crops(w, from + k * crate::growth::FARM_SCAN_TICKS, cells.iter().copied());
     }
     for c in cells {
         assert!(crate::growth::next_stage(w.get_block(c.0, c.1, c.2)).is_none(), "{c:?} ripe");
@@ -297,7 +297,10 @@ fn a_growing_stage_keeps_its_planting_and_a_harvest_drops_it() {
     plant(&mut w, 0, a, block::WHEAT_STAGE_0, T0);
     plant(&mut w, 0, b, block::WHEAT_STAGE_0, T0);
     w.set_sky_light_at(a.0, a.1, a.2, 15);
-    crate::growth::advance_crops(&mut w, T0, false, [a]);
+    crate::growth::prime_last_check(&mut w, a);
+    for k in 1..=4 {
+        crate::growth::advance_crops(&mut w, T0 + k * crate::growth::FARM_SCAN_TICKS, [a]);
+    }
     assert_eq!(w.get_block(a.0, a.1, a.2), block::WHEAT_STAGE_1);
     assert_eq!(row(&w).planted.len(), 2, "a later stage of the same crop keeps the planting");
     w.set_block(b.0, b.1, b.2, block::AIR);

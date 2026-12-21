@@ -168,6 +168,19 @@ fn life(h: &TestHost, field: &mut BloomField) -> f32 {
     field.region_terms((11, -13)).unwrap().0
 }
 
+// Exercise 25 minutes of ordinary farm scans in the lit bed without
+// simulating unrelated movement, combat and nightfall for 30,000 ticks.
+fn grow_in_daylight(h: &mut TestHost) {
+    let s = &mut h.server;
+    let start = s.tick_counter;
+    for tick in start + 1..=start + 25 * 60 * 20 {
+        if growth::crops_should_advance(tick) {
+            growth::tick_growth(&mut s.world, tick, SEED, true);
+        }
+    }
+    s.tick_counter += 25 * 60 * 20;
+}
+
 fn mend_sail(h: &mut TestHost) {
     use crate::item::MaterialId::{Canvas, HempFibre, RedDye, Stick};
     let fibre = Material(HempFibre);
@@ -229,9 +242,12 @@ fn a_late_visitor_can_replant_the_grey_bed_and_mend_the_sail_after_a_restart() {
     }
     assert!(h.carrying(Material(CornflowerSeeds)) >= 2);
     stand(&mut h, beside(BLIGHT));
+    // Fifteen seconds no longer matures a planting. The original stages
+    // must survive up to the first natural spread.
     h.tick(300);
-    for at in HEMP.into_iter().chain([NEIGHBOUR]) {
-        assert_eq!(read(h.world(), at), block::HEMP_STAGE_3, "first harvest at {at:?}");
+    let initial = [block::HEMP_STAGE_0, block::HEMP_STAGE_3, block::HEMP_STAGE_2, block::HEMP_STAGE_1];
+    for (at, stage) in HEMP.into_iter().zip(initial) {
+        assert_eq!(read(h.world(), at), stage, "initial bed at {at:?}");
     }
 
     // The first natural spread on this bank lands at 45 seconds. Save
@@ -242,17 +258,17 @@ fn a_late_visitor_can_replant_the_grey_bed_and_mend_the_sail_after_a_restart() {
     can_aim(&h, beside(BLIGHT), BLIGHT);
     assert!(h.break_held(cell(BLIGHT)).drops.is_empty());
     h.tick(3);
-    assert_eq!(read(h.world(), NEIGHBOUR), block::HEMP_STAGE_3);
+    assert_eq!(read(h.world(), NEIGHBOUR), block::HEMP_STAGE_2);
     drop(h);
 
     // Reopen the same moment, this time leaving the old stem in place.
     let mut h = reopen(897);
     check_stem(h.world(), BLIGHT);
-    assert_eq!(read(h.world(), NEIGHBOUR), block::HEMP_STAGE_3);
+    assert_eq!(read(h.world(), NEIGHBOUR), block::HEMP_STAGE_2);
     h.tick(3);
     check_stem(h.world(), NEIGHBOUR);
-    for at in HEMP {
-        assert_eq!(read(h.world(), at), block::HEMP_STAGE_3);
+    for (at, stage) in HEMP.into_iter().zip(initial) {
+        assert_eq!(read(h.world(), at), stage);
     }
     let mut field = BloomField::new();
     let hurt = life(&h, &mut field);
@@ -261,6 +277,7 @@ fn a_late_visitor_can_replant_the_grey_bed_and_mend_the_sail_after_a_restart() {
         can_aim(&h, beside(at), at);
         assert!(h.break_held(cell(at)).drops.is_empty());
     }
+    grow_in_daylight(&mut h);
     for at in HEMP.into_iter().chain([POPPY]) {
         harvest(&mut h, at);
     }
@@ -277,9 +294,9 @@ fn a_late_visitor_can_replant_the_grey_bed_and_mend_the_sail_after_a_restart() {
     assert!(life(&h, &mut field) > hurt, "the living cover returns");
     h.tick(101);
     let mut h = restart(h);
-    assert_eq!(read(h.world(), BLIGHT), block::CORNFLOWER_STAGE_1);
-    assert_eq!(read(h.world(), NEIGHBOUR), block::HEMP_STAGE_1);
-    h.tick(199);
+    assert_eq!(read(h.world(), BLIGHT), block::CORNFLOWER_STAGE_0);
+    assert_eq!(read(h.world(), NEIGHBOUR), block::HEMP_STAGE_0);
+    grow_in_daylight(&mut h);
     for (at, ripe) in [(BLIGHT, block::CORNFLOWER), (NEIGHBOUR, block::HEMP_STAGE_3), (POPPY, block::FIELD_POPPY)] {
         let (x, y, z) = cell(at);
         assert_eq!(read(h.world(), at), ripe);

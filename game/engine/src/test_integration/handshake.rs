@@ -294,7 +294,7 @@ fn protocol_version_is_the_pinned_value() {
     // v119 — Plans carry block state (a version-3 PlanData appends cell_meta after its mark) and Tier 3 books.
     // v120 — Hearth and building changes.
     // v121 — the Aqueduct and the Hearth irrigation cue.
-    assert_eq!(protocol::PROTOCOL_VERSION, 121);
+    assert_eq!(protocol::PROTOCOL_VERSION, 122);
 }
 
 #[test]

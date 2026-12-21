@@ -7138,6 +7138,23 @@ impl HostedServer {
         // classified as a placement — unless (C3c-1-fix, L-1) its kind can't
         // explain the edit at all: then it is an ordinary edit.
         let joiner_use = use_tag.map(|use_tag| self.judge_joiner_use(bc, old_block, use_tag));
+        // A guest cannot mine a fluid, even with an untagged emptying edit.
+        // Keep Mirror's existing allowance for a source that flowed while a
+        // genuine bucket fill was in flight. Creative can still clear lava.
+        if remote
+            && bc.new_block == crate::block::AIR
+            && crate::fluids::mining_blocked(old_block, self.server.play_mode.is_creative())
+            && !joiner_use.as_ref().is_some_and(|u| {
+                use crate::use_edits::{UseKind, Verdict};
+                u.kind == Some(UseKind::BucketFill) && matches!(u.judged.verdict, Verdict::Legal | Verdict::Drift)
+            })
+        {
+            self.send_back_refused_edit(bc, budget);
+            if let Some(u) = joiner_use {
+                self.refuse_use(i, bc, u.tag.kind, crate::item_actions::ItemNote::None);
+            }
+            return;
+        }
         if let Some(u) = &joiner_use {
             // C3c-1-fix (M-3) — a door's top half with no door below it (its
             // bottom half was refused, or never sent) costs nothing, so it is
@@ -7352,7 +7369,8 @@ impl HostedServer {
         // `note_cleared` nor `note_author`, whoever makes it. Any other edit that changes the cell is
         // a real replacement, and an identified player's (a standing key) is noted just before it:
         // another player's seen set marks the cell kept, the guest's own takes it out.
-        let transformed = judged_use.is_some_and(|(kind, verdict)| crate::use_edits::keeps_author(kind, verdict, old_block, bc.new_block));
+        let transformed = (yielded && crate::growth::keeps_root(old_block, bc.new_block))
+            || judged_use.is_some_and(|(kind, verdict)| crate::use_edits::keeps_author(kind, verdict, old_block, bc.new_block));
         if remote && old_block != bc.new_block && !transformed
             && let Some(key) = self.joiner_standing_key(i)
         {

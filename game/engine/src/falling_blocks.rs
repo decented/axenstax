@@ -8,6 +8,8 @@
 //!
 //! Eventual crate home: `genesis_server` (server-authoritative sim).
 
+pub(crate) mod view;
+
 use glam::Vec3;
 
 use crate::block;

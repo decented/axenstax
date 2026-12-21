@@ -55,6 +55,8 @@ impl GameState {
                 p.anim_state == 1,
                 p.flags,
             );
+            // A bare hand carries no audible air swing. Real hits have their own cues.
+            let swing = swing && p.held_kind != crate::protocol::item_kind::EMPTY;
             if !step && !swing {
                 continue;
             }

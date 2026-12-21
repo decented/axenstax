@@ -1,7 +1,7 @@
 //! The meta a hand placement stamps on its block, hoisted out of the game
 //! loop's place arm (C3d run 9) so a Strict client's typed `Edit` carries it
 //! BEFORE anything is predicted, and the place arm writes the same value.
-//! Pure: the placed block, the clicked face and the camera's forward. The
+//! Pure: the placed block, clicked face, look and (for a furnace) placer position. The
 //! order is the place arm's: a shaped block's orientation, then a piston's,
 //! dispenser's or dropper's look facing, then a directional power device's
 //! axis facing (a cable or a signal input keeps what came before).
@@ -36,6 +36,17 @@ pub fn placement_meta(placed: BlockId, face: [i32; 3], fwd: glam::Vec3) -> Optio
     // never a stale byte.
     if placed == block::LADDER {
         stamped = Some(crate::support::ladder_meta(face).unwrap_or(0));
+    }
+    // A beam extends along the clicked normal. Write zero on either
+    // horizontal surface, including when replacing a previous orientation.
+    if block::is_any_log_block(placed) {
+        use crate::meta::LogAxis;
+        let axis = match face {
+            [-1 | 1, 0, 0] => LogAxis::X,
+            [0, 0, -1 | 1] => LogAxis::Z,
+            _ => LogAxis::Y,
+        };
+        return Some(axis.meta());
     }
     // F1 — shaped-block orientation (slab half / stair facing) from the
     // clicked face + camera, so it renders + collides correctly.
@@ -136,6 +147,11 @@ pub fn placement_meta(placed: BlockId, face: [i32; 3], fwd: glam::Vec3) -> Optio
         };
         stamped = Some(m);
     }
+    // A furnace opens towards the builder. Use the opposite of their look
+    // when directly above or below the centre (see placement_meta_in).
+    if matches!(placed, block::FURNACE | block::FURNACE_LIT) {
+        stamped = Some(crate::block_shape::facing_from_forward(fwd.x, fwd.z).opposite().to_bits());
+    }
     // P11 — a piston is a plain FullCube, but it must remember which way to
     // push (pitch included, so up/down pistons work); a dispenser or dropper
     // takes the same facing stamp.
@@ -163,7 +179,17 @@ pub fn placement_meta_in(
     cell: [i32; 3],
     face: [i32; 3],
     fwd: glam::Vec3,
+    placer: glam::Vec3,
 ) -> Option<u8> {
+    // A glancing click can be on a different axis from the player. Choose
+    // the nearest side from the cell centre once, before prediction.
+    if matches!(placed, block::FURNACE | block::FURNACE_LIT) {
+        let dx = placer.x - (cell[0] as f32 + 0.5);
+        let dz = placer.z - (cell[2] as f32 + 0.5);
+        if dx != 0.0 || dz != 0.0 {
+            return Some(crate::block_shape::facing_from_forward(dx, dz).to_bits());
+        }
+    }
     if placed == block::TORCH && !registry.is_solid(world.get_block(cell[0] - face[0], cell[1] - face[1], cell[2] - face[2])) {
         return Some(0);
     }
@@ -245,10 +271,10 @@ mod tests {
         let reg = block::BlockRegistry::new();
         let mut w = crate::world::World::new();
         w.set_block(0, 64, 0, block::STONE);
-        let solid = placement_meta_in(&w, &reg, block::TORCH, [0, 65, 0], [0, 1, 0], north).unwrap();
+        let solid = placement_meta_in(&w, &reg, block::TORCH, [0, 65, 0], [0, 1, 0], north, glam::Vec3::ZERO).unwrap();
         assert_eq!(crate::support::torch_support_dir(solid), Some((0, -1, 0)));
         w.set_block(0, 64, 0, block::TORCH);
-        assert_eq!(placement_meta_in(&w, &reg, block::TORCH, [0, 65, 0], [0, 1, 0], north), Some(0));
+        assert_eq!(placement_meta_in(&w, &reg, block::TORCH, [0, 65, 0], [0, 1, 0], north, glam::Vec3::ZERO), Some(0));
     }
 
     /// Playtest 12-01 (owner): a ladder fixes to the wall it was placed on,

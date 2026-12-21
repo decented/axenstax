@@ -313,7 +313,7 @@ pub const ALL_MATERIAL_IDS: &[MaterialId] = &[
 /// (ToolType, ToolMaterial) pairs that are actually valid in the engine.
 /// Pickaxe/Axe/Sword/Shovel/Hoe span all five tiers. Bow is wood-only by
 /// design (Wave 23 — per-tier bows are reserved). FlintAndSteel is
-/// single-tier Iron by recipe (Wave 27).
+/// single-tier Iron by recipe (Wave 27). Scythes have Wooden and Iron tiers.
 pub fn all_tool_combos() -> Vec<(ToolType, ToolMaterial)> {
     let tiered = [
         ToolType::Pickaxe,
@@ -337,6 +337,8 @@ pub fn all_tool_combos() -> Vec<(ToolType, ToolMaterial)> {
     }
     out.push((ToolType::Bow, ToolMaterial::Wood));
     out.push((ToolType::FlintAndSteel, ToolMaterial::Iron));
+    out.push((ToolType::Scythe, ToolMaterial::Wood));
+    out.push((ToolType::Scythe, ToolMaterial::Iron));
     // Spec 28e — single-tier utility tools. Shears uses Iron material
     // by convention (durability lives in SHEARS_DURABILITY constant);
     // Fishing Rod uses Wood (recipe is sticks + string).
@@ -807,7 +809,8 @@ mod tests {
         // 33 as of the off-hand release (slice 5): + Shield(Wood).
         // 34 as of pt1124 (0.2.43): + Spyglass(Wood).
         // 35 as of Tier 3 S8g: + GrapplingHook(Wood).
-        assert_eq!(combos.len(), 35);
+        // 37 in 0.11.0: + the Wooden and Iron Scythes.
+        assert_eq!(combos.len(), 37);
         assert!(combos.contains(&(ToolType::Pickaxe, ToolMaterial::Satori)));
         assert!(combos.contains(&(ToolType::Bow, ToolMaterial::Wood)));
         assert!(combos.contains(&(ToolType::FlintAndSteel, ToolMaterial::Iron)));
@@ -817,6 +820,11 @@ mod tests {
         assert!(combos.contains(&(ToolType::Eraser, ToolMaterial::Wood)));
         assert!(combos.contains(&(ToolType::DraftingStamp, ToolMaterial::Wood)));
         assert!(combos.contains(&(ToolType::Shield, ToolMaterial::Wood)));
+        assert!(combos.contains(&(ToolType::Scythe, ToolMaterial::Wood)));
+        assert!(combos.contains(&(ToolType::Scythe, ToolMaterial::Iron)));
+        for material in [ToolMaterial::Stone, ToolMaterial::Diamond, ToolMaterial::Satori] {
+            assert!(!combos.contains(&(ToolType::Scythe, material)));
+        }
         // Single-tier tools should not appear in other tiers.
         assert!(!combos.contains(&(ToolType::Bow, ToolMaterial::Iron)));
         assert!(!combos.contains(&(ToolType::FlintAndSteel, ToolMaterial::Diamond)));
@@ -896,12 +904,12 @@ mod tests {
         let registry = BlockRegistry::new();
         let entries = enumerate_all_items(&registry);
         // "iron" inside Tools category should match every iron tool tier:
-        // Iron Pickaxe/Axe/Sword/Shovel/Hoe (5) + the 4 iron armour
-        // pieces (Helmet/Chestplate/Leggings/Boots) = 9 entries.
+        // Iron Pickaxe/Axe/Sword/Shovel/Hoe/Scythe (6) + the 4 iron armour
+        // pieces (Helmet/Chestplate/Leggings/Boots) = 10 entries.
         // FlintAndSteel renders as "Flint and Steel" (no "iron" in the
         // display label), so it doesn't match here — by design.
         let hits = filter_entries(&entries, "iron", Some(ExplorerCategory::Tools));
-        assert_eq!(hits.len(), 9);
+        assert_eq!(hits.len(), 10);
         assert!(hits.iter().all(|e| e.label.starts_with("Iron ")));
     }
 

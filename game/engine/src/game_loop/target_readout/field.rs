@@ -20,6 +20,7 @@ fn name(kind: CropKind) -> &'static str {
         CropKind::Cornflower => "Cornflower",
         CropKind::FieldPoppy => "Field poppy",
         CropKind::Buttercup => "Buttercup",
+        CropKind::Berry => "Berry bush",
     }
 }
 
@@ -39,7 +40,7 @@ pub(super) fn reading(
         match growth::conditions(world, cell, rain) {
             Conditions::TooDark => "Needs more light",
             Conditions::Watered => "Watered",
-            Conditions::Ordinary => "Water nearby helps",
+            Conditions::Ordinary => "Growing",
         }
     } else {
         "Young crop"
@@ -62,39 +63,35 @@ mod tests {
     }
 
     #[test]
+    fn the_hoe_reads_planted_berries_but_ignores_wild_bushes() {
+        let mut w = bed(block::BERRY_BUSH_3);
+        assert_eq!(reading(&w, PLANT, None).as_deref(), Some("Berry bush · Ready to harvest"));
+        let (x, y, z) = PLANT;
+        w.set_block(x, y - 1, z, block::GRASS);
+        assert_eq!(reading(&w, PLANT, None), None);
+    }
+
+    #[test]
     fn the_hoe_agrees_with_the_next_tick_at_the_edge_of_a_water_channel() {
         let (x, y, z) = PLANT;
         let mut w = bed(block::WHEAT_STAGE_0);
-        let fast = growth::CROP_GROWTH_TICKS_PER_STAGE / growth::WATER_GROWTH_DIVISOR;
         w.set_block_light_at(x, y, z, 8);
-        assert_eq!(
-            reading(&w, PLANT, Some(true)).unwrap(),
-            "Wheat · Needs more light"
-        );
-        assert!(growth::advance_crops(&mut w, fast, true, [PLANT]).is_empty());
+        assert_eq!(reading(&w, PLANT, Some(true)).unwrap(), "Wheat · Needs more light");
+        let clock = w.crop_clocks[&PLANT];
+        for pass in 1..=4 {
+            assert!(growth::advance_crops(&mut w, pass * growth::FARM_SCAN_TICKS, [PLANT]).is_empty());
+        }
+        assert_eq!(w.crop_clocks[&PLANT], clock);
         w.set_block_light_at(x, y, z, 9);
-        assert_eq!(
-            reading(&w, PLANT, Some(false)).unwrap(),
-            "Wheat · Water nearby helps"
-        );
-        assert!(growth::advance_crops(&mut w, fast, false, [PLANT]).is_empty());
+        assert_eq!(reading(&w, PLANT, Some(false)).unwrap(), "Wheat · Growing");
         assert_eq!(reading(&w, PLANT, Some(true)).unwrap(), "Wheat · Watered");
-        assert_eq!(growth::advance_crops(&mut w, fast, true, [PLANT]).len(), 1);
-        // Cross the boundary between loaded columns. A channel below the
-        // crop works all the way to the last cell of the irrigation radius.
+        // Across a column boundary, a channel one below is still recognised.
         w.set_block(x + growth::WATER_SEARCH_RADIUS, y - 1, z, block::WATER);
-        w.set_block_light_at(x, y, z, 9);
         assert_eq!(reading(&w, PLANT, Some(false)).unwrap(), "Wheat · Watered");
         assert_eq!(reading(&w, PLANT, None).unwrap(), "Wheat · Young crop");
-        assert_eq!(
-            growth::advance_crops(&mut w, fast * 3, false, [PLANT]).len(),
-            1
-        );
-        w.set_block_light_at(x, y, z, 9);
-        assert_eq!(
-            growth::advance_crops(&mut w, fast * 5, false, [PLANT]).len(),
-            1
-        );
+        for pass in 5..=304 {
+            growth::advance_crops(&mut w, pass * growth::FARM_SCAN_TICKS, [PLANT]);
+        }
         for rain in [None, Some(false), Some(true)] {
             assert_eq!(
                 reading(&w, PLANT, rain).unwrap(),

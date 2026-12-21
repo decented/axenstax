@@ -51,7 +51,6 @@ impl GameServer {
     pub(crate) fn tick_block_machines(&mut self) {
         debug_assert!(self.simulates_block_machines && !self.lent);
         let rules = crate::sim_machines::MachineRules {
-            raining: self.tick_counter < self.weather.rain_until,
             seed: self.biome_gen.seed,
             can_detonate: crate::explosion::detonation_permitted(self.explosives_enabled, self.play_mode.can_edit_world()),
             mode: self.play_mode,

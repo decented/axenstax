@@ -45,7 +45,6 @@ impl Motion {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Contact {
-    Jump,
     Rung,
     Reel,
     Release,
@@ -131,9 +130,7 @@ impl SeatSounds {
             self.stride = 0.0;
             self.last_ground = None;
         } else if !p.in_water && !p.on_ground {
-            if from.ground && input.jump_held && p.velocity.y > 0.3 {
-                self.pending = Some(Contact::Jump);
-            }
+            // Jumping is quiet. The landing still uses the surface underfoot.
             self.stride = 0.0;
         } else if !p.in_water && !from.wet && !from.ground && from.vy < -0.14 {
             self.pending = Some(Contact::Landing((0.68 - from.vy * 0.45).min(1.0)));
@@ -277,10 +274,6 @@ impl GameState {
                 Some(Contact::TakeOff) => self.seat_cue(
                     i,
                     Cue::new("swing", Sound::Footstep, "Lift off").scaled(0.31, 0.67),
-                ),
-                Some(Contact::Jump) => self.seat_cue(
-                    i,
-                    Cue::new("jump", Sound::Footstep, "Jump").scaled(0.48, 1.0),
                 ),
                 Some(Contact::Splash(gain)) => self.seat_cue(i, Cue::SPLASH.scaled(gain, 1.0)),
                 Some(Contact::Landing(gain)) => self.play_contact(i, gain, true, true),
@@ -437,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn jumping_landing_and_entering_water_take_the_place_of_a_step() {
+    fn jumping_is_silent_but_landing_and_entering_water_replace_a_step() {
         let mut state = SeatSounds::default();
         let mut player = Player::new(Vec3::ZERO);
         player.on_ground = true;
@@ -449,7 +442,7 @@ mod tests {
         player.on_ground = false;
         player.velocity.y = 0.42;
         state.moved(before, &player, &input);
-        assert_eq!(state.pending.take(), Some(Contact::Jump));
+        assert_eq!(state.pending.take(), None);
         player.velocity.y = -0.4;
         let before = Motion::before(&player);
         player.on_ground = true;

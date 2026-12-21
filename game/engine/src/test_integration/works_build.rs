@@ -153,7 +153,7 @@ pub(super) fn machine_step(w: &mut World, ecs: &mut hecs::World, tick: u64) {
     let mut batch = crate::sim_machines::MachineBatch::reserve(true).unwrap();
     crate::sim_machines::step(
         &mut ctx,
-        crate::sim_machines::MachineRules { raining: false, seed: 42, can_detonate: false, mode: crate::play_mode::PlayMode::Survival },
+        crate::sim_machines::MachineRules { seed: 42, can_detonate: false, mode: crate::play_mode::PlayMode::Survival },
         &crate::sim_machines::LocalMachineState::default(),
         &mut batch,
         &mut Vec::new(),

@@ -1,5 +1,13 @@
 //! Carried items have their own nearest-sampled 32-texel tiles and hand-space meshes.
-use std::{cell::RefCell, collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
+
+mod details;
+mod implements;
+mod relief;
+pub(crate) use details::book as book_cover;
+pub(crate) use implements::scythe_icon;
+use implements::working_tool;
+pub(crate) use relief::food_mesh;
 
 use glam::{Mat3, Vec3};
 use image::RgbaImage;
@@ -14,13 +22,13 @@ use crate::{
     viewmodel::HandSide,
 };
 
-const FLAG: u32 = 1 << 20;
+pub(crate) const FLAG: u32 = 1 << 20;
 const TILE: u32 = 32;
 const COLUMNS: u32 = 32;
 const WIDTH: u32 = TILE * COLUMNS;
 const SURFACES: u32 = 15;
-const BLOCK_START: u32 = inventory_art::SURFACE_START + SURFACES;
-const SURFACE: u32 = FLAG | inventory_art::SURFACE_START;
+const BLOCK_START: u32 = relief::AFTER_COOKING;
+pub(crate) const SURFACE: u32 = FLAG | inventory_art::SURFACE_START;
 pub(crate) const LINE_SURFACE: u32 = SURFACE + 6;
 /// Surface indices by name, in the order of `SURFACES` in `game/textures/icons-src/handheld.py` (the baked
 /// held atlas): pinned by `the_named_surfaces_match_the_baked_palette`.
@@ -36,8 +44,23 @@ fn artwork() -> &'static RgbaImage {
             .into_rgba8();
         // Icons redrawn since the last full bake (`generate.py --patch`).
         crate::inventory_art::patch_held(&mut page, COLUMNS);
-        page
+        let mut sheet = RgbaImage::new(
+            WIDTH,
+            page.height().max(BLOCK_START.div_ceil(COLUMNS) * TILE),
+        );
+        image::imageops::replace(&mut sheet, &page, 0, 0);
+        relief::cooking_cells(&mut sheet);
+        sheet
     })
+}
+
+/// Sample the same materials for new HUD models as the player holds.
+pub(crate) fn surface_colour(layer: u32) -> [u8; 3] {
+    let i = layer & 0xffff;
+    let [r, g, b, _] = artwork()
+        .get_pixel(i % COLUMNS * TILE + 12, i / COLUMNS * TILE + 12)
+        .0;
+    [r, g, b]
 }
 
 /// At hand distance a block face gets a bevel between differing texels and a small grain.
@@ -59,7 +82,14 @@ fn block_face(layer: &[u8]) -> RgbaImage {
             let dy = if y.is_multiple_of(2) { -1 } else { 1 };
             let ax = pixel(sx.saturating_add_signed(dx).min(side - 1), sy);
             let ay = pixel(sx, sy.saturating_add_signed(dy).min(side - 1));
-            let grain = ((x * 19 + y * 31 + x * y * 7) % 9) as i16 - 4;
+            let rim = if x == 0 || y == 0 {
+                10
+            } else if x == TILE - 1 || y == TILE - 1 {
+                -12
+            } else {
+                0
+            };
+            let grain = ((x * 19 + y * 31 + x * y * 7) % 9) as i16 - 4 + rim;
             for c in 0..3 {
                 let base = i16::from(layer[i + c]);
                 let neighbour = |j: usize| {
@@ -122,56 +152,6 @@ pub(crate) fn texture_view(
     tex.create_view(&Default::default())
 }
 
-thread_local! {
-    static CUTOUTS: RefCell<HashMap<(u32, usize), Vec<Vertex>>> = RefCell::new(HashMap::new());
-}
-
-fn cutout(tile: u32, width: f32, bites: usize) -> Vec<Vertex> {
-    CUTOUTS.with_borrow_mut(|meshes| {
-        meshes
-            .entry((tile, bites))
-            .or_insert_with(|| {
-                let mut texels = Vec::new();
-                let mut mask = [0u32; 32];
-                for y in 0..TILE {
-                    for x in 0..TILE {
-                        if artwork().get_pixel(tile % COLUMNS * TILE + x, tile / COLUMNS * TILE + y)
-                            [3]
-                            >= 128
-                        {
-                            mask[y as usize] |= 1u32 << x;
-                            texels.push((x as i32, y as i32));
-                        }
-                    }
-                }
-                let total = texels.len();
-                for (i, &aim) in [9, 23, 16].iter().take(bites).enumerate() {
-                    let Some(&(cx, cy)) =
-                        texels.iter().min_by_key(|(x, y)| (x - aim).pow(2) + y * y)
-                    else {
-                        break;
-                    };
-                    texels
-                        .sort_unstable_by_key(|&(x, y)| ((x - cx).pow(2) + (y - cy).pow(2), y, x));
-                    let count = (total * [28, 27, 25][i] / 100).max(1).min(texels.len());
-                    for (x, y) in texels.drain(..count) {
-                        mask[y as usize] &= !(1u32 << x);
-                    }
-                }
-                let opaque = |x: i32, y: i32| {
-                    (0..32).contains(&x)
-                        && (0..32).contains(&y)
-                        && mask[y as usize] & (1u32 << x) != 0
-                };
-                item_model::triangles_of(
-                    FLAG | tile,
-                    &item_model::outline_quads(32, opaque, width, 0.105, bites == 0),
-                )
-            })
-            .clone()
-    })
-}
-
 fn surface_for(v: &Vertex, held: HeldItem) -> u32 {
     use crate::block::*;
     use crate::entity_model::*;
@@ -198,6 +178,7 @@ fn surface_for(v: &Vertex, held: HeldItem) -> u32 {
         TEX_ITEM_SATORI => 4,
         TEX_ITEM_LEATHER => 5,
         TEX_ITEM_STRING => LINE_SURFACE - SURFACE,
+        TEX_ITEM_ROPE => 9,
         TEX_CABLE_COPPER | TEX_COPPER_CHEST_SIDE | TEX_COPPER_CHEST_TOP => 7,
         TEX_ITEM_WOOL => 10,
         TEX_ITEM_RED_DYE => 14,
@@ -225,19 +206,43 @@ fn shield() -> Vec<Vertex> {
     let mut part = |centre: [f32; 3], size: [f32; 3], layer| {
         item_model::push_cuboid(&mut mesh, centre.into(), size.into(), layer, layer, layer);
     };
-    for y in [-0.2325, -0.0775, 0.0775, 0.2325] {
-        part([0., y, 0.], [0.46, 0.151, 0.06], SHIELD_PLANK);
+    // Taper the board down to the point shown on the inventory shield.
+    for (y, half) in [
+        (-0.27, 0.065),
+        (-0.20, 0.13),
+        (-0.13, 0.18),
+        (-0.06, 0.21),
+        (0.01, 0.23),
+        (0.08, 0.23),
+        (0.15, 0.23),
+        (0.22, 0.23),
+        (0.29, 0.17),
+    ] {
+        part([0., y, 0.], [2. * half, 0.069, 0.06], SHIELD_PLANK);
+        for sign in [-1., 1.] {
+            part(
+                [sign * (half + 0.012), y, 0.],
+                [0.042, 0.071, 0.08],
+                SURFACE + 2,
+            );
+        }
     }
+    part([0., 0.313, 0.], [0.38, 0.034, 0.084], SURFACE + 2);
+    part([0., -0.305, 0.], [0.15, 0.04, 0.081], SURFACE + 2);
     for sign in [-1., 1.] {
-        part([0., sign * 0.31, 0.], [0.52, 0.04, 0.08], SURFACE + 2);
-        part([sign * 0.25, 0., 0.], [0.04, 0.58, 0.08], SURFACE + 2);
+        part([sign * 0.11, 0.04, 0.], [0.03, 0.454, 0.067], SURFACE + 13);
+        for y in [-0.153, 0.224] {
+            part([sign * 0.11, y, 0.], [0.032, 0.032, 0.084], SURFACE + 7);
+        }
         part(
             [sign * 0.085, -0.16, -0.065],
             [0.035, 0.055, 0.08],
             SURFACE + 7,
         );
     }
+    part([0., 0., 0.043], [0.166, 0.166, 0.032], SURFACE + 8);
     part([0., 0., 0.052], [0.14, 0.14, 0.06], SURFACE + 2);
+    part([0., 0., 0.084], [0.08, 0.08, 0.024], SURFACE + 7);
     part([0., -0.16, -0.10], [0.20, 0.05, 0.035], SURFACE + 5);
     mesh
 }
@@ -292,116 +297,6 @@ fn bevel(
             triangle([aa, rb, bb], outward);
         }
     }
-}
-
-fn working_tool(kind: ToolType, tier: u16, side: HandSide) -> Vec<Vertex> {
-    let mut mesh = Vec::new();
-    let grip = if kind == ToolType::Sword {
-        [-0.26, -0.10]
-    } else {
-        [-0.28, 0.27]
-    };
-    let mut timber = |x, y, w, h, surf| {
-        item_model::push_cuboid(
-            &mut mesh,
-            Vec3::new(x, y, 0.),
-            Vec3::new(w, h, w),
-            SURFACE + surf,
-            SURFACE + surf,
-            SURFACE + surf,
-        )
-    };
-    timber(
-        0.,
-        (grip[0] + grip[1]) * 0.5,
-        0.052,
-        grip[1] - grip[0],
-        0u32,
-    );
-    for y in [-0.17, -0.14, -0.11] {
-        timber(0., y, 0.059, 0.018, 5);
-    }
-    let profile: &[[f32; 2]] = match kind {
-        ToolType::Axe => &[
-            [-0.06, 0.29],
-            [0.08, 0.29],
-            [0.18, 0.335],
-            [0.23, 0.30],
-            [0.25, 0.22],
-            [0.245, 0.15],
-            [0.20, 0.065],
-            [0.135, 0.13],
-            [0.095, 0.185],
-            [-0.06, 0.18],
-        ],
-        ToolType::Pickaxe => &[
-            [-0.19, 0.16],
-            [-0.18, 0.206],
-            [-0.12, 0.255],
-            [-0.065, 0.295],
-            [0.09, 0.285],
-            [0.21, 0.22],
-            [0.278, 0.099],
-            [0.15, 0.195],
-            [0., 0.23],
-            [-0.12, 0.198],
-        ],
-        ToolType::Hoe => &[
-            [-0.04, 0.29],
-            [0.185, 0.28],
-            [0.235, 0.245],
-            [0.22, 0.11],
-            [0.177, 0.08],
-            [0.158, 0.215],
-            [-0.04, 0.23],
-        ],
-        ToolType::Shovel => &[
-            [-0.03, 0.095],
-            [-0.088, 0.16],
-            [-0.094, 0.265],
-            [-0.055, 0.315],
-            [0., 0.345],
-            [0.065, 0.305],
-            [0.096, 0.25],
-            [0.08, 0.15],
-            [0.025, 0.095],
-        ],
-        ToolType::Sword => &[
-            [-0.038, -0.09],
-            [-0.052, 0.15],
-            [-0.033, 0.275],
-            [0., 0.35],
-            [0.037, 0.245],
-            [0.045, 0.035],
-            [0.031, -0.09],
-        ],
-        _ => unreachable!(),
-    };
-    if kind == ToolType::Sword {
-        item_model::push_cuboid(
-            &mut mesh,
-            Vec3::new(0., -0.095, 0.),
-            Vec3::new(0.22, 0.035, 0.065),
-            SURFACE + 7,
-            SURFACE + 7,
-            SURFACE + 7,
-        );
-    }
-    bevel(&mut mesh, profile, 0.038, u32::from(tier.min(4)), side);
-    // Both local camera and avatar face -Z. The bit leads the swing, with enough
-    // cant left to see the cheek of the axe and the bevel along its edge.
-    let yaw: f32 = match kind {
-        ToolType::Pickaxe => 72.0,
-        ToolType::Shovel => 23.0,
-        _ => 67.0,
-    };
-    let rotation =
-        Mat3::from_rotation_x(-0.16) * Mat3::from_rotation_y(side.sign() * yaw.to_radians());
-    for v in &mut mesh {
-        v.position = (rotation * Vec3::from(v.position)).to_array();
-        v.normal = (rotation * Vec3::from(v.normal)).to_array();
-    }
-    mesh
 }
 
 /// Pocket-size models of the Works. Their silhouette carries the job of each station.
@@ -560,7 +455,39 @@ fn shaped_block(
     vertices
 }
 
+type EquipmentModel = ((HeldItem, HandSide), Vec<Vertex>);
+thread_local! {
+    static EQUIPMENT: std::cell::RefCell<std::collections::VecDeque<EquipmentModel>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+/// Hand-space triangles. The two cameras transform their own copies.
+/// Only equipment is independent of the block registry and the bite count.
+/// The separate relief cache stores the other icons in unit-tile space.
 pub(crate) fn mesh(
+    held: HeldItem,
+    registry: &BlockRegistry,
+    side: HandSide,
+    bites: usize,
+) -> Vec<Vertex> {
+    if held.tool.is_none() && held.armour.is_none() {
+        return build_mesh(held, registry, side, bites);
+    }
+    EQUIPMENT.with_borrow_mut(|cache| {
+        let key = (held, side);
+        if let Some((_, model)) = cache.iter().find(|(k, _)| *k == key) {
+            return model.clone();
+        }
+        let model = build_mesh(held, registry, side, 0);
+        if cache.len() == 16 {
+            cache.pop_front();
+        }
+        cache.push_back((key, model.clone()));
+        model
+    })
+}
+
+fn build_mesh(
     held: HeldItem,
     registry: &BlockRegistry,
     side: HandSide,
@@ -576,6 +503,7 @@ pub(crate) fn mesh(
             | ToolType::Pickaxe
             | ToolType::Sword
             | ToolType::Shovel
+            | ToolType::Scythe
             | ToolType::Hoe),
         ),
     ) = (held.item, held.tool)
@@ -583,30 +511,21 @@ pub(crate) fn mesh(
         return working_tool(kind, tier, side);
     }
     if let ItemRef::Block(id) = held.item
-        && let Some(model) = station(id)
+        && let Some(model) = station(id).or_else(|| details::furnishing(id, registry))
     {
         return model;
     }
-    let sprite = if held.plan {
-        Some((0x40000 + u32::from(held.plan_stage), 0.40))
-    } else {
-        match held.item {
-            ItemRef::Material(id) => {
-                Some((0x10000 + u32::from(id), item_model::HELD_MATERIAL_WIDTH))
-            }
-            ItemRef::Block(id)
-                if matches!(
-                    item_model::block_look(id, registry),
-                    ItemLook::Sprite { .. }
-                ) =>
-            {
-                Some((u32::from(id), item_model::HELD_SPRITE_WIDTH))
-            }
-            _ => None,
-        }
-    };
-    if let Some((tile, width)) = sprite.and_then(|(k, w)| inventory_art::tile(k).map(|t| (t, w))) {
-        return cutout(tile, width, bites.min(crate::eating::BITES));
+    if let Some(signed) = held.book_signed {
+        return details::book(signed);
+    }
+    if held.item == ItemRef::Material(crate::item::MaterialId::Book as u16) {
+        return details::book(false);
+    }
+    if held.item == ItemRef::Block(crate::block::TORCH) {
+        return details::torch();
+    }
+    if let Some(vertices) = relief::held(held, registry, side, bites) {
+        return vertices;
     }
     let mut vertices = if let ItemRef::Block(id) = held.item
         && crate::block_shape::is_shaped(id)
@@ -619,6 +538,7 @@ pub(crate) fn mesh(
     };
     if held.tool.is_some() || held.armour.is_some() {
         skin_parts(&mut vertices, held);
+        details::fittings(&mut vertices, held, side);
         if held.tool == Some(ToolType::Bow) {
             // The stave faces the target and its string is behind the wrapped handle.
             let grip = Vec3::new(0.06 * side.sign(), 0., 0.);
@@ -637,177 +557,4 @@ pub(crate) fn mesh(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn all_inventory_entries_have_a_textured_hand_mesh() {
-        let registry = BlockRegistry::new();
-        let end = BLOCK_START + crate::texture_gen::texture_count();
-        for entry in crate::inventory_explorer::enumerate_all_items(&registry) {
-            let held = HeldItem::of(&entry.item);
-            let vertices = mesh(held, &registry, HandSide::Right, 0);
-            assert!(!vertices.is_empty(), "no hand mesh for {}", entry.label);
-            assert!(
-                vertices.iter().all(|v| v.tex_layer & FLAG != 0
-                    && (v.tex_layer & 0xffff) < end
-                    && v.uv.iter().all(|f| f.is_finite())
-                    && Vec3::from(v.position).is_finite()),
-                "invalid hand surface on {}",
-                entry.label
-            );
-        }
-    }
-
-    #[test]
-    fn striking_heads_lead_the_handle_in_either_hand() {
-        for side in [HandSide::Right, HandSide::Left] {
-            for kind in [ToolType::Axe, ToolType::Pickaxe, ToolType::Hoe] {
-                let tool = working_tool(kind, 2, side);
-                let head = tool.iter().filter(|v| v.tex_layer == SURFACE + 2);
-                let tip = head
-                    .clone()
-                    .map(|v| Vec3::from(v.position))
-                    .min_by(|a, b| a.z.total_cmp(&b.z))
-                    .unwrap();
-                assert!(
-                    tip.z < -0.23 && tip.x.abs() < 0.14,
-                    "{side:?} {kind:?}: cutting end at {tip:?}"
-                );
-                if kind == ToolType::Pickaxe {
-                    let back = head.map(|v| v.position[2]).fold(f32::MIN, f32::max);
-                    assert!(
-                        -tip.z > back + 0.07,
-                        "{side:?}: pick and heel project equally far"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn bow_string_sits_behind_the_gripped_stave_in_both_hands() {
-        let reg = BlockRegistry::new();
-        let item = crate::item::Item::Tool(crate::crafting::Tool::new(
-            ToolType::Bow,
-            crate::crafting::ToolMaterial::Wood,
-        ));
-        for side in [HandSide::Left, HandSide::Right] {
-            let bow = mesh(HeldItem::of(&item), &reg, side, 0);
-            let string: Vec<_> = bow.iter().filter(|v| v.tex_layer == LINE_SURFACE).collect();
-            let wrap: Vec<_> = bow.iter().filter(|v| v.tex_layer == SURFACE + 5).collect();
-            assert!(!wrap.is_empty() && !string.is_empty());
-            let centre =
-                wrap.iter().map(|v| Vec3::from(v.position)).sum::<Vec3>() / wrap.len() as f32;
-            assert!(centre.length() < 0.001, "{side:?}: handle at {centre:?}");
-            assert!(
-                string
-                    .iter()
-                    .all(|v| v.position[2] > 0.07 && v.position[0].abs() < 0.04)
-            );
-        }
-    }
-
-    #[test]
-    fn held_fittings_are_centred_and_present_their_working_face() {
-        use crate::block::{BUTTON, GLASS_PANE, ITEM_FRAME, PRESSURE_PLATE};
-        let reg = BlockRegistry::new();
-        for id in [BUTTON, GLASS_PANE, ITEM_FRAME, PRESSURE_PLATE] {
-            for side in [HandSide::Left, HandSide::Right] {
-                let mesh = shaped_block(id, &reg, side);
-                let (lo, hi) = mesh.iter().fold((Vec3::ONE, -Vec3::ONE), |(lo, hi), v| {
-                    let p = Vec3::from(v.position);
-                    (lo.min(p), hi.max(p))
-                });
-                assert!(
-                    (hi + lo).length() < 0.002,
-                    "{id}: held at its mounting offset"
-                );
-                if id != BUTTON {
-                    assert!(
-                        hi.x - lo.x > 0.20 && hi.y - lo.y > 0.15,
-                        "{id}: edge-on in the palm"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_shield_handle_faces_the_holder_and_the_boss_faces_out() {
-        let reg = BlockRegistry::new();
-        let item = crate::item::Item::Tool(crate::crafting::Tool::new(
-            ToolType::Shield,
-            crate::crafting::ToolMaterial::Wood,
-        ));
-        let held = HeldItem::of(&item);
-        let depth = |v: &[Vertex], layer| {
-            let mut n = 0;
-            let z: f32 = v
-                .iter()
-                .filter(|v| v.tex_layer == layer)
-                .map(|v| {
-                    n += 1;
-                    v.position[2]
-                })
-                .sum();
-            assert!(n > 0);
-            z / n as f32
-        };
-        let local = shield();
-        assert!(depth(&local, SURFACE + 5) < depth(&local, SHIELD_PLANK) - 0.08);
-        assert!(
-            local
-                .iter()
-                .any(|v| v.tex_layer == SURFACE + 2 && v.position[2] > 0.075)
-        );
-        for side in [HandSide::Left, HandSide::Right] {
-            let (_, first) = crate::viewmodel::build_viewmodel_vertices(
-                side,
-                held,
-                0.,
-                0.,
-                0,
-                &reg,
-                crate::skin_uv::ArmModel::Classic,
-                16. / 9.,
-            );
-            assert!(depth(&first, SURFACE + 5) > depth(&first, SHIELD_PLANK) + 0.08);
-        }
-    }
-
-    /// The named surfaces are the baked palette's: the index of each name in `handheld.py`'s `SURFACES`.
-    #[test]
-    fn the_named_surfaces_match_the_baked_palette() {
-        let src = include_str!("../../textures/icons-src/handheld.py");
-        let list = src.split("SURFACES = [").nth(1).and_then(|r| r.split(']').next()).expect("the palette list");
-        let names: Vec<&str> = list.lines().filter_map(|l| l.trim().strip_prefix("(\"")?.split('"').next()).collect();
-        assert_eq!(names.len() as u32, SURFACES, "{names:?}");
-        assert_eq!(names[IRON as usize], "iron");
-        assert_eq!(names[GLASS as usize], "glass");
-    }
-
-    /// The held Gas Works (S8a diff review, minor): above its Bloomery station the dome reads as glass held by
-    /// iron bands: only those two surfaces above it (no wax and no brass), and both present.
-    #[test]
-    fn the_held_gas_works_dome_is_glass_in_iron_bands() {
-        let model = station(crate::block::GAS_WORKS).expect("a station model");
-        // The station's top slab ends at y = 0.137; everything above it is the dome and its bands.
-        let dome: Vec<_> = model.iter().filter(|v| v.position[1] > 0.14).collect();
-        assert!(!dome.is_empty());
-        assert!(dome.iter().all(|v| v.tex_layer == SURFACE + GLASS || v.tex_layer == SURFACE + IRON), "only glass and iron above the station");
-        let glass = dome.iter().filter(|v| v.tex_layer == SURFACE + GLASS).count();
-        let iron = dome.iter().filter(|v| v.tex_layer == SURFACE + IRON).count();
-        assert!(glass > 0 && iron > 0, "a glass dome ({glass} vertices) in iron bands ({iron})");
-        // The Bloomery under the same station keeps its own top (not glass).
-        let bloomery = station(crate::block::BLOOMERY).expect("a station model");
-        assert!(bloomery.iter().all(|v| v.tex_layer != SURFACE + GLASS));
-    }
-
-    #[test]
-    fn a_plain_block_has_detail_between_its_original_texels() {
-        let tile = block_face(&[170; 16 * 16 * 4]);
-        assert_eq!(tile.dimensions(), (32, 32));
-        assert_ne!(tile.get_pixel(0, 0), tile.get_pixel(1, 0));
-    }
-}
+mod tests;

@@ -233,6 +233,7 @@ impl crate::GameState {
         // The Wind Turbine's blades turn whatever the sound does (`renderer::turbine`).
         let blades = !self.graphics.reduce_motion && matches!(self.mode, crate::GameMode::Playing);
         self.renderer.show_blades(blades.then_some(self.tick_counter));
+        self.renderer.show_flames(blades.then_some(self.tick_counter));
         let output = self.audio.ambience_enabled();
         let captions = self.graphics.sound_captions;
         let paddles = !self.graphics.reduce_motion && self.renderer.has_stock_wheel();
@@ -266,7 +267,8 @@ impl crate::GameState {
                 self.sound_captions.clear();
             }
             // Visual cues work with the audio off.
-            let mix = if output { [levels[0], levels[1], wheel] } else { [0.0; 3] };
+            let rain = self.graphics.rain_volume;
+            let mix = if output { [levels[0] * rain, levels[1] * rain, wheel] } else { [0.0; 3] };
             self.audio.set_ambience(mix);
         }
         raining

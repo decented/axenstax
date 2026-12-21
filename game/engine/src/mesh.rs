@@ -9,8 +9,10 @@ use crate::block::{self, BlockId, BlockRegistry, AIR, WATER};
 use crate::chunk::{Chunk, CHUNK_SIZE};
 use crate::world::World;
 
+mod logs;
 mod occlusion;
 mod smooth_light;
+mod torch_bracket;
 use occlusion::{Corners, Neighbourhood};
 use smooth_light::{CornerLight, LightField};
 
@@ -798,8 +800,6 @@ fn emit_non_solid_blocks(
                         {
                             let facing = crate::meta::facing(m);
                             match crate::item_model::block_look(fb, registry) {
-                                // A framed item is a block: `block_look` never says armour.
-                                crate::item_model::ItemLook::Armour { .. } | crate::item_model::ItemLook::Spyglass => {}
                                 crate::item_model::ItemLook::Sprite { layer } => emit_framed_sprite(
                                     [obx, oby, obz],
                                     facing,
@@ -899,6 +899,12 @@ fn emit_non_solid_blocks(
                 let bx = (origin_x + x as i32) as f32;
                 let by = (origin_y + y as i32) as f32;
                 let bz = (origin_z + z as i32) as f32;
+                let mut max_off = max_off;
+                if block_id == block::CORN_STAGE_3
+                    && world.get_block(origin_x + x as i32, origin_y + y as i32 + 1, origin_z + z as i32) == AIR
+                {
+                    max_off[1] = crate::growth::RIPE_CORN_HEIGHT;
+                }
                 let min = [bx + min_off[0], by + min_off[1], bz + min_off[2]];
                 let max = [bx + max_off[0], by + max_off[1], bz + max_off[2]];
                 // Light: use the cell's own light. For emitters (torch)
@@ -931,6 +937,10 @@ fn emit_non_solid_blocks(
                 // the genuinely volumetric non-solids (torch pole, smoke
                 // column) keep the 6-faced small cube baked into the mesh.
                 if class == RenderClass::Torch {
+                    let meta = world.meta_at(origin_x + x as i32, origin_y + y as i32, origin_z + z as i32);
+                    if torch_bracket::emit_wall_torch(meta, [bx, by, bz], light_f, sky_f, vertices, indices) {
+                        continue;
+                    }
                     // The torch is its own light: its faces carry the emissive
                     // sentinel, so `fs_main` draws its art mostly unlit, at night
                     // and before the BFS light reaches the cell. Sky still rides
@@ -2380,7 +2390,28 @@ fn greedy_face(
                 // Only cells with the same four corner lights merge. A
                 // uniform area still merges into one large quad.
                 let smooth = lights.map_or(CornerLight::default(), |l| l.corners(neighbours, lx, ly, lz, face));
-                *cell = Some((block, bl, sl, corners, smooth, canopy));
+                // The side tile contains the furnace opening. Only the stored
+                // front gets that tile, even in a row of identical furnaces.
+                // Keep the casing in the merge key so a front never spans it.
+                let casing = matches!(block, block::FURNACE | block::FURNACE_LIT) && dy == 0 && {
+                    let meta = world.meta_at(origin_x + lx as i32, origin_y + ly as i32, origin_z + lz as i32);
+                    let front = match crate::meta::facing(meta) {
+                        // Earlier saves and generated furnaces have no stamp.
+                        crate::meta::Facing::Down | crate::meta::Facing::Up => crate::meta::Facing::North,
+                        side => side,
+                    };
+                    front.offset() != (dx, dy, dz)
+                };
+                // Even a pair of bark faces using the same tile cannot
+                // merge across a change in grain direction.
+                let axis = if block::is_any_log_block(block) {
+                    crate::meta::LogAxis::from_meta(world.meta_at(
+                        origin_x + lx as i32, origin_y + ly as i32, origin_z + lz as i32,
+                    ))
+                } else {
+                    crate::meta::LogAxis::Y
+                };
+                *cell = Some((block, bl, sl, corners, smooth, canopy, casing, axis));
             }
         }
 
@@ -2392,7 +2423,7 @@ fn greedy_face(
                     continue;
                 }
                 let entry = mask[v][u];
-                let Some((block, bl, sl, corners, smooth, canopy)) = entry else {
+                let Some((block, bl, sl, corners, smooth, canopy, casing, axis)) = entry else {
                     continue;
                 };
 
@@ -2422,15 +2453,17 @@ fn greedy_face(
                 // FIRST — a registered reskin replaces the default texture for
                 // every instance of this block. Falls through to the default
                 // top/bottom/side texture when unoverridden (byte-identical).
-                // The greedy merge stays valid because the override is keyed by
-                // block id, so all merged cells (same block id) share it.
+                // Workshop faces turn with the timber. Occlusion, normals
+                // and light still refer to the actual world face.
+                let source = logs::source_face(axis, face);
                 let tex_layer = world
                     .override_registry
-                    .block_face_layer(block, face.index() as u8)
+                    .block_face_layer(block, source.index() as u8)
                     .unwrap_or_else(|| {
-                        let layer = match face {
+                        let layer = match source {
                             Face::Top => registry.tex_top(block),
                             Face::Bottom => registry.tex_bottom(block),
+                            _ if casing => registry.tex_top(block),
                             _ => registry.tex_side(block),
                         };
                         layer | crate::canopy::layer_bits(canopy)
@@ -2458,6 +2491,10 @@ fn greedy_face(
                         face, layer, u, v, w, h, ox, oy, oz,
                         tex_layer, normal, bl_f, sl_f, corners, vertices, indices,
                     );
+                }
+                if axis != crate::meta::LogAxis::Y {
+                    let start = vertices.len() - 4;
+                    logs::orient_uvs(axis, face, w, h, &mut vertices[start..]);
                 }
             }
         }
@@ -2769,6 +2806,63 @@ mod tests {
     use super::*;
     use crate::block::{self, BlockRegistry};
     use crate::world::World;
+
+    #[test]
+    fn furnace_front_faces_the_placer_once_and_only_the_front_lights() {
+        use crate::meta::Facing;
+        use glam::Vec3;
+        let reg = BlockRegistry::new();
+        let cell = [-8, 20, 24];
+        let centre = Vec3::new(-7.5, 20.5, 24.5);
+        for (position, front) in [
+            (centre + Vec3::NEG_X, Facing::West),
+            (centre + Vec3::X, Facing::East),
+            (centre + Vec3::Z, Facing::South),
+            (centre + Vec3::NEG_Z, Facing::North),
+            (centre + Vec3::Y * 3.0, Facing::East), // centred, looking west
+        ] {
+            let mut world = World::new();
+            let stamp = crate::placement_meta::placement_meta_in(
+                &world, &reg, block::FURNACE, cell, [0, 1, 0], Vec3::NEG_X, position,
+            ).expect("a furnace always stamps its front");
+            assert_eq!(stamp, front.to_bits());
+            world.set_meta(cell.into(), stamp);
+            let (dx, _, dz) = front.offset();
+            for id in [block::FURNACE, block::FURNACE_LIT, block::FURNACE] {
+                world.set_block(cell[0], cell[1], cell[2], id);
+                let mesh = build_chunk_meshes(-1, 1, 1, &world, &reg).opaque;
+                assert_eq!(mesh.vertices.len(), 24);
+                let mut opening = 0;
+                for v in mesh.vertices {
+                    let expected = if v.normal == [dx as f32, 0.0, dz as f32] {
+                        opening += 1;
+                        reg.tex_side(id)
+                    } else {
+                        block::TEX_FURNACE_TOP
+                    };
+                    assert_eq!(v.tex_layer & 0xffff, expected, "{front:?}, normal {:?}", v.normal);
+                }
+                assert_eq!(opening, 4);
+            }
+        }
+    }
+
+    #[test]
+    fn furnace_front_does_not_merge_across_a_neighbouring_casing() {
+        let reg = BlockRegistry::new();
+        let mut world = World::new();
+        // Unmarked legacy furnace (north) beside a new south-facing one.
+        for x in [5, 6] { world.set_block(x, 4, 5, block::FURNACE_LIT); }
+        world.set_meta((6, 4, 5), crate::meta::Facing::South.to_bits());
+        let mesh = build_chunk_meshes(0, 0, 0, &world, &reg).opaque;
+        let openings: Vec<_> = mesh.vertices.iter()
+            .filter(|v| v.tex_layer & 0xffff == block::TEX_FURNACE_SIDE_LIT)
+            .collect();
+        assert_eq!(openings.len(), 8);
+        for (nz, x) in [(-1.0, 5.0), (1.0, 6.0)] {
+            assert_eq!(openings.iter().filter(|v| v.normal[2] == nz && (x..=x + 1.0).contains(&v.position[0])).count(), 4);
+        }
+    }
 
     /// Playtest 12-01 (P3) — a two-cell bed is a 9/16 mattress whose top tile
     /// runs from the head's outer end (v = 0, the pillow) to the foot's (v = 1),

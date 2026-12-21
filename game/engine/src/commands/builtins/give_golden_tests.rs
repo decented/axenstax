@@ -352,11 +352,13 @@ const GOLDEN: &[(&str, Expect)] = &[
     ("wood_sword", Expect::Tool(ToolType::Sword, ToolMaterial::Wood)),
     ("wood_shovel", Expect::Tool(ToolType::Shovel, ToolMaterial::Wood)),
     ("wood_hoe", Expect::Tool(ToolType::Hoe, ToolMaterial::Wood)),
+    ("wood_scythe", Expect::Tool(ToolType::Scythe, ToolMaterial::Wood)),
     ("wooden_pickaxe", Expect::Tool(ToolType::Pickaxe, ToolMaterial::Wood)),
     ("wooden_axe", Expect::Tool(ToolType::Axe, ToolMaterial::Wood)),
     ("wooden_sword", Expect::Tool(ToolType::Sword, ToolMaterial::Wood)),
     ("wooden_shovel", Expect::Tool(ToolType::Shovel, ToolMaterial::Wood)),
     ("wooden_hoe", Expect::Tool(ToolType::Hoe, ToolMaterial::Wood)),
+    ("wooden_scythe", Expect::Tool(ToolType::Scythe, ToolMaterial::Wood)),
     ("stone_pickaxe", Expect::Tool(ToolType::Pickaxe, ToolMaterial::Stone)),
     ("stone_axe", Expect::Tool(ToolType::Axe, ToolMaterial::Stone)),
     ("stone_sword", Expect::Tool(ToolType::Sword, ToolMaterial::Stone)),
@@ -367,6 +369,7 @@ const GOLDEN: &[(&str, Expect)] = &[
     ("iron_sword", Expect::Tool(ToolType::Sword, ToolMaterial::Iron)),
     ("iron_shovel", Expect::Tool(ToolType::Shovel, ToolMaterial::Iron)),
     ("iron_hoe", Expect::Tool(ToolType::Hoe, ToolMaterial::Iron)),
+    ("iron_scythe", Expect::Tool(ToolType::Scythe, ToolMaterial::Iron)),
     ("diamond_pickaxe", Expect::Tool(ToolType::Pickaxe, ToolMaterial::Diamond)),
     ("diamond_axe", Expect::Tool(ToolType::Axe, ToolMaterial::Diamond)),
     ("diamond_sword", Expect::Tool(ToolType::Sword, ToolMaterial::Diamond)),
@@ -716,7 +719,7 @@ fn golden_spelling_is_normalised_and_unknown_names_still_fail() {
     for (typed, canon) in [("STONE", "stone"), ("Oak-Log", "oak_log"), ("Wooden-Pickaxe", "wooden_pickaxe")] {
         assert_eq!(resolve_item(typed, 1).unwrap().item, resolve_item(canon, 1).unwrap().item);
     }
-    for bad in ["", "nonsense", "stone_pickaxe_extra", "wooden_", "_pickaxe", "air", "iron_stairs", "oak_wall"] {
+    for bad in ["", "nonsense", "stone_pickaxe_extra", "wooden_", "_pickaxe", "air", "iron_stairs", "oak_wall", "stone_scythe", "diamond_scythe", "satori_scythe"] {
         assert!(resolve_item(bad, 1).is_err(), "'{bad}' should not resolve");
     }
 }
@@ -791,7 +794,11 @@ fn canonical_spellings_are_suggested_and_aliases_are_not() {
             assert!(has(&format!("{mat}_{kind}")), "{mat}_{kind}");
         }
     }
-    for alias in ["wood_pickaxe", "gem_pickaxe", "orange_gem_hoe", "log", "cobble", "workbench"] {
+    assert!(has("wooden_scythe") && has("iron_scythe"));
+    for impossible in ["stone_scythe", "diamond_scythe", "satori_scythe"] {
+        assert!(!has(impossible));
+    }
+    for alias in ["wood_pickaxe", "wood_scythe", "gem_pickaxe", "orange_gem_hoe", "log", "cobble", "workbench"] {
         assert!(!has(alias), "alias '{alias}' should not be suggested");
         assert!(resolve_item(alias, 1).is_ok(), "alias '{alias}' must keep working");
     }

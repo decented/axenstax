@@ -99,18 +99,24 @@ pub fn tick_squid<F: Fn(i32, i32, i32) -> bool>(
         next.drift_target = None;
     }
 
-    // Drift cycle.
-    if current_tick.saturating_sub(next.last_retarget_tick) >= DRIFT_RETARGET_TICKS {
-        let (dx, dy, dz) = pick_drift_offset(current_tick);
-        next.drift_target = Some((
-            squid_pos.0 + dx,
-            (squid_pos.1 + dy).max(1.0),
-            squid_pos.2 + dz,
-        ));
+    // Retarget immediately on entering water or losing a wet destination.
+    // Try a few deterministic alternatives at a shore or in a small pool.
+    let valid = |(x, y, z): (f32, f32, f32)| {
+        in_water_at(x.floor() as i32, y.floor() as i32, z.floor() as i32)
+    };
+    let arrived = next.drift_target.is_some_and(|(x, y, z)| {
+        (x - squid_pos.0).powi(2) + (y - squid_pos.1).powi(2) + (z - squid_pos.2).powi(2) < 0.04
+    });
+    if !next.drift_target.is_some_and(valid)
+        || arrived
+        || current_tick.saturating_sub(next.last_retarget_tick) >= DRIFT_RETARGET_TICKS
+    {
+        next.drift_target = (0..8).find_map(|attempt| {
+            let (dx, dy, dz) = pick_drift_offset(current_tick.wrapping_add(attempt * 97));
+            let target = (squid_pos.0 + dx, squid_pos.1 + dy, squid_pos.2 + dz);
+            valid(target).then_some(target)
+        });
         next.last_retarget_tick = current_tick;
-        if let Some((x, y, z)) = next.drift_target {
-            return (next, SquidAction::DriftToward { x, y, z });
-        }
     }
 
     if let Some((x, y, z)) = next.drift_target {
@@ -130,7 +136,7 @@ fn pick_drift_offset(tick: u64) -> (f32, f32, f32) {
     };
     let theta = h(1) * std::f32::consts::TAU;
     let r = h(2) * DRIFT_RADIUS;
-    let dy = -1.0 + h(3) * 2.0; // ±1b vertical drift
+    let dy = -2.0 + h(3) * 4.0; // ±2 blocks, giving depth variation
     (theta.cos() * r, dy, theta.sin() * r)
 }
 

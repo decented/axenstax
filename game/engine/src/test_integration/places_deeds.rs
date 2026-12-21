@@ -514,7 +514,7 @@ fn machinery_a_guest_sets_off_earns_no_kept_credit() {
     let saplings: Vec<Cell> = (0..8).map(|i| (60 + 4 * i, 64, 90)).collect();
     let mut grown = 0;
     for k in 1..2000u64 {
-        let t = k * crate::growth::CROP_GROWTH_TICKS_PER_STAGE;
+        let t = k * crate::growth::SAPLING_SCAN_TICKS;
         grown += crate::growth::advance_saplings(w, t, 7, saplings.clone()).len().min(1);
         if saplings.iter().all(|c| crate::block::species_for_sapling(w.get_block(c.0, c.1, c.2)).is_none()) {
             break;

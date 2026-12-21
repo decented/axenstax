@@ -104,6 +104,7 @@ fn tool_type_to_wire(t: crate::crafting::ToolType) -> u8 {
         // Tier 3 S8g: appended, wire byte 14 (rides S8a's protocol 110 in the same release;
         // renumber at merge if another slice took 14 first).
         T::GrapplingHook => GRAPPLING_HOOK_WIRE,
+        T::Scythe => 15,
     }
 }
 
@@ -160,6 +161,7 @@ fn tool_type_from_wire(b: u8) -> Option<crate::crafting::ToolType> {
         12 => T::Shield,
         13 => T::Spyglass,
         GRAPPLING_HOOK_WIRE => T::GrapplingHook,
+        15 => T::Scythe,
         _ => return None,
     })
 }
@@ -648,6 +650,20 @@ impl Inventory {
             None => true,
             Some(existing) => existing.item.can_stack_with(item) && existing.count < existing.item.max_stack(),
         })
+    }
+
+    /// Keep normal inventory order. Only overflow can top up an already held
+    /// matching stack. Collection must never equip an empty hand.
+    pub(crate) fn add_pickup(&mut self, stack: ItemStack, hand: Option<&mut ItemStack>) -> Option<ItemStack> {
+        let mut rest = self.add_item(stack)?;
+        if let Some(held) = hand
+            && held.item.can_stack_with(&rest.item)
+        {
+            let landed = held.item.max_stack().saturating_sub(held.count).min(rest.count);
+            held.count += landed;
+            rest.count -= landed;
+        }
+        (rest.count != 0).then_some(rest)
     }
 
     pub fn add_item(&mut self, stack: ItemStack) -> Option<ItemStack> {
@@ -1516,6 +1532,7 @@ mod tests {
             ToolType::Shield,
             ToolType::Spyglass,
             ToolType::GrapplingHook,
+            ToolType::Scythe,
         ];
         let mats = [
             ToolMaterial::Wood,
@@ -1710,7 +1727,7 @@ mod tests {
         assert_eq!(super::tool_type_to_wire(ToolType::Spyglass), 13);
         assert_eq!(super::tool_type_from_wire(13), Some(ToolType::Spyglass));
         assert_eq!(super::tool_type_from_wire(14), Some(ToolType::GrapplingHook));
-        assert_eq!(super::tool_type_from_wire(15), None, "a newer peer's byte refuses the item");
+        assert_eq!(super::tool_type_from_wire(16), None, "a newer peer's byte refuses the item");
         let hook = crate::item::Item::Tool(Tool::new(ToolType::GrapplingHook, ToolMaterial::Wood));
         assert_eq!(super::held_tool_to_wire(&hook), 14);
         assert_eq!(super::item_from_wire_full(&super::item_to_wire_full(&hook)), Some(hook));

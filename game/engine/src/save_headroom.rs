@@ -203,7 +203,7 @@ impl Breakdown {
             + n(&s.plan_keep) + n(&s.plan_makers) + n(&s.plan_marks) + n(&s.library_shelves) + n(&s.plan_builds));
         add(Part::Belongings, n(&s.players) + n(&s.inventory) + n(&s.player_offhands) + n(&s.graves)
             + n(&s.local_personal));
-        add(Part::BuildingRecords, n(&s.block_meta) + n(&s.block_authors) + n(&s.region_use)
+        add(Part::BuildingRecords, n(&s.block_meta) + n(&s.crop_clocks) + n(&s.block_authors) + n(&s.region_use)
             + n(&s.plot_succession) + n(&s.power_devices) + n(&s.signs) + n(&s.sign_writers));
         add(Part::Settlements, n(&s.village_anchors) + n(&s.populated_villages) + n(&s.village_bells)
             + n(&s.brigand_hideouts) + n(&s.places) + n(&s.works) + n(&s.gates) + n(&s.site_boards)
