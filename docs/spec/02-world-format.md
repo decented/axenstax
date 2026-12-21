@@ -3659,6 +3659,11 @@ against the slice before allocating.
     section can still hold the wrong block. Check every saved power device
     against `power::device_kind_for_block` before normal restore can discard
     a mismatched device and its fuel. Lit and unlit generators both match.
+    A saved hive must match a hive block in its column. Wild hive contents
+    can outlive an unsaved tree column. For an absent column, regenerate
+    only in scratch space using the saved seed and generator. Require a
+    hive at the exact position and retain the saved bees and honey, including
+    an empty hive. Never substitute generated terrain for a saved column.
     A legacy laid Plan needs the `LATENT_PRINT` block that enables pickup.
     A modern Plan or blank sheet needs a unique top face within world height
     and a solid floor where its section is saved. Paper alone changes no
