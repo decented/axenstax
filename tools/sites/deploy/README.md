@@ -69,15 +69,13 @@ or ACME issuance for those hosts fails.
 
 ---
 
-## The supported path: push to main
+## Website publication
 
-DNS aside (Cloudflare, above — do that once by hand), **the cutover and all
-ongoing deploys are automatic**: `remote-update.sh` (run by CI on every push to
-`main`) self-provisions every site — venvs, `.env` rendered from the templates
-with host secrets preserved, systemd units, and the Caddy vhost — then reloads
-Caddy. A fresh box, a new site, a changed unit, or a changed Caddyfile are all
-handled. You do **not** need to run the manual runbook below for a normal cutover;
-it's kept as the explanatory reference / break-glass procedure.
+After a reviewed merge, use Actions → Deploy → Run workflow on `main`.
+Confirm the intended revision before approving the production environment.
+Merging alone leaves the websites unchanged. The [release procedure](../../../docs/release-process.md)
+covers the separate installer decision. Once approved, `remote-update.sh`
+handles provisioning and restarts as described below.
 
 The only non-automated prerequisites: (a) the five **NEW DNS records** (grey-cloud,
 above), and (b) on a never-before-used box, `python3 -m venv` must work
@@ -91,7 +89,7 @@ them by hand only to debug or to provision without CI. Order is
 DNS → code → provision → units → Caddy → restart → smoke.
 
 1. **Get the new repo state onto the box.** Either let the Deploy workflow rsync
-   it (push to `main`), or rsync manually (see *Manual sync* below). The rsync
+   it after approval, or rsync manually (see *Manual sync* below). The rsync
    protects `.env` / `.venv` / `data` via excludes.
 
 2. **DNS.** Add the five NEW grey-cloud A records above. Wait for them to resolve.
@@ -172,9 +170,9 @@ rsync -az --delete -e "ssh -i $KEY" \
   /path/to/AxeNStax/game/engine/dist/ deploy@DEPLOY_HOST:/opt/axenstax/game/engine/dist/
 ```
 
-## CI/CD (auto-deploy)
+## Manual deployment
 
-`.github/workflows/deploy.yml` auto-deploys on every push to `main`. It builds the
+Dispatch `.github/workflows/deploy.yml` from `main` and obtain production approval. It builds the
 WASM bundle, rsyncs sites + bundle, runs `remote-update.sh`, then smoke-tests the
 public URLs.
 

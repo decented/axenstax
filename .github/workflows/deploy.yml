@@ -1,9 +1,8 @@
 name: Deploy
 
-# Auto-deploy the seven sites (.com: marketing/game/learn/wiki/claim — .org:
-# project/docs) to the routing Hetzner box on every push to main. Works for ANY
-# pusher — CI uses the stored deploy key (secret HETZNER_SSH_KEY), not a personal one.
-#
+# Website publication is a separate manual decision after a reviewed merge.
+# Only main can enter the protected production environment.
+
 # SELF-PROVISIONING: remote-update.sh stands the whole layout up from scratch and
 # keeps it in sync — venvs, prod .env (rendered from templates, secrets preserved),
 # systemd units, and the Caddy vhost (installed ONLY on a box that has none — a live
@@ -17,30 +16,20 @@ name: Deploy
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'game/engine/**'
-      - 'tools/sites/**'
-      - 'docs/**'
-      - '.github/workflows/deploy.yml'
 
 permissions:
   contents: read
 
-# Only ever ship the latest tip of main; cancel an in-flight deploy on a newer push.
+# Finish an approved deployment before starting another.
 concurrency:
   group: deploy-axenstax
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Gate this job (which holds the deploy SSH key) behind a GitHub Environment —
-    # lets the owner add required reviewers / restrict which branches can deploy
-    # from the repo's Settings → Environments once the repo is public, with no
-    # workflow change needed here.
     environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

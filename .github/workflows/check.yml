@@ -4,15 +4,11 @@ name: Check
 # site tests, clippy -D warnings, native build, licence audit, `cargo test --lib`,
 # trunk WASM build, forbidden-symbol gate, bundle-size gate) on a hosted runner.
 #
-# MANUAL ONLY for now: Actions tab -> Check -> Run workflow. The owner decides
-# when to spend Actions minutes on pushes/PRs; until then green on your own
-# machine (`./check.sh`) remains the bar. To gate pushes/PRs, uncomment below.
+# Keep this job unfiltered. Every pull request to main needs the same check.
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
-  # Owner: uncomment to gate pushes/PRs (public repo: standard runners are free)
-  # push:
-  #   branches: [main]
-  # pull_request:
 
 permissions:
   contents: read
@@ -25,10 +21,13 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # Cold cache: clippy + dev build + test build + wasm build of a large wgpu
-    # engine, then ~4,900 tests. deploy.yml's 30 minutes is for a release wasm
-    # build alone; this is the whole gate, so allow double.
-    timeout-minutes: 60
+    # A cold native + WASM build includes the full regression suite.
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      RUST_TEST_THREADS: '4'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

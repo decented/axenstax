@@ -117,7 +117,7 @@ copy one working site venv into the others (e.g.
 
 Flags: `--release` uses the release profile (slower, matches CI). `--smoke` requires the website running on `:8094`.
 
-**CI (manual only).** `.github/workflows/check.yml` runs `./check.sh` on an `ubuntu-latest` runner (system `python3` venvs for the sites, trunk and cargo-deny as sha256-verified prebuilt binaries, same action pins as the other workflows). It is `workflow_dispatch` only (Actions -> Check -> Run workflow): the owner decides when to spend Actions minutes on pushes/PRs, and a commented-out `push`/`pull_request` block in the file is the one-line switch. Until then, green `./check.sh` on your machine is still the bar. Bumping the trunk or cargo-deny pin means updating the workflow AND (for cargo-deny) the hint in `check.sh`.
+**CI and releases.** Run `./check.sh` locally. The Check workflow runs it on every pull request to `main` and on manual dispatch. Use feature branches, an independent approving review and a passing up-to-date check. Publication requires separate approval as described in [the release procedure](docs/release-process.md). Bumping the trunk or cargo-deny pin means updating the workflow AND (for cargo-deny) the hint in `check.sh`.
 
 First-time setup: `(cd tools/smoke && npm install && npx playwright install chromium)`.
 
