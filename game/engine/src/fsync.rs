@@ -145,20 +145,37 @@ pub fn sync_batch(files: &[&Written]) -> Result<(), (usize, std::io::Error)> {
             }
         }
     };
-    std::thread::scope(|s| {
-        for _ in 1..WORKERS.min(files.len()) {
-            // Too few threads left only makes the batch slower: this thread
-            // works through whatever the others do not take.
-            if std::thread::Builder::new().name("save-sync".into()).spawn_scoped(s, work).is_err() {
-                break;
-            }
-        }
-        work();
-    });
+    run_sync_workers(WORKERS.min(files.len()), work);
     failed.into_inner().unwrap_or_else(|p| p.into_inner()).map_or(Ok(()), Err)?;
     #[cfg(test)]
     files.iter().for_each(|f| tests::step("sync", &f.path));
     Ok(())
+}
+
+/// Keep each native handle until join. Dropping it immediately after
+/// spawning detached a fast worker while the rest of the batch started.
+/// The caller still drains the queue if the OS refuses another thread.
+#[cfg(not(target_arch = "wasm32"))]
+fn run_sync_workers(count: usize, work: impl Fn() + Sync) {
+    std::thread::scope(|scope| {
+        let mut workers = Vec::with_capacity(count.saturating_sub(1));
+        for _ in 1..count {
+            let builder = std::thread::Builder::new().name("save-sync".into());
+            let Ok(worker) = builder.spawn_scoped(scope, &work) else { break };
+            workers.push(worker);
+        }
+        // Finish every join even if a worker panics. Propagate a panic only
+        // after the other handles have been reclaimed.
+        let mut failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&work)).err();
+        for worker in workers {
+            if let Err(payload) = worker.join() {
+                failure.get_or_insert(payload);
+            }
+        }
+        if let Some(payload) = failure {
+            std::panic::resume_unwind(payload);
+        }
+    });
 }
 
 /// CP17 (CP16 review LOW-6): fsync the existing REGULAR file at `path`,
@@ -227,6 +244,49 @@ pub fn sync_dir(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn save_sync_joins_fast_workers_before_propagating_a_panic() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let finished = AtomicUsize::new(0);
+        let caller = std::thread::current().id();
+        for panic_on_caller in [false, true] {
+            finished.store(0, Ordering::Relaxed);
+            let result = std::panic::catch_unwind(|| super::run_sync_workers(4, || {
+                finished.fetch_add(1, Ordering::Relaxed);
+                if (std::thread::current().id() == caller) == panic_on_caller {
+                    panic!("injected save worker failure");
+                }
+            }));
+            assert!(result.is_err());
+            assert_eq!(finished.load(Ordering::Relaxed), 4);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn save_sync_repeated_batches_keep_the_failing_file_index() {
+        use std::io::Write;
+        let _guard = crate::save::WorldsRootGuard::new("sync-workers");
+        let dir = crate::save::world_dir("batch");
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: Vec<_> = (0..70u8).map(|index| {
+            let mut file = super::open_written(
+                std::fs::OpenOptions::new().create_new(true), &dir.join(index.to_string()),
+            ).unwrap();
+            file.write_all(&[index]).unwrap();
+            file
+        }).collect();
+        let batch: Vec<_> = files.iter().collect();
+        for len in [0, 1, 2, 70, 70, 70] {
+            super::sync_batch(&batch[..len]).unwrap();
+        }
+        assert!(fail_batched_sync(Some(67)));
+        assert_eq!(super::sync_batch(&batch).unwrap_err().0, 66);
+        assert!(fail_batched_sync(None));
+        super::sync_batch(&batch).unwrap();
+    }
+
     struct DirectoryFailure {
         path: std::path::PathBuf,
         remaining: usize,

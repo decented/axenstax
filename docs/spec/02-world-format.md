@@ -4078,6 +4078,9 @@ against the slice before allocating.
        side (`fsync::sync_batch`) lets the filesystem settle them in shared commits.
        Up to 64 threads wait at once, because the kernel merges drive flushes that wait
        together: 64 small files took 24 ms with 8 threads and 10 ms with 64.
+       The caller retains and joins every started worker before leaving
+       the batch. If another worker cannot start, the caller and the workers
+       already running finish the queue. The same indexed file errors apply.
        The manifest is written under its own name, because nothing reads the preparation
        directory before its rename. These two changes save two filesystem commits,
        about 13 ms a save on the reference laptop. Five remain for a small save.
