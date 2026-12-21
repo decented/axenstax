@@ -94,7 +94,7 @@ impl WaterSystem {
             let ny = y + dy;
             let nz = z + dz;
             if world.get_block(nx, ny, nz) == block::WATER {
-                let dist = if self.is_source(nx, ny, nz) { 0 } else { MAX_SPREAD_DIST - 1 };
+                let dist = level_at(world, nx, ny, nz);
                 self.spread_queue.push_back((nx, ny, nz, dist));
             }
         }
@@ -127,7 +127,7 @@ impl WaterSystem {
         let mut processed = 0;
 
         while processed < SPREAD_BUDGET {
-            let Some((x, y, z, dist)) = self.spread_queue.pop_front() else {
+            let Some((x, y, z, _)) = self.spread_queue.pop_front() else {
                 break;
             };
             processed += 1;
@@ -140,6 +140,7 @@ impl WaterSystem {
                 continue;
             }
 
+            let dist = level_at(world, x, y, z);
             // A bucket wakes neighbours immediately, before the first
             // retract tick. An unsupported front must not pour back into
             // that hole or start a fresh waterfall while it is draining.
@@ -217,6 +218,15 @@ impl WaterSystem {
                 next = next.min(level_at(world, x + dx, y, z + dz) + 1);
             }
         }
+        // An adjacent drain may reach a restored edge before its lake
+        // column arrives. Apply the same guard on every queue path.
+        if level == 1 && next > level
+            && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dz)| {
+                !world.is_column_present_at(x + dx, z + dz) && !world.is_evicted_at(x + dx, z + dz)
+            })
+        {
+            return None;
+        }
         (next != level).then_some(next)
     }
 
@@ -250,6 +260,9 @@ impl WaterSystem {
                     world.set_meta((x, y, z), 0);
                 } else {
                     world.set_meta((x, y, z), crate::fluids::flow_meta(next));
+                    // A surviving stream can refill the bucket hole or reach
+                    // beyond an old rim. Discard stale distances at dequeue.
+                    self.spread_queue.push_back((x, y, z, next));
                 }
                 dirty.push((x, y, z));
                 self.retract_queue.push_back((x, y, z));
@@ -319,13 +332,6 @@ impl WaterSystem {
     /// would itself have edited the column and survived the save.
     fn check_restored_flow(&mut self, world: &World, x: i32, y: i32, z: i32) {
         if Self::level_change(world, x, y, z).is_none() {
-            return;
-        }
-        if level_at(world, x, y, z) == 1
-            && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dz)| {
-                !world.is_column_present_at(x + dx, z + dz) && !world.is_evicted_at(x + dx, z + dz)
-            })
-        {
             return;
         }
         self.retract_queue.push_back((x, y, z));

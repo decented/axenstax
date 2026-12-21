@@ -2830,6 +2830,7 @@ against the slice before allocating.
       crop. The high three bits of the byte select the planting's duration and the
       low five hold the number of checks completed in its current stage plus one
       (Spec 05 §3.9). Only a valid clock for the actual crop stage is restored.
+      A generated crop keeps its column in the save from its first timed check.
       An older save has no clocks. Its crops resume from their visible stage,
       ignoring any stale facing bytes in `block_meta`. Archives, exports, forks and
       handovers retain the clocks. Visitors only receive visible stage changes.

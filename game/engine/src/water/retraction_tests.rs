@@ -204,6 +204,7 @@ fn a_missing_pristine_neighbour_gets_a_chance_to_supply_the_saved_edge() {
         let mut w = saved_edge();
         let mut water = WaterSystem::new();
         water.register_column_sources(0, 0, &w);
+        water.retract_queue.push_back((X - 1, Y, Z));
         settle(&mut w, &mut water);
         assert_eq!(level_at(&w, X, Y, Z), 1);
         assert_eq!(level_at(&w, X - 6, Y, Z), 7);
@@ -238,4 +239,23 @@ fn joined_registration_indexes_only_sources_and_leaves_unsupported_flow_to_the_h
     settle(&mut w, &mut water);
     assert_eq!(w.get_block(6, Y, Z), WATER);
     assert_eq!(level_at(&w, X - 1, Y, Z), 2);
+}
+
+#[test]
+fn surviving_flow_refills_a_collected_source_and_reaches_past_the_old_rim() {
+    let mut w = floor();
+    let mut water = WaterSystem::new();
+    pour(&mut w, &mut water, X, Y);
+    settle(&mut w, &mut water);
+    w.set_meta((X + 4, Y, Z), 0);
+    pour(&mut w, &mut water, X + 4, Y);
+    settle(&mut w, &mut water);
+    assert_eq!(level_at(&w, X + 11, Y, Z), 7);
+    collect(&mut w, &mut water, Y);
+    settle(&mut w, &mut water);
+    assert_eq!(w.get_block(X, Y, Z), WATER);
+    assert_eq!(level_at(&w, X, Y, Z), 4);
+    collect_at(&mut w, &mut water, X + 4, Y);
+    settle(&mut w, &mut water);
+    assert_dry(&w, Y);
 }

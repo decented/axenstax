@@ -292,6 +292,14 @@ where
             continue;
         }
         // Generated crops and pre-clock saves start at their existing stage.
+        // Restore validates each clock against the saved block. Keep a
+        // generated crop's column from its first check, before it changes stage.
+        if !world.crop_clocks.contains_key(&cell) {
+            let n = crate::chunk::CHUNK_SIZE as i32;
+            if let Some(chunk) = world.get_chunk_mut(x.div_euclid(n), y.div_euclid(n), z.div_euclid(n)) {
+                chunk.mark_persist();
+            }
+        }
         let clock = world.crop_clocks.entry(cell).or_insert_with(|| PlantClock::planted(cell, tick));
         if clock.step(next) {
             if let Some(m) = blight
@@ -1052,6 +1060,20 @@ mod tests {
             }
         }
         assert!(durations.contains(&(15 * 1200 + 1)) && durations.contains(&(25 * 1200)));
+    }
+
+    #[test]
+    fn generated_crop_keeps_its_column_before_the_first_stage_change() {
+        let mut w = World::new();
+        let cell = (5, 70, -1);
+        w.with_worldgen(|w| w.set_block(5, 70, -1, WHEAT_STAGE_0));
+        w.set_block_light_at(5, 70, -1, 9);
+        assert_eq!(w.saved_chunks().count(), 0);
+        for pass in 1..=4 {
+            assert!(advance_crops(&mut w, FARM_SCAN_TICKS * pass, [cell]).is_empty());
+        }
+        assert!(w.crop_clocks.contains_key(&cell));
+        assert!(w.saved_chunks().any(|(key, _)| key == (0, 4, -1)));
     }
 
     #[test]
