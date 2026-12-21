@@ -123,11 +123,16 @@ jobs:
             -c ../../tools/packaging/about.toml \
             -o ../../tools/packaging/THIRD-PARTY-NOTICES.txt
 
+      - name: Prepare the Linux AppImage launcher
+        if: runner.os == 'Linux'
+        run: bash tools/packaging/prepare-apprun.sh
+
       - name: Package (${{ matrix.formats }})
         shell: bash
         # Retry: the AppImage builder downloads the type2-runtime from GitHub releases,
         # which intermittently 504s. Everything else is deterministic.
         run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then umask 022; fi
           for attempt in 1 2 3; do
             echo "::group::packaging attempt $attempt"
             if cargo packager -c tools/packaging/packager.toml -o tools/packaging/staging ${{ matrix.formats }} --verbose; then
