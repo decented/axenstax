@@ -46,7 +46,13 @@ echo "== packaging: ${FORMATS[*]} =="
 # cargo-packager's -f takes one value per flag (Vec, no delimiter) — give each format its
 # own -f, or it reads the 2nd as a subcommand.
 fmt_args=()
-for f in "${FORMATS[@]}"; do fmt_args+=(-f "$f"); done
+for f in "${FORMATS[@]}"; do
+    fmt_args+=(-f "$f")
+    if [[ "$f" == appimage ]]; then
+        bash "$PKG_DIR/prepare-apprun.sh"
+        umask 022
+    fi
+done
 cargo packager -c "$PKG_DIR/packager.toml" -o "$STAGING" "${fmt_args[@]}" --verbose
 
 # The AppImage zsync auto-update channel (an unsigned `-latest-` AppImage + .zsync that
