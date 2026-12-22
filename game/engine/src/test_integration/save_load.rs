@@ -290,6 +290,7 @@ fn legacy_single_player_save_synthesises_one_player_entry() {
         works: None,
         sign_writers: Vec::new(),
         library_shelves: None,
+        crop_clocks: Vec::new(),
     };
 
     // Round-trip via bincode to mimic the on-disk path. Defensive: a
@@ -518,6 +519,104 @@ fn primed_keg_and_loaded_composter_survive_save_reload() {
     assert_eq!(input.count, 3);
 
     scrub(name);
+}
+
+#[test]
+fn crop_clocks_keep_the_same_harvest_ticks_through_a_solo_save() {
+    use crate::{block, growth};
+
+    let _guard = save::WorldsRootGuard::new("crop-clocks");
+    let mut world = World::new();
+    let cells = [(-3, 70, 1), (1, 70, 1), (2, 70, 1)];
+    for ((x, y, z), seed) in cells.into_iter().zip([block::CORN_STAGE_0, block::COTTON_STAGE_0, block::WHEAT_STAGE_0]) {
+        world.set_block(x, y - 1, z, block::TILLED_SOIL);
+        world.set_block(x, y, z, seed);
+        world.set_sky_light_at(x, y, z, 15);
+    }
+    for pass in 1..=110 {
+        growth::advance_crops(&mut world, pass * growth::FARM_SCAN_TICKS, cells);
+    }
+    let player = make_slot(0, Vec3::new(0.5, 70.0, 1.5), 0.0, 0.0, 20.0);
+    save::save_world("field", &world, &[player], 99, &[], &[], None, None).expect("save");
+    let mut loaded = World::new();
+    let (snapshot, _) = save::load_world("field", &mut loaded).expect("reload");
+    assert!(snapshot.block_meta.is_empty(), "no timers in visible metadata");
+    let positions: Vec<_> = snapshot.crop_clocks.iter().map(|&(x, y, z, _)| (x, y, z)).collect();
+    assert_eq!(positions, cells, "clock rows are in canonical order");
+    assert_eq!(loaded.crop_clocks.len(), 3);
+    assert_eq!(loaded.crop_clocks, world.crop_clocks);
+    for (x, y, z) in cells {
+        assert_eq!(loaded.meta_at(x, y, z), 0);
+        loaded.set_sky_light_at(x, y, z, 15);
+    }
+    for pass in 111..=300 {
+        let tick = pass * growth::FARM_SCAN_TICKS;
+        assert_eq!(
+            growth::advance_crops(&mut world, tick, cells),
+            growth::advance_crops(&mut loaded, tick, cells),
+            "different stage or timing at {tick}",
+        );
+    }
+    assert!(loaded.crop_clocks.is_empty());
+    assert_eq!(loaded.get_block(-3, 70, 1), block::CORN_STAGE_3);
+}
+
+#[test]
+fn log_beams_and_unmarked_trunks_survive_reload() {
+    use crate::block::{ACACIA_LOG, DARK_OAK_LOG, OAK_LOG, RUBBER_LOG};
+    use crate::meta::LogAxis;
+
+    let _guard = save::WorldsRootGuard::new("beam-axes");
+    let mut world = World::new();
+    let cases = [
+        (-1, OAK_LOG, LogAxis::X.meta()), (0, ACACIA_LOG, LogAxis::Z.meta()),
+        (15, DARK_OAK_LOG, 0), (16, RUBBER_LOG, LogAxis::X.meta()),
+    ];
+    for (x, block, m) in cases {
+        world.set_block(x, 70, 5, block);
+        world.set_meta((x, 70, 5), m);
+    }
+    let player = make_slot(0, Vec3::new(7.5, 70.0, 5.5), 0.0, 0.0, 20.0);
+    save::save_world("beams", &world, &[player], 99, &[], &[], None, None).expect("save");
+    let mut loaded = World::new();
+    save::load_world("beams", &mut loaded).expect("reload");
+    for (x, block, m) in cases {
+        assert_eq!((loaded.get_block(x, 70, 5), loaded.meta_at(x, 70, 5)), (block, m));
+    }
+}
+
+#[test]
+fn furnace_front_survives_a_lit_save_and_extinguishing_after_reload() {
+    use crate::block::{FURNACE, FURNACE_LIT};
+    use crate::furnace::{FurnaceData, tick_all};
+    use crate::item::MaterialId;
+    use crate::meta::Facing;
+
+    let _guard = save::WorldsRootGuard::new("furnace-front");
+    let mut world = World::new();
+    let cell = (5, 70, 5);
+    let front = Facing::East.to_bits();
+    world.set_block(5, 70, 5, FURNACE);
+    world.set_meta(cell, front);
+    world.insert_furnace(cell, FurnaceData {
+        input: Some(ItemStack::new_material(MaterialId::Copper, 1)),
+        fuel: Some(ItemStack::new_material(MaterialId::GreenLog, 1)),
+        ..Default::default()
+    });
+    let lit = tick_all(&mut world);
+    assert_eq!(lit.changes.len(), 1);
+    assert_eq!((lit.changes[0].new_block, lit.changes[0].meta), (FURNACE_LIT, front));
+
+    let player = make_slot(0, Vec3::new(7.5, 70.0, 5.5), 0.0, 0.0, 20.0);
+    save::save_world("forge", &world, &[player], 99, &[], &[], None, None).expect("save");
+    let mut loaded = World::new();
+    save::load_world("forge", &mut loaded).expect("reload");
+    assert_eq!((loaded.get_block(5, 70, 5), loaded.meta_at(5, 70, 5)), (FURNACE_LIT, front));
+    loaded.furnace_at_mut(cell).expect("restored furnace").input = None;
+    let unlit = tick_all(&mut loaded);
+    assert_eq!(unlit.changes.len(), 1);
+    assert_eq!((unlit.changes[0].new_block, unlit.changes[0].meta), (FURNACE, front));
+    assert_eq!(loaded.meta_at(5, 70, 5), front);
 }
 
 #[test]
@@ -918,14 +1017,14 @@ fn flower_survives_save_load_as_a_plain_plant() {
 /// before all three face tables. Encode the actual appended fields rather
 /// than guessing their size; nested fixed tuples add no bincode length prefix.
 fn pre_overlay_world_save_bytes(full: &WorldSave) -> Vec<u8> {
-    assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 71, "re-find the appended suffix if another world field is added");
+    assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 72, "re-find the appended suffix if another world field is added");
     assert!(full.face_overlays.is_empty() && full.face_blueprints.is_empty() && full.face_blueprint_blanks.is_empty());
-    assert!(full.local_personal.is_none() && full.quest_world.is_none() && full.authority_clock.is_none() && full.block_authors.is_none() && full.region_use.is_none() && full.plan_builds.is_none() && full.plot_succession.is_none() && full.site_boards.is_none() && full.weather_clear_until.is_none() && full.player_offhands.is_none() && full.places.is_none() && full.plan_keep.is_none() && full.plan_makers.is_none() && full.plan_marks.is_none() && full.works.is_none() && full.sign_writers.is_empty() && full.library_shelves.is_none());
+    assert!(full.local_personal.is_none() && full.quest_world.is_none() && full.authority_clock.is_none() && full.block_authors.is_none() && full.region_use.is_none() && full.plan_builds.is_none() && full.plot_succession.is_none() && full.site_boards.is_none() && full.weather_clear_until.is_none() && full.player_offhands.is_none() && full.places.is_none() && full.plan_keep.is_none() && full.plan_makers.is_none() && full.plan_marks.is_none() && full.works.is_none() && full.sign_writers.is_empty() && full.library_shelves.is_none() && full.crop_clocks.is_empty());
     let suffix = bincode::serialize(&(
         (&full.face_overlays, &full.face_blueprints, &full.face_blueprint_blanks, &full.workshop, &full.carts, &full.graves, &full.waypoints, &full.block_meta),
         (&full.power_devices, &full.signs, &full.item_frames, &full.locked_slots, &full.hostile_acts, &full.rigs, &full.exhibits, &full.composters),
         (&full.saved_mobs, &full.satoshi, &full.dispensers, &full.rig_clips, &full.local_personal, &full.quest_world, &full.worldgen_version, &full.authority_clock, &full.block_authors, &full.region_use, &full.plan_builds, &full.plot_succession, &full.site_boards, &full.weather_clear_until, &full.player_offhands, &full.places),
-        (&full.plan_keep, &full.plan_makers, &full.plan_marks, &full.gates, &full.works, &full.sign_writers, &full.library_shelves),
+        (&full.plan_keep, &full.plan_makers, &full.plan_marks, &full.gates, &full.works, &full.sign_writers, &full.library_shelves, &full.crop_clocks),
     )).expect("encode the actual appended suffix");
     let mut bytes = bincode::serialize(full).expect("serialize WorldSave");
     assert!(bytes.ends_with(&suffix), "the retained old fields must precede the exact appended suffix");
@@ -1729,4 +1828,26 @@ fn a_container_with_more_slots_than_the_game_makes_is_cut() {
     assert_eq!(back.chests[0].data.slots.len(), crate::chest::ChestTier::Iron.slots());
     assert_eq!(back.dispensers[0].data.chest.slots.len(), crate::dispenser::DISPENSER_SLOTS);
     assert_eq!(back.graves[0].data.slots.len(), crate::grave::GRAVE_SLOTS);
+}
+
+#[test]
+fn generated_crop_clock_reloads_before_the_first_stage_change() {
+    use crate::{block, growth};
+    let _guard = save::WorldsRootGuard::new("generated-crop-clock");
+    let mut world = World::new();
+    let cell = (5, 70, -1);
+    world.with_worldgen(|w| {
+        w.set_block(5, 69, -1, block::TILLED_SOIL);
+        w.set_block(5, 70, -1, block::WHEAT_STAGE_0);
+    });
+    world.set_sky_light_at(5, 70, -1, 15);
+    for pass in 1..=4 {
+        assert!(growth::advance_crops(&mut world, pass * growth::FARM_SCAN_TICKS, [cell]).is_empty());
+    }
+    let player = make_slot(0, Vec3::new(0.5, 70.0, 1.5), 0.0, 0.0, 20.0);
+    save::save_world("generated", &world, &[player], 99, &[], &[], None, None).expect("save");
+    let mut loaded = World::new();
+    save::load_world("generated", &mut loaded).expect("reload");
+    assert_eq!(loaded.get_block(5, 70, -1), block::WHEAT_STAGE_0);
+    assert_eq!(loaded.crop_clocks[&cell], world.crop_clocks[&cell]);
 }

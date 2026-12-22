@@ -30,7 +30,7 @@
 
 use glam::Vec3;
 
-use crate::entity::{Flying, MobKind, Position, Velocity};
+use crate::entity::{Flying, MobKind, OnGround, Position, Velocity};
 use crate::mob::{self, MobType};
 use crate::mob_ai::{AiState, MobAi};
 
@@ -151,21 +151,21 @@ fn set_facing(ecs: &mut hecs::World, id: hecs::Entity, dir: Vec3) {
 pub fn dispatch_rabbits(ecs: &mut hecs::World, player_positions: &[Vec3], tick: u64) {
     use crate::rabbit_ai::{self, RabbitAction, RabbitData};
 
-    let mut rabbits: Vec<(hecs::Entity, Vec3, RabbitData)> = Vec::new();
-    for (id, (pos, kind, data, ai)) in ecs
-        .query::<(&Position, &MobKind, &RabbitData, &MobAi)>()
+    let mut rabbits: Vec<(hecs::Entity, Vec3, RabbitData, bool)> = Vec::new();
+    for (id, (pos, kind, data, ai, on_ground)) in ecs
+        .query::<(&Position, &MobKind, &RabbitData, &MobAi, &OnGround)>()
         .iter()
     {
         if crate::combat::entity_is_dead(ecs, id) { continue; }
         if kind.0 == MobType::Rabbit && !generic_owns(&ai.state) {
-            rabbits.push((id, pos.0, *data));
+            rabbits.push((id, pos.0, *data, on_ground.0));
         }
     }
     if rabbits.is_empty() {
         return;
     }
     let speed = mob::mob_def(MobType::Rabbit).speed / 20.0;
-    for (id, pos, data) in rabbits {
+    for (id, pos, data, on_ground) in rabbits {
         if crate::combat::entity_is_dead(ecs, id) { continue; }
         let nearest = nearest_player(pos, player_positions);
         let (next, action) = rabbit_ai::tick_rabbit(&data, (pos.x, pos.y, pos.z), nearest, tick);
@@ -178,7 +178,9 @@ pub fn dispatch_rabbits(ecs: &mut hecs::World, player_positions: &[Vec3], tick: 
                 if let Ok(mut vel) = ecs.get::<&mut Velocity>(id) {
                     vel.0.x = dir.x * speed * RABBIT_HOP_SPEED_MULT;
                     vel.0.z = dir.z * speed * RABBIT_HOP_SPEED_MULT;
-                    vel.0.y = RABBIT_HOP_JUMP;
+                    if on_ground {
+                        vel.0.y = RABBIT_HOP_JUMP;
+                    }
                 }
                 set_facing(ecs, id, dir);
             }
@@ -187,8 +189,12 @@ pub fn dispatch_rabbits(ecs: &mut hecs::World, player_positions: &[Vec3], tick: 
                 if let Ok(mut vel) = ecs.get::<&mut Velocity>(id) {
                     vel.0.x = away.x * speed * RABBIT_FLEE_SPEED_MULT;
                     vel.0.z = away.z * speed * RABBIT_FLEE_SPEED_MULT;
-                    // A fleeing rabbit hops too — keep the bounce.
-                    vel.0.y = RABBIT_HOP_JUMP;
+                    // FleeFrom is emitted every tick while the player is
+                    // close. Only take off from the ground, allowing gravity
+                    // to finish the current arc before the next hop.
+                    if on_ground {
+                        vel.0.y = RABBIT_HOP_JUMP;
+                    }
                 }
                 set_facing(ecs, id, away);
             }
@@ -406,30 +412,160 @@ pub fn dispatch_horses(ecs: &mut hecs::World, tick: u64) {
     }
 }
 
+// --- Food lures and water avoidance ------------------------------------
+
+/// Livestock notice their food in a living player's selected hand within
+/// six blocks. They walk to a comfortable stopping distance and look at
+/// the player until the food is put away. Showing food does not consume it.
+const FOOD_LURE_RANGE: f32 = 6.0;
+const FOOD_LURE_STOP: f32 = 1.5;
+const FOOD_LURE_SPEED: f32 = 2.5 / 20.0;
+
+pub fn dispatch_food_lures(
+    ecs: &mut hecs::World,
+    world: &crate::world::World,
+    registry: &crate::block::BlockRegistry,
+    players: &[Vec3],
+    held: &[crate::protocol::ItemRef],
+) {
+    use crate::entity::Hitbox;
+    use crate::item::MaterialId;
+    use crate::protocol::ItemRef;
+
+    if !held.iter().any(|&item| item == ItemRef::Material(MaterialId::Wheat as u16)
+        || item == ItemRef::Material(MaterialId::Potato as u16)) {
+        return;
+    }
+
+    for (_, (kind, pos, hitbox, velocity, ai, health)) in ecs.query_mut::<(
+        &MobKind, &Position, &Hitbox, &mut Velocity, &mut MobAi, Option<&crate::combat::Health>,
+    )>() {
+        if health.is_some_and(|h| h.is_dead()) || matches!(ai.state, AiState::Flee { .. }) {
+            continue;
+        }
+        let food = match kind.0 {
+            MobType::Sheep | MobType::Cow => MaterialId::Wheat,
+            MobType::Pig => MaterialId::Potato,
+            _ => continue,
+        };
+        let nearest = players.iter().zip(held).filter_map(|(&player, &item)| {
+            let distance_sq = (player - pos.0).length_squared();
+            (item == ItemRef::Material(food as u16) && distance_sq <= FOOD_LURE_RANGE.powi(2))
+                .then_some((player, distance_sq))
+        }).min_by(|a, b| a.1.total_cmp(&b.1));
+        let Some((player, _)) = nearest else { continue };
+        let delta = Vec3::new(player.x - pos.0.x, 0.0, player.z - pos.0.z);
+        let distance = delta.length();
+        let dir = delta.normalize_or_zero();
+        if distance > 0.0 {
+            ai.facing = dir.z.atan2(dir.x);
+        }
+        let step = dir * (distance - FOOD_LURE_STOP).clamp(0.0, FOOD_LURE_SPEED);
+        let step = if crate::mob_ai::can_walk_to(pos.0 + step, hitbox, world, registry, true) {
+            step
+        } else {
+            Vec3::ZERO
+        };
+        velocity.0.x = step.x;
+        velocity.0.z = step.z;
+    }
+}
+
+/// Area of an animal's footprint where the first landing surface is water.
+/// Looking down through air catches a pond below a bank while a rabbit is
+/// still airborne. A dry solid surface (including a bridge over water) ends
+/// the search. Measuring area also guards an animal already at the edge: it
+/// may move away or along the bank, but not lean farther out over the pond.
+fn wet_footprint(world: &crate::world::World, registry: &crate::block::BlockRegistry, pos: Vec3, width: f32) -> f32 {
+    let half = width * 0.5;
+    let min_x = pos.x - half;
+    let max_x = pos.x + half;
+    let min_z = pos.z - half;
+    let max_z = pos.z + half;
+    let mut wet = 0.0;
+    for x in min_x.floor() as i32..max_x.ceil() as i32 {
+        for z in min_z.floor() as i32..max_z.ceil() as i32 {
+            for y in (0..=pos.y.floor() as i32).rev() {
+                if world.is_water(x, y, z) {
+                    let x = x as f32;
+                    let z = z as f32;
+                    wet += (max_x.min(x + 1.0) - min_x.max(x)) * (max_z.min(z + 1.0) - min_z.max(z));
+                    break;
+                }
+                if world.mob_solid(x, y, z, registry) {
+                    break;
+                }
+            }
+        }
+    }
+    wet
+}
+
+/// Final autonomous ground movement check. Species movement, including a
+/// horse's own herd wander and a pet following its owner, must avoid water.
+/// If already knocked or dragged in, buoyancy and the shore drive still
+/// help it out. Leads and ridden movement are applied after this phase.
+pub fn avoid_land_water(
+    ecs: &mut hecs::World,
+    world: &crate::world::World,
+    registry: &crate::block::BlockRegistry,
+) {
+    use crate::entity::Hitbox;
+    for (_, (kind, pos, hitbox, velocity, ai, flying, ridden, health)) in ecs.query_mut::<(
+        &MobKind, &Position, &Hitbox, &mut Velocity, &mut MobAi, Option<&Flying>,
+        Option<&crate::entity::Ridden>, Option<&crate::combat::Health>,
+    )>() {
+        if crate::mob_ai::is_aquatic(kind.0) || flying.is_some() || ridden.is_some()
+            || health.is_some_and(|h| h.is_dead()) {
+            continue;
+        }
+        let water_at = |p: Vec3| world.is_water(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+        if water_at(pos.0) {
+            let shore = crate::mob_ai::swim_dir_to_land(pos.0, world, registry);
+            let speed = mob::mob_def(kind.0).speed / 20.0;
+            let dir = shore.map_or(Vec3::ZERO, |facing| {
+                ai.facing = facing;
+                Vec3::new(facing.cos(), 0.0, facing.sin())
+            });
+            velocity.0.x = dir.x * speed;
+            velocity.0.z = dir.z * speed;
+            continue;
+        }
+        let movement = Vec3::new(velocity.0.x, 0.0, velocity.0.z);
+        if movement == Vec3::ZERO {
+            continue;
+        }
+        let next = pos.0 + movement;
+        if water_at(next) || wet_footprint(world, registry, next, hitbox.width)
+                > wet_footprint(world, registry, pos.0, hitbox.width) + 1e-6 {
+            velocity.0.x = 0.0;
+            velocity.0.z = 0.0;
+        }
+    }
+}
+
 // --- Squid (Animals Wave 2) ----------------------------------------------
 
 /// Dispatch squid aquatic drift + suffocation. Squid live in water (the
 /// generic AI already exempts them from the swim-to-shore march); this drives
-/// their gentle 3-D drift and applies suffocation damage when they end up on
-/// land.
+/// their 3-D drift and shark idle swimming. Fish and squid suffocate on land.
 pub fn dispatch_squids(ecs: &mut hecs::World, world: &crate::world::World, tick: u64) {
     use crate::squid_ai::{self, SquidAction, SquidData};
 
-    // Squid + the aquatic-wave Fish + Glow Squid all drift via SquidData.
-    let mut squids: Vec<(hecs::Entity, Vec3, MobType, SquidData)> = Vec::new();
+    // Every aquatic species uses the same drift component. Struck squid and
+    // fish keep their flee drive while their suffocation timers still run.
+    let mut squids = Vec::new();
     for (id, (pos, kind, data, ai)) in
         ecs.query::<(&Position, &MobKind, &SquidData, &MobAi)>().iter()
     {
-        if matches!(kind.0, MobType::Squid | MobType::Fish | MobType::GlowSquid)
-            && !generic_owns(&ai.state)
-        {
-            squids.push((id, pos.0, kind.0, data.clone()));
+        if crate::mob_ai::is_aquatic(kind.0) {
+            squids.push((id, pos.0, kind.0, data.clone(), matches!(ai.state, AiState::Flee { .. })));
         }
     }
     if squids.is_empty() {
         return;
     }
-    for (id, pos, kind, data) in squids {
+    for (id, pos, kind, data, fleeing) in squids {
         if crate::combat::entity_is_dead(ecs, id) { continue; }
         let speed = mob::mob_def(kind).speed / 20.0;
         let (next, action) = squid_ai::tick_squid(
@@ -442,18 +578,29 @@ pub fn dispatch_squids(ecs: &mut hecs::World, world: &crate::world::World, tick:
             *d = next;
         }
         match action {
-            SquidAction::DriftToward { x, y, z } => {
-                let dir = Vec3::new(x - pos.x, y - pos.y, z - pos.z).normalize_or_zero();
+            SquidAction::DriftToward { x, y, z } if !fleeing => {
+                let delta = Vec3::new(x - pos.x, y - pos.y, z - pos.z);
+                let dir = delta.normalize_or_zero();
                 if let Ok(mut v) = ecs.get::<&mut Velocity>(id) {
-                    v.0 = dir * speed;
+                    v.0 = dir * speed.min(delta.length());
                 }
+                set_facing(ecs, id, Vec3::new(dir.x, 0.0, dir.z));
             }
-            SquidAction::SuffocateTick => {
+            SquidAction::SuffocateTick if kind != MobType::Shark => {
                 if let Ok(mut h) = ecs.get::<&mut crate::combat::Health>(id) {
                     h.take_damage(1.0);
                 }
             }
-            SquidAction::NoOp => {}
+            SquidAction::NoOp | SquidAction::SuffocateTick if !fleeing => {
+                if let Ok(mut v) = ecs.get::<&mut Velocity>(id) {
+                    v.0.x = 0.0;
+                    v.0.z = 0.0;
+                    if world.is_water(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32) {
+                        v.0.y = 0.0;
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -504,11 +651,11 @@ pub fn dispatch_sharks(
             .filter(|(_, p)| {
                 world.is_water(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32)
             })
-            .map(|(i, p)| (i, *p, (p.x - pos.x).hypot(p.z - pos.z)))
+            .map(|(i, p)| (i, *p, p.distance(pos)))
             .filter(|(_, _, d)| *d <= SHARK_HUNT_RANGE)
             .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
         let Some((slot, ppos, dist)) = target else {
-            continue; // no prey in reach → idle drift (generic)
+            continue; // no prey in reach → aquatic drift
         };
         // Swim straight at the prey (3-D), its horizontal advance stopping at
         // the swimmer's box (`mob_ai::melee_approach_step`, playtest
@@ -948,6 +1095,7 @@ mod tests {
         ecs.spawn((
             Position(pos),
             Velocity(Vec3::ZERO),
+            OnGround(true),
             MobKind(MobType::Rabbit),
             MobAi::new(),
             data,
@@ -971,13 +1119,14 @@ mod tests {
         let players = vec![Vec3::new(500.0, 64.0, 500.0)]; // far away
         let mut hop_ticks = 0;
         for t in 0..200 {
+            ecs.get::<&mut Velocity>(id).unwrap().0 = Vec3::ZERO;
             dispatch_rabbits(&mut ecs, &players, t);
             let v = ecs.get::<&Velocity>(id).unwrap().0;
             if v.y > 0.0 {
                 hop_ticks += 1;
             }
         }
-        assert!(hop_ticks >= 5, "rabbit should hop several times in 200 ticks, got {hop_ticks}");
+        assert_eq!(hop_ticks, 6, "rabbit should hop six times in 200 ticks");
     }
 
     #[test]
@@ -989,6 +1138,58 @@ mod tests {
         dispatch_rabbits(&mut ecs, &players, 10);
         let v = ecs.get::<&Velocity>(id).unwrap().0;
         assert!(v.x < 0.0, "rabbit should flee west (−x) from a player to its east, got vx={}", v.x);
+    }
+
+    #[test]
+    fn fleeing_rabbit_keeps_bouncing_along_the_ground_without_flying_upwards() {
+        use crate::block::{self, BlockRegistry};
+        use crate::entity::{self, OnGround};
+        let registry = BlockRegistry::new();
+        let mut world = crate::world::World::new();
+        for x in -32..=32 {
+            for z in -3..=3 {
+                world.set_block(x, 63, z, block::STONE);
+            }
+        }
+
+        // Check both a stationary threat and a player who keeps pace with a
+        // rabbit trying to flee. The latter keeps its flee action active.
+        for following in [false, true] {
+            let mut ecs = hecs::World::new();
+            let start = Vec3::new(0.5, 64.0, 0.5);
+            let id = entity::spawn_mob(&mut ecs, MobType::Rabbit, start);
+            entity::tick_entities(&mut ecs, &world, &registry);
+            assert!(ecs.get::<&OnGround>(id).unwrap().0);
+            let mut peak = start.y;
+            let mut relaunched_in_air = false;
+            let ticks = if following { 80 } else { 28 };
+            for tick in 1..=ticks {
+                let pos = ecs.get::<&Position>(id).unwrap().0;
+                let player = Vec3::new(if following { pos.x + 2.0 } else { 2.5 }, start.y, start.z);
+                let players = [player];
+                crate::mob_ai::tick_mob_ai_with_targets(&mut ecs, &world, &registry, &players, &players);
+                let grounded = ecs.get::<&OnGround>(id).unwrap().0;
+                let vy = ecs.get::<&Velocity>(id).unwrap().0.y;
+                dispatch_rabbits(&mut ecs, &players, tick);
+                relaunched_in_air |= !grounded && ecs.get::<&Velocity>(id).unwrap().0.y != vy;
+                entity::tick_entities(&mut ecs, &world, &registry);
+                peak = peak.max(ecs.get::<&Position>(id).unwrap().0.y);
+            }
+            let end = ecs.get::<&Position>(id).unwrap().0;
+            assert!(peak > start.y + 0.2 && peak < start.y + 0.65, "a fleeing rabbit should make small hops; height above floor: {} (following: {following})", peak - start.y);
+            assert!(!relaunched_in_air, "a fleeing rabbit must never renew its vertical impulse in mid-air");
+            let min_escape = if following { 15.0 } else { 5.9 };
+            assert!(start.x - end.x > min_escape, "rabbit failed to escape horizontally, ended at {end:?}");
+        }
+    }
+
+    #[test]
+    fn periodic_idle_hop_never_relaunches_a_falling_rabbit() {
+        let mut ecs = hecs::World::new();
+        let id = crate::entity::spawn_mob(&mut ecs, MobType::Rabbit, Vec3::new(0.5, 70.0, 0.5));
+        ecs.get::<&mut Velocity>(id).unwrap().0.y = -0.2;
+        dispatch_rabbits(&mut ecs, &[], crate::rabbit_ai::HOP_PERIOD_TICKS);
+        assert_eq!(ecs.get::<&Velocity>(id).unwrap().0.y, -0.2);
     }
 
     #[test]
@@ -1842,7 +2043,10 @@ mod tests {
     #[test]
     fn a_hunting_shark_stops_at_the_swimmers_box() {
         chase_then_shove(MobType::Shark, true, &|ecs, world, players, t| {
-            let _ = dispatch_sharks(ecs, world, players, t);
+            let bites = dispatch_sharks(ecs, world, players, t);
+            if t == 99 {
+                assert!(bites.iter().any(|b| b.target_slot == 0), "the stopped shark must still bite");
+            }
         });
     }
 }

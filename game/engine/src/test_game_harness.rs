@@ -301,6 +301,9 @@ mod tests {
     #[path = "campfire_meal.rs"]
     mod campfire_meal;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "scythe.rs"]
+    mod scythe;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "authorship.rs"]
     mod authorship;
     #[cfg(not(target_arch = "wasm32"))]

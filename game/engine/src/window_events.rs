@@ -532,7 +532,7 @@ fn apply_to(parts: &mut Parts, debt: &mut crate::container_window::CorrectionDeb
             Effect::Viewed
         }
         WindowEvent::Grant(stack) | WindowEvent::RewardGrant { stack, .. } => {
-            let rest = parts.inv.add_item(stack.clone()).map_or(0, |r| r.count);
+            let rest = parts.inv.add_pickup(stack.clone(), parts.offhand.as_mut()).map_or(0, |r| r.count);
             Effect::Granted { landed: stack.count.saturating_sub(rest) }
         }
         WindowEvent::Take { slot, hand, item, n, .. } => Effect::Took {
@@ -1149,7 +1149,7 @@ pub fn return_unfit(sp: &mut ServerPlayer, event: u32, count: u8, now: u64) -> O
             Some(&mut sp.craft_grid),
             Some(&mut sp.cursor),
             None,
-            None,
+            Some(&mut sp.offhand),
             None,
             crate::hands::Hand::Main,
             &item,
@@ -2108,6 +2108,24 @@ mod tests {
             stage_strict_effects(&sp, &registry, &[WindowEvent::WearShield { slot: 0, hand: Hand::Main, durability: shield.durability, amount: 5 }]).is_err(),
             "no shield anywhere: refused",
         );
+    }
+
+    #[test]
+    fn grant_to_a_full_pack_can_top_up_the_offhand_only_once() {
+        let mut sp = joiner();
+        for i in 0..36 {
+            sp.inventory.set_slot(i, Some(ItemStack::new_block(crate::block::STONE, 64)));
+        }
+        sp.offhand = Some(bread(61));
+        let seq = queue(&mut sp, WindowEvent::Grant(bread(7)), 0);
+        assert_eq!(effective_window(&sp).offhand, Some(bread(64)));
+        assert_eq!(sp.offhand, Some(bread(61)));
+        apply_through(&mut sp, seq, 0);
+        assert_eq!(sp.offhand, Some(bread(64)));
+        assert_eq!(sp.possession.grant_overflow, 4);
+        assert_eq!(return_unfit(&mut sp, seq, 5, 1), Some(bread(5)));
+        assert_eq!(sp.offhand, Some(bread(63)));
+        assert_eq!(return_unfit(&mut sp, seq, 5, 2), None);
     }
 
     #[test]

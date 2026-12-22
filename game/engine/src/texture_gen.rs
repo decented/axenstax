@@ -603,7 +603,7 @@ pub fn generate_textures() -> Vec<Vec<u8>> {
     // #132 — per-species WOOD textures, 426..=440 (3 per species: log_side,
     // log_top, planks; lock-step with TEXTURE_KEYS + the TEX_* consts). Mirrors
     // the leaf retint above; finishes the per-species trees (#130 did canopies).
-    textures.push(gen_species_log_side(906, 205, 200, 185)); // 426 birch log side  — pale cream bark
+    textures.push(gen_species_log_side(906, 229, 229, 225)); // 426 birch log side — white bark
     textures.push(gen_species_log_top(907, 210, 195, 160));  // 427 birch log top
     textures.push(gen_species_planks(908, 225, 215, 180));   // 428 birch planks
     textures.push(gen_species_log_side(909, 115, 70, 48));   // 429 spruce log side — reddish-brown
@@ -3869,7 +3869,7 @@ fn gen_item_cooked_mutton() -> Vec<u8> {
 
 // ─── Torch (Wave 18) ───
 
-fn gen_torch() -> Vec<u8> {
+pub(crate) fn gen_torch() -> Vec<u8> {
     let mut px = vec![0u8; PIXELS];
     // A transparent background (alpha 0) that keeps its old dark colour, so a
     // path that ignores alpha looks as it did: the placed torch samples only
@@ -4622,7 +4622,9 @@ fn gen_crack_stage(stage: u8) -> Vec<u8> {
     };
 
     for c in 0..num_cracks {
-        let seed = s.wrapping_mul(1000).wrapping_add(c.wrapping_mul(37)).wrapping_add(7);
+        // Keep the same fracture as damage accumulates. Only its length,
+        // thickness and opacity grow, with one new branch per stage.
+        let seed = c.wrapping_mul(37).wrapping_add(7);
         // Start near the block centre, jittered.
         let mut x = center + (px_hash(c, 0, seed) % 5) as i32 - 2;
         let mut y = center + (px_hash(0, c, seed) % 5) as i32 - 2;
@@ -6493,6 +6495,17 @@ mod tests {
 
     /// Heavier stages must be visibly denser than the hairline stage, so the
     /// overlay communicates progress rather than looking identical throughout.
+    #[test]
+    fn every_existing_crack_survives_the_next_stage() {
+        for stage in 1..=9 {
+            let old = gen_crack_stage(stage - 1);
+            let new = gen_crack_stage(stage);
+            for (a, b) in old.chunks_exact(4).zip(new.chunks_exact(4)) {
+                assert!(a[3] <= b[3], "lost a crack at stage {stage}");
+            }
+        }
+    }
+
     #[test]
     fn crack_density_increases_with_stage() {
         let texs = generate_textures();

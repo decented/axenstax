@@ -503,9 +503,11 @@ pub(crate) const ARENA_ONLINE_REFUSAL: &str =
 /// exhibits, scheduled updates and power floods (audit 2026-09-27, P3).
 pub(crate) fn clear_per_world_fields(world: &mut World) {
     world.block_meta.clear();
+    world.crop_clocks.clear();
     world.scheduler = Default::default();
     world.power = Default::default();
     world.render_hidden.clear();
+    world.falling_visuals.clear();
     world.workshop = Default::default();
     world.waypoints.clear();
     world.exhibits.clear();

@@ -338,6 +338,13 @@ block array. This keeps the hot path (block lookups) fast and cache-friendly.
 > saved — it's rederived on load by `power::reseed_on_load` (enqueue every device → the next
 > `power_tick` recomputes lit cables/lamps). Full design: `docs/foundations/2026-06-17-electricity-power-logic.md`.
 
+> **Log axes (0.11.0).** The existing sparse byte stores 0 for an upright trunk,
+> `0xd5` for an east–west beam and `0xd3` for north–south. Only those two exact
+> values on logs indicate horizontal timber. The tag keeps ordinary old facing,
+> wall-support and fluid bytes upright. A tap and its cooldown preserve a rubber
+> beam's axis. Removing the log clears its axis. The same byte travels in the
+> chunk push, `BlockChange.meta` and version 3 Plan cells. No new field is needed.
+
 > **F1 block-shape foundation (2026-06-19):** the meta byte above is now also the
 > orientation/variant store for **shaped blocks**. `block_shape::shape_of(id)` maps a block
 > to its geometry (`FullCube` is the default — the ~280 existing blocks are untouched;
@@ -2098,10 +2105,11 @@ kept it. A sapling growing at the edge did the same at canopy height. Tests:
 *Sources follow the column.* `ColumnSims::stream_out` forgets the column's
 water and lava sources (`WaterSystem` / `LavaSystem::forget_column`; sources
 are indexed by column in `fluids::SourceSet`), so the sets no longer grow with
-every column ever loaded. `stream_in`'s `register_column_sources` re-adds them. Retraction's
-`can_reach_source` treats a fluid cell in a column that is not present as fed,
-so forgetting a column's sources never drains the flow they feed across the
-border. On restore, `register_column_sources` and `register_column_fires`
+every column ever loaded. `stream_in`'s `register_column_sources` re-adds them.
+Water reads a neighbouring evicted cell's saved level when checking the
+live side of a border. Lava's `can_reach_source` treats an evicted lava cell
+as fed. Neither system changes dormant cells. On restore,
+`register_column_sources` and `register_column_fires`
 re-adopt the column's fluids and fires.
 
 *What is a source (review fix 2026-11-09).* Registration (world open, stream-in,
@@ -2119,9 +2127,16 @@ none, a sideways flow carries its level (water 1–7, lava 1–3, written by
 `tick_spread` / `lava::place_flow`), a falling cell the mark. Before, every water
 and lava cell registered, so after any reload or walk-away a poured water sheet
 never drained and its edges re-spread 7, and a lava rim crept 3 blocks further
-every load. Old worlds: water flows saved with a level are flow again (fed ones
-stay; an orphaned sheet stays until a retraction reaches it; a load drains
-nothing); water that fell, and every lava cell, saved before the fix read as
+every load. From 0.11.0, a rescan also queues water flow missing its feed
+for a check on the next fluid tick (Spec 05 §7.2). This resumes drainage
+after saving during a bucket collection or restoring an evicted downstream
+column. A saved level-one edge with an absent neighbour waits for its
+possible upstream column to load. A joined client only indexes sources
+and receives level changes from its host. Registration itself changes no
+blocks. The level and falling mark
+already survive a save, and authority checkpoints keep the exact queues.
+Old worlds: water flows saved with a level are flow again. Water that fell,
+and every lava cell, saved before the 2026-11-09 fix read as
 sources, so an old lava rim beside air flows up to 3 blocks once more on the
 first load after the fix, writing levels, and then keeps its extent. The
 authority checkpoint's source rescan (`SourceSet::delta_from_rescan`) stays every
@@ -2798,18 +2813,35 @@ against the slice before allocating.
       have made new saves unreadable to shipped builds, and a 4-byte header magic
       collides with a legacy save's leading `seed: u32`; an 8-byte trailing magic
       at the very end of a footer-less save is not a realistic collision.
-    - **`SAVE_FORMAT_VERSION`** = `WORLD_SAVE_FIELD_COUNT` (71 since the Libraries' `library_shelves` field, 70 from Tier 3 books' `sign_writers` field, 69 from Tier 3 S9-2's `works` field,
+    - **`SAVE_FORMAT_VERSION`** = `WORLD_SAVE_FIELD_COUNT` (72 since `crop_clocks`, 71 from the Libraries' `library_shelves` field, 70 from Tier 3 books' `sign_writers` field, 69 from Tier 3 S9-2's `works` field,
       2026-11-24: `quest_world` was 54, `worldgen_version` 55, `authority_clock` 56,
       `block_authors` 57, `region_use` 58, `plan_builds` 59, `plot_succession` 60, `site_boards` 61,
-      `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65, `plan_makers` 66, `plan_marks` 67, `gates` 68, `works` 69, `sign_writers` 70, `library_shelves` 71) +
-      `SAVE_LAYOUT_REVISION` (20 for the Aqueduct in field 69) = 91.
-      The current `SAVE_FORMAT_VERSION` is `91` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
+      `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65, `plan_makers` 66, `plan_marks` 67, `gates` 68, `works` 69, `sign_writers` 70, `library_shelves` 71, `crop_clocks` 72) +
+      `SAVE_LAYOUT_REVISION` (20) = 92.
+      The current `SAVE_FORMAT_VERSION` is `92` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
       for `WorldSave` must equal `WORLD_SAVE_FIELD_COUNT` (so appending a field
       without bumping the version fails), and the tolerant reader must consume every
       byte of a current save (so a field listed in its struct literal without a read
       fails). Incompatible nested changes are invisible to both tripwires. Bump
       `SAVE_LAYOUT_REVISION` by hand for new fields or variants inside a saved type,
       retypes and ids that older builds would discard.
+    - **Field 72, `crop_clocks` (format 92, 0.11.0).** Appended after `library_shelves`.
+      A position-sorted `Vec<(i32, i32, i32, u8)>` holds one row per timed, immature
+      crop. The high three bits of the byte select the planting's duration and the
+      low five hold the number of checks completed in its current stage plus one
+      (Spec 05 §3.9). Only a valid clock for the actual crop stage is restored.
+      A generated crop keeps its column in the save from its first timed check.
+      An older save has no clocks. Its crops resume from their visible stage,
+      ignoring any stale facing bytes in `block_meta`. Archives, exports, forks and
+      handovers retain the clocks. Visitors only receive visible stage changes.
+      The wooden and iron scythes share `ToolType` index 15 following Grappling Hook at 14.
+      The field count increase protects that new variant in the same release, so
+      layout revision 20 stays fixed. Footer 91 has exactly 71 fields and 92 has 72.
+      The local reader accepts 0.10.0 worlds (footer 91). Back up the whole world
+      before opening it because even an autosave can write 92. Restore the backup to
+      return to 0.10.0. A multiplayer handover needs an exact current footer.
+      The horizontal facing in saved block metadata fixes each hand-placed furnace's
+      front. Both lit states use the same direction. Unmarked furnaces face north.
     - **Layout revision 5 (format 61, living world S3, 2026-11-08): block ids 373..=375.**
       `FEAST_TABLE` (373), `FEAST_MARKER` (374) and `COMMONS_STONE` (375) follow the
       building variants (320..=372). Like revision 4, a build that does not know a block id
@@ -3156,7 +3188,8 @@ against the slice before allocating.
         a slab's half; a door's facing, top bit, open bit and hinge (aux bit 0); a trapdoor's and gate's facing and state;
         a bed's facing and foot bit; a sign's, item frame's, button's and lever's facing (not a lever's latch); a torch's
         or ladder's recorded wall (the whole byte, only when it carries the recorded-face signature); a hanging lantern's
-        bit; a piston's, dispenser's, dropper's and power device's facing; a snow layer's depth. Everything else is 0
+        bit; a piston's, dispenser's, dropper's and power device's facing; a snow layer's depth and the axis
+        of a log beam. A quarter turn exchanges the two horizontal axes. Everything else is 0
         (water and lava levels, a shelf's fill, a crop's kind, connecting blocks). The binary form of a cell is
         unchanged (four fields); a `PlanData` of version 3 (`plan::META_PLAN_VERSION`) encodes, after `mark`,
         `cell_meta: Vec<u8>` of exactly one byte per cell, in cell order, and a reader refuses any other length. A Plan
@@ -3314,7 +3347,7 @@ against the slice before allocating.
       `SavedWork.id` in field 69. The Library (id 3, 2026-12-13) joined this revision before any release carried it. The shelves' field makes
       the footer 91, so a development build that wrote 90 and does not know id 3 refuses such a world. Format 89 can decode the bytes, but one unknown
       Work fails validation of the entire table. A keeping world would start with no Works and write that
-      loss back on the next save. Every new `world.dat` therefore carries footer 90 or later (91 now), even without
+      loss back on the next save. Every new `world.dat` therefore carries footer 90 or later (92 now), even without
       either. `FOOTER_FIELD_COUNTS` retains `(89, [70])` and adds `(90, [70])`. Both require all 70
       fields with the same encoding and bounds. The earlier footer rows and legacy reader stay in place.
       - **Upgrade and recovery.** Desktop, Android and dedicated servers check both the manual and

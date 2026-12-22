@@ -214,6 +214,7 @@ fn the_build(w: &mut crate::world::World) {
         w.set_block(x, y, z, id);
         w.set_meta((x, y, z), m);
     };
+    put(3, y, 2, block::BIRCH_LOG, meta::LogAxis::X.meta());
     put(0, y, 0, block::STONE_STAIRS, with_facing(0, Facing::North));
     put(0, y, 2, block::STONE_STAIRS, with_state(with_facing(0, Facing::West), 1));
     put(3, y, 0, block::STONE_SLAB, with_facing(0, Facing::Up));
@@ -298,6 +299,10 @@ fn capture_file_load_and_build_keeps_every_state_in_every_turn() {
         want.sort_unstable();
         got.sort_unstable();
         assert_eq!(got, want, "turn {n}");
+        let beam = got.iter().find(|c| c.1 == block::BIRCH_LOG).expect("beam");
+        let axis = if n % 2 == 0 { meta::LogAxis::X } else { meta::LogAxis::Z };
+        assert_eq!(beam.2, axis.meta());
+        assert!(!guide_matches(beam.1, beam.2, 0), "an upright log cannot satisfy the guide");
         // The door stands whole and swings to the turned wall.
         let door = got.iter().find(|&&(_, id, m)| id == block::OAK_DOOR && !block_shape::door_is_top(m)).unwrap();
         let at = [anchor.0 + door.0.0, anchor.1 + 1 + door.0.1, anchor.2 + door.0.2];

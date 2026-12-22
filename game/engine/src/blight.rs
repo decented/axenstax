@@ -57,13 +57,14 @@ pub enum CropKind {
     Cornflower = 7,
     FieldPoppy = 8,
     Buttercup = 9,
+    Berry = 10,
 }
 
 impl CropKind {
-    pub const COUNT: usize = 10;
+    pub const COUNT: usize = 11;
     const ALL: [CropKind; Self::COUNT] = [
         Self::Wheat, Self::Carrot, Self::Potato, Self::Corn, Self::Papyrus,
-        Self::Cotton, Self::Hemp, Self::Cornflower, Self::FieldPoppy, Self::Buttercup,
+        Self::Cotton, Self::Hemp, Self::Cornflower, Self::FieldPoppy, Self::Buttercup, Self::Berry,
     ];
 
     pub fn index(self) -> u8 {
@@ -90,6 +91,7 @@ pub fn kind_of_block(b: BlockId) -> Option<CropKind> {
         CORNFLOWER | CORNFLOWER_STAGE_0..=CORNFLOWER_STAGE_2 => CropKind::Cornflower,
         FIELD_POPPY | FIELD_POPPY_STAGE_0..=FIELD_POPPY_STAGE_2 => CropKind::FieldPoppy,
         BUTTERCUP | BUTTERCUP_STAGE_0..=BUTTERCUP_STAGE_2 => CropKind::Buttercup,
+        BERRY_BUSH_0..=BERRY_BUSH_3 => CropKind::Berry,
         _ => return None,
     })
 }
@@ -99,7 +101,8 @@ pub fn kind_of_block(b: BlockId) -> Option<CropKind> {
 /// rule `growth::crop_break` uses), so a wild meadow is never counted or blighted.
 pub fn crop_kind(world: &World, x: i32, y: i32, z: i32, b: BlockId) -> Option<CropKind> {
     let kind = kind_of_block(b)?;
-    let wild_form = matches!(b, block::CORNFLOWER | block::FIELD_POPPY | block::BUTTERCUP);
+    let wild_form = matches!(b, block::CORNFLOWER | block::FIELD_POPPY | block::BUTTERCUP
+        | block::BERRY_BUSH_0..=block::BERRY_BUSH_3);
     if wild_form && world.get_block(x, y - 1, z) != block::TILLED_SOIL {
         return None;
     }
@@ -305,9 +308,10 @@ mod tests {
                 if b != block::BLIGHTED_CROP && growth::is_crop(b) {
                     // Back to stage 0 of its own kind, so it keeps "growing".
                     world.set_block(x, y, z, if b >= block::CARROT_STAGE_0 && b <= block::CARROT_STAGE_3 { block::CARROT_STAGE_0 } else { reset_to });
+                    growth::prime_last_check(world, (x, y, z));
                 }
             }
-            growth::tick_growth(world, tick, true, 7, true);
+            growth::tick_growth(world, tick, 7, true);
         }
         count(world, block::BLIGHTED_CROP, n, y)
     }
@@ -397,7 +401,7 @@ mod tests {
         assert_eq!(crops.len(), 128);
         assert!(find_monocultures(&w, &crops).is_empty());
         for p in 1..=200u64 {
-            growth::tick_growth(&mut w, PASS * p, true, 7, true);
+            growth::tick_growth(&mut w, PASS * p, 7, true);
         }
         assert_eq!(growth::collect_crop_positions(&w).len(), 128, "nothing blighted");
     }
@@ -436,9 +440,9 @@ mod tests {
         let ma = find_monocultures(&a, &order_a);
         let mb = find_monocultures(&b, &order_b);
         assert_eq!(ma, mb, "the scan order does not matter");
-        for p in 1..=30u64 {
-            let mut ca = growth::advance_crops_blight(&mut a, PASS * p, true, order_a.clone(), Some(&ma));
-            let mut cb = growth::advance_crops_blight(&mut b, PASS * p, true, order_b.clone(), Some(&mb));
+        for p in 1..=120u64 {
+            let mut ca = growth::advance_crops_blight(&mut a, PASS * p, order_a.clone(), Some(&ma));
+            let mut cb = growth::advance_crops_blight(&mut b, PASS * p, order_b.clone(), Some(&mb));
             ca.sort_by_key(|c| (c.x, c.y, c.z));
             cb.sort_by_key(|c| (c.x, c.y, c.z));
             assert_eq!(ca, cb, "pass {p}");
@@ -586,9 +590,10 @@ mod tests {
                 let b = w.get_block(x, 70, z);
                 if b != block::BLIGHTED_CROP && growth::is_crop(b) {
                     w.set_block(x, 70, z, block::WHEAT_STAGE_0);
+                    growth::prime_last_check(&mut w, (x, 70, z));
                 }
             }
-            total += growth::tick_growth(&mut w, PASS * p, true, 7, allowed)
+            total += growth::tick_growth(&mut w, PASS * p, 7, allowed)
                 .crop_changes
                 .iter()
                 .filter(|c| c.new_block == block::BLIGHTED_CROP)

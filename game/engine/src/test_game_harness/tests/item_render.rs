@@ -4,7 +4,7 @@
 //! from the front, the side and above, each also with the frame empty), a
 //! torch and a stone block held in the hand (first person mid-swing, when the
 //! hand comes into view, and third person from behind, each also empty-handed),
-//! a dropped torch, stone block and tall grass on the ground, a placed tall
+//! a dropped torch, stone block and tall grass, six dropped iron tools, a placed tall
 //! grass at noon (log only: its texture's background is transparent since
 //! the item-model follow-up), a blighted crop next to a mature wheat crop at
 //! noon and by torchlight at midnight, and a placed torch at noon and midnight
@@ -19,7 +19,7 @@
 //!   framed item sits);
 //! - the torch held in the hand, seen from behind in third person, shows and
 //!   has no near-black pixels (not a dark cube);
-//! - the blighted crop is grey: its pixels are far less saturated than the
+//! - the drawn blighted crop is brown, darker and less saturated than the
 //!   healthy wheat's, at noon and by torchlight.
 //!
 //! Run: ITEM_SHOTS_OUT=<dir> cargo test --lib -- --ignored --test-threads=1 --nocapture game_harness_item_looks
@@ -172,10 +172,10 @@ fn hold(hg: &mut HeadlessGame, stack: Option<ItemStack>) {
     p.hotbar_slot = 0;
 }
 
-/// Measure the crops shot `img` against its plant-free `base`; returns the
-/// mean saturation of (wheat, blight).
-fn crop_saturation(hg: &HeadlessGame, label: &str, base: &Img, img: &Img, crops: [(i32, i32, i32); 2]) -> [f32; 2] {
-    let mut sat = [0.0f32; 2];
+/// Measure both crops against a plant-free frame. The built-in tile is
+/// brown. The classic greyscale bake is checked separately in look_art.
+fn check_crop_contrast(hg: &HeadlessGame, label: &str, base: &Img, img: &Img, crops: [(i32, i32, i32); 2]) {
+    let mut stats = [(0.0, 0.0); 2];
     for (i, (kind, at)) in [("wheat", crops[0]), ("blight", crops[1])].into_iter().enumerate() {
         let (x, y, z) = (at.0 as f32, at.1 as f32, at.2 as f32);
         let rect = screen_rect(hg, [x - 0.1, y, z - 0.1], [x + 1.1, y + 1.0, z + 1.1]);
@@ -185,9 +185,32 @@ fn crop_saturation(hg: &HeadlessGame, label: &str, base: &Img, img: &Img, crops:
             rgb[0], rgb[1], rgb[2]
         );
         assert!(n > 50, "{label}: the {kind} crop shows on screen ({n} plant pixels)");
-        sat[i] = s;
+        if i == 1 {
+            let [r, g, b] = rgb;
+            assert!(r > g && g > b, "{label}: expected brown stalks, got {rgb:?}");
+            if label == "crops-noon" {
+                // Compare against the actual opaque pixels of the drawn tile.
+                let tile = image::load_from_memory(include_bytes!("../../../assets/look/blocks/blighted_crop.png"))
+                    .unwrap().to_rgba8();
+                let mut count = 0;
+                let mut sum = [0.0; 3];
+                for p in tile.pixels().filter(|p| p[3] >= 128) {
+                    count += 1;
+                    for c in 0..3 {
+                        sum[c] += p[c] as f32;
+                    }
+                }
+                assert!(count > 0);
+                for c in 0..3 {
+                    assert!((rgb[c] - sum[c] / count as f32).abs() < 20.0,
+                        "noon blight differs from the built-in tile: {rgb:?}");
+                }
+            }
+        }
+        stats[i] = (s, v);
     }
-    sat
+    let [(ws, wv), (bs, bv)] = stats;
+    assert!(bs + 0.12 < ws && bv < 0.7 * wv, "{label}: insufficient crop contrast {stats:?}");
 }
 
 #[test]
@@ -420,6 +443,36 @@ fn game_harness_item_looks() {
         );
     }
 
+    // Same material, six different silhouettes. Use the actual pickup path,
+    // at a spin angle where both hafted heads and blades show their faces.
+    {
+        use crate::crafting::{Tool, ToolMaterial, ToolType::*};
+        let eye = [fx + 3.5, fy + 1.7, fz + 6.5];
+        let target = [fx + 3.5, fy + 0.3, fz + 4.];
+        let base = shot(&mut hg, &out, "drops-tools-base", eye, target);
+        let kinds = [Pickaxe, Axe, Shovel, Sword, Hoe, Scythe];
+        let point = |i: usize| glam::Vec3::new(fx + 2. + i as f32 * 0.6, fy, fz + 4.);
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let stack = ItemStack::new_tool(Tool::new(kind, ToolMaterial::Iron));
+            // Both horizontal scatter rolls in spawn_item are 50 (no drift).
+            crate::entity::spawn_item(&mut hg.state.ecs, point(i), stack, 50 | (50 << 8));
+        }
+        hg.ticks(30);
+        let now = hg.state.falling_tick_counter;
+        hg.state.falling_tick_counter = (now..now + 150)
+            .min_by_key(|&tick| (((tick as f32 * 0.045).rem_euclid(std::f32::consts::TAU) - 0.88).abs() * 1000.) as u32)
+            .unwrap();
+        hg.tickless_frames(1);
+        let img = snap(&mut hg, &out, "drops-tools", eye);
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let p = point(i);
+            let rect = screen_rect(&hg, [p.x - 0.22, fy, p.z - 0.2], [p.x + 0.22, fy + 0.6, p.z + 0.2]);
+            let visible = changed(&base, &img, rect);
+            eprintln!("ITEMDIAG drop-{kind:?} rect={rect:?} changed={visible}");
+            assert!(visible > 25, "dropped {kind:?} is visible ({visible} pixels)");
+        }
+    }
+
     // ── A placed tall grass at noon (log only) ──────────────────────────────
     // Its texture is the item's icon too; the measure is how much of its cell
     // it covers (a cross of two opaque squares covers most of it).
@@ -462,7 +515,7 @@ fn game_harness_item_looks() {
     plant(&mut hg, true);
     set_time(&mut hg, 12000);
     let img = shot(&mut hg, &out, "crops-noon", crop_eye, crop_target);
-    let noon = crop_saturation(&hg, "crops-noon", &base, &img, crops);
+    check_crop_contrast(&hg, "crops-noon", &base, &img, crops);
     // At midnight, lit by a torch standing between them.
     place(&mut hg, tx + 4, ty, tz - 3, block::TORCH);
     plant(&mut hg, false);
@@ -477,7 +530,7 @@ fn game_harness_item_looks() {
         w.block_light_at(wheat_at.0, wheat_at.1, wheat_at.2),
         w.block_light_at(blight_at.0, blight_at.1, blight_at.2),
     );
-    let torchlit = crop_saturation(&hg, "crops-torch", &base, &img, crops);
+    check_crop_contrast(&hg, "crops-torch", &base, &img, crops);
 
     // ── The checks ──────────────────────────────────────────────────────────
     assert!(front_shown >= 200, "the framed torch shows from the front ({front_shown} changed pixels)");
@@ -491,10 +544,5 @@ fn game_harness_item_looks() {
         held_3p_shown >= 600 && held_3p_dark == 0,
         "the held torch seen from behind: {held_3p_shown} changed pixels, {held_3p_dark} of them near-black"
     );
-    for (label, [wheat_s, blight_s]) in [("noon", noon), ("torchlight", torchlit)] {
-        assert!(
-            blight_s < 0.2 && blight_s < 0.5 * wheat_s,
-            "{label}: the blighted crop is not grey: saturation {blight_s:.3} against the wheat's {wheat_s:.3}"
-        );
-    }
+
 }

@@ -42,7 +42,7 @@
 //! right-click that routes to the off-hand (`hands::use_hand`) swings the left
 //! hand only; mining, attacking and a main-hand use swing the right.
 //!
-//! A held tool draws as its own shape (`held_tool_model`). Its one-sided feature
+//! A held tool draws as its own shape (`held_art`). Its one-sided feature
 //! (an axe's blade) points in toward the centre of the screen in first person, so
 //! the item is built for the opposite hand's side than the hand it is in; in the
 //! third-person hand the feature points outward.
@@ -361,16 +361,30 @@ fn build_hand(
         let placement = held_item_placement(held, registry, side);
         // A one-sided tool reaches out to its hand's own side, so it is built for
         // the OTHER hand so its feature points in toward the centre of the screen.
-        // A sprite is centred on the hand (third person grips it by its foot,
-        // `hold_pose::HoldPose::Sprite`; here it stands upright above the fist).
+        // Upright goods are gripped by the foot of their visible outline.
         let mesh_side = side.opposite();
         // A bitten food is its own mesh (the icon minus the bites), in the same
         // frame as the plain held mesh; every other item, and a food not yet
         // bitten, is the plain held mesh.
         let bites = eat.map_or(0, |look| look.bites);
         let mut item_verts = crate::held_art::mesh(held, registry, mesh_side, bites);
+        // The opaque silhouette can be much smaller than its tile. Put a
+        // little of its actual foot in the fist, keeping a bitten food at
+        // the height of the whole one through every chew.
+        let adjust = if hold_pose(held, registry) == HoldPose::Sprite && !item_verts.is_empty() {
+            let (lo, hi) = if bites == 0 {
+                item_verts.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| {
+                    (lo.min(v.position[1]), hi.max(v.position[1]))
+                })
+            } else {
+                crate::eating::grip_bounds(held, registry, mesh_side)
+            };
+            -lo - (hi - lo) * 0.12 - item_lift(held.item, registry)
+        } else {
+            0.
+        };
         for v in &mut item_verts {
-            let p = Vec3::from(v.position);
+            let p = Vec3::from(v.position) + Vec3::Y * adjust;
             v.position = placement.transform_point3(p).to_array();
             v.normal = placement.transform_vector3(Vec3::from(v.normal)).normalize_or_zero().to_array();
         }

@@ -452,7 +452,7 @@ fn a_sawmill_fells_a_tree_grown_from_a_planted_sapling() {
     h.server.world.set_block_light_at(at.0, at.1, at.2, 15);
     let mut grown = Vec::new();
     for k in 1..400u64 {
-        grown = crate::growth::advance_saplings(&mut h.server.world, k * crate::growth::CROP_GROWTH_TICKS_PER_STAGE, 7, vec![at]);
+        grown = crate::growth::advance_saplings(&mut h.server.world, k * crate::growth::SAPLING_SCAN_TICKS, 7, vec![at]);
         if !grown.is_empty() {
             break;
         }
@@ -491,7 +491,7 @@ fn growth_clears_the_free_bit_the_placed_bit_and_the_author_of_every_cell_it_wri
     assert!(w.is_free_cell(at.0, at.1, at.2) && w.is_placed(at.0, at.1, at.2));
     let mut grown = Vec::new();
     for k in 1..400u64 {
-        grown = crate::growth::advance_saplings(&mut w, k * crate::growth::CROP_GROWTH_TICKS_PER_STAGE, 7, vec![at]);
+        grown = crate::growth::advance_saplings(&mut w, k * crate::growth::SAPLING_SCAN_TICKS, 7, vec![at]);
         if !grown.is_empty() {
             break;
         }

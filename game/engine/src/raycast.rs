@@ -421,6 +421,25 @@ pub(crate) fn cast_ray_with(
     for _ in 0..max_steps {
         // Check current voxel
         let block = world.get_block(voxel_x, voxel_y, voxel_z);
+        // A tall ear occupies the lower part of the air cell above the stem.
+        // Resolve both halves to one harvest, keeping the real cell for edits.
+        if block == AIR && voxel_y > 0
+            && world.get_block(voxel_x, voxel_y - 1, voxel_z) == block::CORN_STAGE_3
+            && stop([voxel_x, voxel_y - 1, voxel_z], block::CORN_STAGE_3, registry)
+        {
+            let top = (voxel_y - 1) as f32 + crate::growth::RIPE_CORN_HEIGHT;
+            let enter = origin.y + dir.y * dist;
+            let exit = t_max[0].min(t_max[1]).min(t_max[2]).min(max_dist);
+            let hit = if enter <= top { dist } else if dir.y < 0.0 { (top - origin.y) / dir.y } else { f32::INFINITY };
+            if hit <= exit {
+                return Some(RayHit {
+                    block_pos: [voxel_x, voxel_y - 1, voxel_z],
+                    face_normal: if hit > dist { [0, 1, 0] } else { face_normal },
+                    distance: hit,
+                    block: block::CORN_STAGE_3,
+                });
+            }
+        }
         if stop([voxel_x, voxel_y, voxel_z], block, registry) {
             // Thin rails count as a hit only if the ray actually passes through
             // their shallow floor slab within this cell; otherwise the crosshair
@@ -586,6 +605,17 @@ mod tests {
             assert_eq!(hit.block_pos, [5, 5, 5], "plant {plant} hit at wrong cell");
             assert_eq!(hit.block, plant, "plant {plant} returned wrong BlockId");
         }
+    }
+
+    #[test]
+    fn a_ripe_corn_top_targets_one_root_and_never_hides_a_ceiling() {
+        let (mut w, reg) = empty_world();
+        w.set_block(5, 5, 5, block::CORN_STAGE_3);
+        let aim = |w: &World, y| cast_ray(Vec3::new(5.5, y, 2.5), Vec3::Z, 5., w, &reg);
+        assert_eq!(aim(&w, 6.6).unwrap().block_pos, [5, 5, 5]);
+        assert!(aim(&w, 6.9).is_none());
+        w.set_block(5, 6, 5, block::STONE);
+        assert_eq!(aim(&w, 6.6).unwrap().block, block::STONE);
     }
 
     #[test]

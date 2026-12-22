@@ -432,6 +432,7 @@ mod plan_wash; // Tier 3 S6a — the washed copy of a Plan, and the shipped Plan
 mod commons; // Living world S3 — Commons footprints and the Plot/Commons overlap rule (spec §4).
 mod growth;
 mod campfire;
+mod campfire_food;
 mod composter; // Spec 49 (Explosives) — the farming nitre-bed (Compost → Saltpetre).
 mod explosion; // Spec 49 (Explosives) — Blasting Keg blast resolution (pure helpers + resolve_blast).
 mod furnace;

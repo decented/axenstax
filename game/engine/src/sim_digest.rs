@@ -241,7 +241,7 @@ impl GameServer {
 
     /// Every loaded chunk (sorted by position): the canonical block + placed
     /// bytes (`Chunk::wire_bytes`, light excluded), then the evicted store as a
-    /// save sees it, every block's metadata byte (sorted) and the loaded
+    /// save sees it, sorted block metadata and crop clocks, and the loaded
     /// column set.
     fn digest_chunks(&self) -> [u8; 32] {
         let mut e = Enc::new("chunks");
@@ -261,9 +261,14 @@ impl GameServer {
             e.bytes(&chunk.wire_bytes());
         }
         e.u64(self.world.block_meta.len() as u64);
-        for (pos, meta) in sorted(self.world.block_meta.iter().map(|(p, m)| (*p, *m))) {
+        for (pos, meta) in sorted(self.world.block_meta.iter().map(|(&p, &m)| (p, m))) {
             e.pos(pos);
             e.u8(meta);
+        }
+        e.u64(self.world.crop_clocks.len() as u64);
+        for (pos, clock) in sorted(self.world.crop_clocks.iter().map(|(&p, &c)| (p, c))) {
+            e.pos(pos);
+            e.u8(clock.byte());
         }
         let mut cols: Vec<(i32, i32)> = self.loaded_columns.iter().copied().collect();
         cols.sort_unstable();

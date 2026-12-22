@@ -199,6 +199,8 @@ fn every_field_is_accounted_for(sp: &ServerPlayer) {
         seat_input: _,
         // encoded (through the seat section)
         local_seated: _,
+        // The local seat supplies its current selection again each tick.
+        local_lure: _,
         // left out: the raised flag is re-sent by the client's next input and the server counts the raise itself
         shield_latch: _,
         // left out: the look flag is re-sent by the client's next input (presentation only)

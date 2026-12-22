@@ -5169,6 +5169,7 @@ fn draw_sound_settings(
             ("Music", &mut gfx.music_volume),
             ("Sound effects", &mut gfx.effects_volume),
             ("Ambience", &mut gfx.ambience_volume),
+            ("Rain", &mut gfx.rain_volume),
             ("Thunder", &mut gfx.thunder_volume),
         ] {
             let mut percent = *gain * 100.0;

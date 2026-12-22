@@ -409,8 +409,7 @@ pub fn mob_def(kind: MobType) -> &'static MobDef {
 /// table, not via this biome-keyed pass). Each entry's `weight` is on a
 /// 0..=100 scale — caller normalises before sampling.
 ///
-/// Pure: no world reads. The live consumer is the future biome-aware
-/// passive spawn pass; today only `/spawn` triggers passive mob entries.
+/// Pure: no world reads. The live consumer is the per-column wildlife scatter.
 pub fn biome_passive_spawn_weights(biome: crate::biome::Biome) -> Vec<(MobType, u8)> {
     use crate::biome::Biome;
     match biome {
@@ -786,20 +785,18 @@ pub fn drops_for(kind: MobType, seed: u32) -> Vec<crate::item::ItemStack> {
     }
 }
 
-/// Pets wave Task 13 — per-species spawn-surface gate, checked at the
-/// scatter accept point (`entity::scatter_mobs_in_column`) after a species
-/// has been picked from the biome's weight table. Defaults `true` for every
-/// existing mob (their placement is already governed by the caller's
-/// surface/biome logic); Crab additionally requires a SAND surface within
-/// 3 blocks of sea level (a shoreline, not the open seabed the rest of the
-/// Ocean roster spawns on).
+/// Support for naturally scattered wildlife. Biome weights still select
+/// species. Flyers can start over a canopy, swimmers need actual water.
 pub fn spawn_surface_ok(kind: MobType, surface_block: crate::block::BlockId, y: i32) -> bool {
+    use crate::block;
+    let ground = matches!(surface_block, block::GRASS | block::DIRT | block::SAND | block::GRAVEL
+        | block::STONE | block::SANDSTONE | block::LIMESTONE | block::SNOW);
     match kind {
-        MobType::Crab => {
-            surface_block == crate::block::SAND
-                && (crate::biome::SEA_LEVEL - 3..=crate::biome::SEA_LEVEL + 3).contains(&y)
-        }
-        _ => true,
+        MobType::Sheep => surface_block == block::GRASS,
+        MobType::Crab => surface_block == block::SAND && y.abs_diff(crate::biome::SEA_LEVEL) <= 3,
+        MobType::Parrot | MobType::Bee => ground || block::is_any_leaves(surface_block),
+        MobType::Squid | MobType::GlowSquid | MobType::Fish | MobType::Shark => surface_block == block::WATER,
+        _ => ground,
     }
 }
 
@@ -1500,15 +1497,24 @@ mod tests {
     }
 
     #[test]
-    fn spawn_surface_ok_defaults_true_for_every_other_mob() {
-        use crate::biome::SEA_LEVEL;
-        // Wildly wrong surface/Y for a land animal — the default arm never
-        // gates non-Crab species (their placement is governed upstream).
-        for kind in [
-            MobType::Cow, MobType::Wolf, MobType::Fish, MobType::Shark,
-            MobType::Squid, MobType::Nostrich, MobType::Donkey,
-        ] {
-            assert!(spawn_surface_ok(kind, crate::block::STONE, SEA_LEVEL - 40));
+    fn only_flying_wildlife_may_start_above_leaves() {
+        use crate::block;
+        for kind in [MobType::Cow, MobType::Wolf, MobType::Nostrich, MobType::Donkey] {
+            assert!(spawn_surface_ok(kind, block::STONE, 70));
+            assert!(!spawn_surface_ok(kind, block::OAK_LEAVES, 70));
+        }
+        for kind in [MobType::Bee, MobType::Parrot] {
+            assert!(spawn_surface_ok(kind, block::OAK_LEAVES, 70));
+        }
+    }
+
+    #[test]
+    fn spawn_surface_ok_gates_sheep_to_grass_blocks() {
+        use crate::block;
+        let y = crate::biome::SEA_LEVEL + 2;
+        assert!(spawn_surface_ok(MobType::Sheep, block::GRASS, y));
+        for surface in [block::DIRT, block::SAND, block::SNOW, block::STONE, block::OAK_LOG, block::OAK_LEAVES, block::TALL_GRASS, block::WATER, block::AIR] {
+            assert!(!spawn_surface_ok(MobType::Sheep, surface, y), "sheep on surface {surface}");
         }
     }
 }

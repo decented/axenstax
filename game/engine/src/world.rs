@@ -855,6 +855,8 @@ pub struct World {
     /// its original texture doesn't z-fight through the inflated working copy.
     /// Transient — rebuilt each tick by `reconcile_workshop_render_hidden`.
     pub render_hidden: ahash::AHashSet<(i32, i32, i32)>,
+    /// Transient moving sand/gravel cubes; never part of a saved chunk.
+    pub(crate) falling_visuals: crate::falling_blocks::view::Visuals,
     /// HP-3 (2026-05-23) — Brigand Hideout side-table. Keyed by the
     /// hideout's grid cell (HIDEOUT_GRID-sized chunks); the value is
     /// the mutable state (anchor world position, current/target
@@ -958,6 +960,10 @@ pub struct World {
     /// stateful blocks (levers, gates, mirrors; the building-blocks backlog)
     /// ever store a byte. Persisted via `WorldSave.block_meta`.
     pub block_meta: AHashMap<(i32, i32, i32), u8>,
+    /// Immature crops have a private clock saved in `WorldSave.crop_clocks`.
+    /// Keep it out of live metadata so a timer step neither invalidates a
+    /// visitor's pending edit nor needs a network or terrain update.
+    pub(crate) crop_clocks: AHashMap<(i32, i32, i32), crate::growth::PlantClock>,
     /// Neighbour-update / scheduled-tick scheduler. Transient — never
     /// serialised; re-seeded on world load by enqueuing every power source so
     /// `energised` state is rederived rather than saved.
@@ -1141,6 +1147,7 @@ impl World {
             works_holds: crate::works::raise::Holds::default(),
             works_garlands: crate::works::plaque::Garlands::default(),
             render_hidden: ahash::AHashSet::new(),
+            falling_visuals: Default::default(),
             brigand_hideouts: AHashMap::new(),
             salt_licks: ahash::AHashSet::new(),
             tapped_rubber_logs: ahash::AHashMap::new(),
@@ -1161,6 +1168,7 @@ impl World {
             total_work: 0,
             total_ticks: 0,
             block_meta: AHashMap::new(),
+            crop_clocks: AHashMap::new(),
             scheduler: crate::block_update::UpdateScheduler::new(),
             power: crate::power::PowerState::default(),
             hostile_acts: crate::hostile_acts::HostileActLedger::new(),
@@ -1346,6 +1354,7 @@ impl World {
         if self.evicted.contains_key(&(cx, cy, cz)) {
             return;
         }
+        self.falling_visuals.invalidate_section((cx, cy, cz));
         self.chunks.insert((cx, cy, cz), Arc::new(chunk));
         // Tier 3 S9-4 — a stage volume's chunk arriving starts its pass again.
         if !self.works_cells.is_empty() {
@@ -1369,6 +1378,7 @@ impl World {
         if self.evicted.contains_key(&key) {
             return;
         }
+        self.falling_visuals.invalidate_section(key);
         self.chunks.insert(key, Arc::new(chunk));
         if !self.works_cells.is_empty() {
             crate::works::build::volume_chunk_changed(self, cx, cz);
@@ -1396,6 +1406,7 @@ impl World {
     /// went: a mask beside a chunk this call leaves held (an evicted one, which still counts as held)
     /// is kept, so restoring that column brings its free bits back.
     pub fn remove_chunk(&mut self, cx: i32, cy: i32, cz: i32) {
+        self.falling_visuals.invalidate_section((cx, cy, cz));
         if self.chunks.remove(&(cx, cy, cz)).is_some() {
             self.free_cells.remove(&(cx, cy, cz));
             if !self.works_cells.is_empty() {
@@ -1679,6 +1690,7 @@ impl World {
     /// (`block_entities` etc.) stay in `World` untouched. Returns true if the
     /// column was kept.
     pub fn evict_column(&mut self, cx: i32, cz: i32) -> bool {
+        self.falling_visuals.invalidate_column(cx, cz);
         let keep = (0..=MAX_CHUNK_Y)
             .any(|cy| self.chunks.get(&(cx, cy, cz)).is_some_and(|c| c.persist()));
         for cy in 0..=MAX_CHUNK_Y {
@@ -1703,6 +1715,7 @@ impl World {
     /// (Phase B2a, `chunk_intake`): the server pushes it afresh on return, so
     /// a stale copy must never be restored. Side tables are the caller's.
     pub fn discard_column(&mut self, cx: i32, cz: i32) {
+        self.falling_visuals.invalidate_column(cx, cz);
         self.evicted_columns.remove(&(cx, cz));
         for cy in 0..=MAX_CHUNK_Y {
             self.chunks.remove(&(cx, cy, cz));
@@ -2494,6 +2507,8 @@ impl World {
     pub fn clear(&mut self) {
         self.quest_scope = None;
         self.chunks.clear();
+        self.falling_visuals.clear();
+        self.crop_clocks.clear();
         self.evicted.clear();
         self.evicted_columns.clear();
         self.worldgen_depth = 0;
@@ -2691,12 +2706,12 @@ impl World {
     }
 
     /// Get block at world-space position.
-    /// Spec 40 §5 — is this world cell currently render-hidden (skipped by the
-    /// mesher)? Cheap: short-circuits on the common empty set so the per-cell
-    /// meshing loop pays nothing when nothing is blown up.
+    /// Is this cell represented by a Workshop blow-up or a moving gravity
+    /// cube? Empty visual tables short-circuit the per-cell meshing lookup.
     #[inline]
     pub fn is_render_hidden(&self, x: i32, y: i32, z: i32) -> bool {
-        !self.render_hidden.is_empty() && self.render_hidden.contains(&(x, y, z))
+        (!self.render_hidden.is_empty() && self.render_hidden.contains(&(x, y, z)))
+            || self.falling_visuals.hides((x, y, z))
     }
 
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> BlockId {
@@ -2820,10 +2835,11 @@ impl World {
         let pos = (bc.x, bc.y, bc.z);
         let old_block = self.get_block(bc.x, bc.y, bc.z);
         let block_changed = old_block != bc.new_block;
-        // `set_block` clears a Blighted Crop's kind byte as it leaves, so the
-        // broadcast's meta is always applied after one.
+        // `set_block` clears the outgoing crop kind, shelf state or beam
+        // axis. Apply the broadcast's byte even if it had the same value.
         let meta_changed = self.meta_at(bc.x, bc.y, bc.z) != bc.meta
-            || (block_changed && (old_block == block::BLIGHTED_CROP || old_block == block::COMMONS_SHELF));
+            || (block_changed && (old_block == block::BLIGHTED_CROP || old_block == block::COMMONS_SHELF
+                || block::is_any_log_block(old_block)));
         if block_changed {
             self.set_block(bc.x, bc.y, bc.z, bc.new_block);
             // Spec 48 (Electricity) — the block-entity behind a power block has
@@ -3017,6 +3033,9 @@ impl World {
             chunk.mark_persist();
         }
         chunk.set(lx, ly, lz, block);
+        if was != block {
+            self.falling_visuals.invalidate_cell((x, y, z));
+        }
         // Tier 3 S3 (T §6.2, C3s) [D] (S3, review of C3r, 2026-11-19) — retire-on-write: a block written over
         // a cell a Plan build presettled at the restore takes the cell out of the set at once, unless it is
         // the planned block's lit twin. Its debit is permanent from here, so a block that later stands there
@@ -3098,6 +3117,14 @@ impl World {
             // over it) takes its lighter row with it (T §7.5); the fallback sweep drops any other.
             if was == block::BLASTING_KEG && block != block::BLASTING_KEG {
                 self.places.lighters.remove(&(x, y, z));
+            }
+            crate::growth::cell_written(self, (x, y, z), was, block);
+            // Do not leave a beam's axis behind for the next sapling or
+            // flowing water. Rubber tapping and recovery keep the same log.
+            if block::is_any_log_block(was) && !block::is_any_log_block(block)
+                && crate::meta::LogAxis::from_meta(self.meta_at(x, y, z)) != crate::meta::LogAxis::Y
+            {
+                self.set_meta((x, y, z), 0);
             }
             // Living world Tier 2 S8 — a Blighted Crop's meta byte is the crop kind
             // it remembers, per-cell state of that block alone: whatever leaves

@@ -54,6 +54,11 @@ for f in "${FORMATS[@]}"; do
     fi
 done
 cargo packager -c "$PKG_DIR/packager.toml" -o "$STAGING" "${fmt_args[@]}" --verbose
+for f in "${FORMATS[@]}"; do
+    if [[ "$f" == deb ]]; then
+        bash "$PKG_DIR/check-deb.sh" "$STAGING"/*.deb
+    fi
+done
 
 # The AppImage zsync auto-update channel (an unsigned `-latest-` AppImage + .zsync that
 # AppImageUpdate would fetch with no signature check) is RETIRED (2026-12 security

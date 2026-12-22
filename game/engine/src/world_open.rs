@@ -708,7 +708,7 @@ mod tests {
         let auto = dir.join("autosave/world.dat");
         let mut damaged = fs::read(&auto).unwrap();
         let (body, version) = split_save_footer(&damaged);
-        assert_eq!(version, Some(91));
+        assert_eq!(version, Some(92));
         let last = body.len() - 1;
         damaged.remove(last);
         fs::write(&auto, &damaged).unwrap();
@@ -724,7 +724,7 @@ mod tests {
         assert_eq!(back.sign_at((4, 64, 5)).unwrap().writer, Some(Writer::Game));
 
         crate::save::save_world("w", &back, &seats, 77, &[], &[], None, None).unwrap();
-        assert_eq!(split_save_footer(&fs::read(manual).unwrap()).1, Some(91));
+        assert_eq!(split_save_footer(&fs::read(manual).unwrap()).1, Some(92));
         let mut reopened = World::new();
         crate::save::load_world("w", &mut reopened).unwrap();
         assert_eq!(reopened.works.get(0), Some(&row));

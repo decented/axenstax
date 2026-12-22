@@ -1,15 +1,6 @@
-//! Held tool shapes: every [`ToolType`] drawn as its own small box model,
-//! with the tier's material on the head or the blade and a stick handle
-//! (Spec 03 §5.10, "Held tools").
-//!
-//! Why boxes and not Minecraft's extruded icon: a tool has no per-type icon
-//! layer. Its tier layer (`entity_model::tool_texture`) is one generic tile for
-//! every type (a diagonal handle and a wedge on a flat ground). There is nothing
-//! per-type to extrude (the inventory icon flattens these same boxes,
-//! [`icon_quads`]), and when they were made the web build's texture array was
-//! full (512 layers), so there was no room for new art. The shapes are built from existing
-//! layers only: the tier's own tile for the head, the stick for the handle, and
-//! a few ingredient tiles (string, flint, leather, wool).
+//! Tool parts for the inventory fallback, the dropped spyglass, and the
+//! instruments that `held_art` finishes with 32-texel surfaces and fittings.
+//! Working tools and shields have their own detailed models in `held_art`.
 //!
 //! **Flat colour.** Each box face carries ONE texel of a layer: the same uv on
 //! all four corners, so the fragment's uv derivatives are zero (mip level 0)
@@ -25,12 +16,7 @@
 //! [`HandSide::Left`]: built mirrored from the box centres and tilts, never by a
 //! negative scale (which would flip the winding and the normals).
 //!
-//! **Where the shield goes.** [`tool_model`] is an exhaustive `match` with no
-//! wildcard, so adding `ToolType::Shield` (slice 5 of the off-hand plan) fails to
-//! compile here until it has a shape: a board from the planks tile with an iron
-//! rim and boss, held by its back, raised in front of the arm, so it wants its own
-//! pose in `entity_model` (the left arm's raised angle) and in `viewmodel` as well
-//! as a model here.
+//! The shield pose is handled by `shield_pose`.
 
 use glam::{Mat3, Vec3};
 
@@ -285,6 +271,14 @@ fn parts(tool: ToolType, material: ToolMaterial, line_out: bool) -> Vec<Part> {
             part(0.12, 0.27, 0.30, 0.06, 0.08, 0.0, head),
             part(0.245, 0.20, 0.06, 0.16, 0.08, 0.0, head),
         ],
+        // A long, curved blade and an offset second handhold.
+        ToolType::Scythe => vec![
+            shaft(0.62, 0.0),
+            part(0.055, -0.04, 0.13, 0.045, 0.055, 15.0, grip()),
+            part(0.07, 0.285, 0.21, 0.07, 0.055, 0.0, head),
+            part(0.18, 0.25, 0.12, 0.055, 0.045, -35.0, head),
+            part(0.24, 0.18, 0.10, 0.03, 0.03, -65.0, head),
+        ],
         // A bent stave with a string and a grip wrap.
         ToolType::Bow => vec![
             part(0.06, 0.0, 0.05, 0.22, 0.06, 0.0, grip()),
@@ -324,12 +318,21 @@ fn parts(tool: ToolType, material: ToolMaterial, line_out: bool) -> Vec<Part> {
             part(0.0, 0.17, 0.07, 0.06, 0.04, 0.0, Paint { layer: TEX_ITEM_LEATHER, texel: (8, 8) }),
         ],
         // Two crossed blades and two finger loops.
-        ToolType::Shears => vec![
-            part(0.0, 0.0, 0.065, 0.60, 0.03, 11.0, steel),
-            part(0.0, 0.0, 0.065, 0.60, 0.03, -11.0, steel),
-            part(0.075, -0.26, 0.09, 0.075, 0.045, 0.0, Paint { layer: TEX_ITEM_LEATHER, texel: (8, 8) }),
-            part(-0.075, -0.26, 0.09, 0.075, 0.045, 0.0, Paint { layer: TEX_ITEM_LEATHER, texel: (8, 8) }),
-        ],
+        ToolType::Shears => {
+            let mut blades = Vec::new();
+            let handle = Paint { layer: TEX_ITEM_LEATHER, texel: (8, 8) };
+            for sign in [-1., 1.] {
+                blades.push(part(0., 0., 0.055, 0.46, 0.03, sign * 14., steel));
+                blades.push(part(-0.066 * sign, 0.265, 0.029, 0.108, 0.023, sign * 14., steel));
+                for y in [-0.19, -0.31] {
+                    blades.push(part(sign * 0.085, y, 0.113, 0.023, 0.045, 0., handle));
+                }
+                for x in [0.04, 0.13] {
+                    blades.push(part(sign * x, -0.25, 0.023, 0.108, 0.045, 0., handle));
+                }
+            }
+            blades
+        }
         // A steel loop with a chunk of flint held above it.
         ToolType::FlintAndSteel => {
             let flint = centre_paint(crate::block::TEX_ITEM_FLINT);
@@ -491,10 +494,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_wire_table_lists_fifteen_tool_types() {
+    fn the_wire_table_lists_sixteen_tool_types() {
         // 14 as of pt1124 (0.2.43): + the Spyglass.
         // 15 as of Tier 3 S8g: + the Grappling Hook.
-        assert_eq!(all_tool_types().len(), 15, "a new tool type needs a shape in held_tool_model::parts");
+        // 16 as of 0.11.0: + the Scythe.
+        assert_eq!(all_tool_types().len(), 16, "a new tool type needs a shape in held_tool_model::parts");
     }
 
     #[test]

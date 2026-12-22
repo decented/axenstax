@@ -113,7 +113,7 @@ save_fields! {
         item_frames, locked_slots, hostile_acts, rigs, exhibits, composters, saved_mobs,
         dispensers, rig_clips,
     ],
-    made: [construction_anchors: sound_anchor()],
+    made: [construction_anchors: sound_anchor(), crop_clocks: (4, 64, 4, 13)],
     values: [
         seed: |s| s.seed ^= 1,
         player_x: |s| s.player_x += 1.0,

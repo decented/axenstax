@@ -412,3 +412,44 @@ fn a_night_spawn_leaves_at_dawn_on_a_dedicated_server_and_a_lent_world() {
         }
     }
 }
+
+/// The selected item sent by a joiner's ordinary input is visible to the
+/// shared animal simulation in both dedicated and borrowed host worlds.
+#[test]
+fn a_joiner_holding_food_attracts_livestock_in_both_authorities() {
+    for mut rig in [Rig::new("livestock-lure-dedicated", 1), Rig::new_lent("livestock-lure-lent", 1)] {
+        let at = rig.at;
+        let (cow, _) = rig.spawn(MobType::Cow, Vec3::X * 5.0);
+        let (pig, _) = rig.spawn(MobType::Pig, Vec3::Z * 5.0);
+        for mob in [cow, pig] {
+            rig.ecs_mut().get::<&mut crate::mob_ai::MobAi>(mob).unwrap().state =
+                crate::mob_ai::AiState::Idle { timer: 100 };
+        }
+        let send_held = |rig: &mut Rig, item: Option<MaterialId>| {
+            let j = &mut rig.joiners[0];
+            j.input_seq += 1;
+            let (held_kind, held_id) = item.map_or((protocol::item_kind::EMPTY, 0), |m| {
+                protocol::ItemRef::Material(m as u16).to_wire()
+            });
+            let input = protocol::InputPacket {
+                tick: j.input_seq,
+                x: at.x, y: at.y, z: at.z, health: 20.0,
+                held_kind, held_id, ..Default::default()
+            };
+            j.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
+            rig.tick(1);
+        };
+        let cow_before = rig.pos(cow);
+        let pig_before = rig.pos(pig);
+        send_held(&mut rig, Some(MaterialId::Wheat));
+        let cow_after_wheat = rig.pos(cow);
+        assert!(cow_after_wheat.x < cow_before.x - 0.05, "cow should follow a joiner's held wheat");
+        assert_eq!(rig.pos(pig).z, pig_before.z, "pig ignores wheat");
+        send_held(&mut rig, Some(MaterialId::Potato));
+        let pig_after_potato = rig.pos(pig);
+        assert!(pig_after_potato.z < pig_before.z - 0.05, "pig follows a joiner's held potato");
+        assert_eq!(rig.pos(cow).x, cow_after_wheat.x, "cow stops when wheat is put away");
+        send_held(&mut rig, None);
+        assert_eq!(rig.pos(pig).z, pig_after_potato.z, "pig stops when the selected hand is empty");
+    }
+}

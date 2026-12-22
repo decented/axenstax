@@ -2136,3 +2136,27 @@ fn a_believed_hook_container_deposit_is_refused_so_nothing_to_withdraw() {
     assert_eq!(rig.server_container(0).and_then(|c| c.get(0).cloned()), None, "the chest is still empty");
     assert_eq!(rig.cs[0].count(&hook.item), 1, "the client holds its one hook, no second");
 }
+
+#[test]
+fn a_joiner_can_take_both_worn_scythes_from_a_shared_chest() {
+    use crate::crafting::{Tool, ToolMaterial, ToolType};
+    let mut rig = Rig::dedicated("scythe-chest", 1);
+    let chest = rig.place(0, 2, block::CHEST);
+    let mut contents = ChestData::new();
+    for (i, tier) in [ToolMaterial::Wood, ToolMaterial::Iron].into_iter().enumerate() {
+        let mut tool = Tool::new(ToolType::Scythe, tier);
+        tool.use_tool();
+        contents.slots[i] = Some(ItemStack::new_tool(tool));
+    }
+    let expected = contents.slots.clone();
+    rig.world().insert_chest(chest_cell(chest), contents);
+    rig.open(0, chest);
+    let mirror = rig.cs[0].mirror.as_ref().expect("opened");
+    let crate::container_window::ContainerData::Chest(m) = &mirror.contents else { panic!("a chest") };
+    assert_eq!(m.slots, expected);
+    rig.step(0, "take scythes", ContainerClick::TakeAll);
+    assert!(real_slot(&rig, chest, 0).is_none() && real_slot(&rig, chest, 1).is_none());
+    for stack in expected.into_iter().flatten() {
+        assert_eq!(rig.world_total(&stack.item, chest), (1, 1));
+    }
+}

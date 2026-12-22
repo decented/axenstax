@@ -413,6 +413,45 @@ fn a_joiners_bucket_fill_is_mirrored_on_the_servers_copy() {
 }
 
 #[test]
+fn a_joiners_bucket_drains_the_waterfall_and_its_seventh_block_on_the_server() {
+    let mut rig = Rig::dedicated("fill-fall");
+    let source = [41, 82, 42];
+    for x in 34..=48 {
+        rig.set([x, 80, 41], block::STONE);
+        rig.set([x, 80, 43], block::STONE);
+    }
+    rig.water_source(source);
+    rig.give(0, mat(MaterialId::Bucket), 1);
+    for _ in 0..8 {
+        rig.tick();
+    }
+    assert_eq!(rig.block([48, 80, 42]), block::WATER);
+    rig.use_at(UseKind::BucketFill, source, block::AIR, 0);
+    rig.assert_mirrored("waterfall fill", source, block::AIR);
+    for _ in 0..24 {
+        rig.tick();
+    }
+    for x in 34..=48 {
+        assert_eq!(rig.block([x, 80, 42]), block::AIR, "channel at {x}");
+        assert_eq!(rig.world().meta_at(x, 80, 42), 0);
+    }
+    assert_eq!(rig.c.inv.slot(0), Some(&ItemStack::new_material(MaterialId::WaterBucket, 1)));
+}
+
+#[test]
+fn a_joiner_can_still_collect_lava_with_a_bucket() {
+    let mut rig = Rig::dedicated("fill-lava");
+    let [x, y, z] = ABOVE;
+    rig.set(ABOVE, block::LAVA);
+    rig.hs.server.lava.add_source(x, y, z);
+    rig.give(0, mat(MaterialId::Bucket), 1);
+    rig.use_at(UseKind::BucketFill, ABOVE, block::AIR, 0);
+    rig.assert_mirrored("lava fill", ABOVE, block::AIR);
+    assert!(!rig.hs.server.lava.is_source(x, y, z));
+    assert_eq!(rig.c.inv.slot(0), Some(&ItemStack::new_material(MaterialId::LavaBucket, 1)));
+}
+
+#[test]
 fn a_joiners_bucket_empty_is_mirrored_on_the_servers_copy() {
     let mut rig = Rig::dedicated("empty");
     rig.give(0, mat(MaterialId::WaterBucket), 1);
@@ -1723,4 +1762,14 @@ fn smallfix_creative_untagged_primary_removes_whole_door_without_yield() {
     assert_eq!((rig.block(ABOVE), rig.block(top)), (block::AIR, block::AIR));
     assert_eq!(units(&rig.c.inv, &Item::Block(block::OAK_DOOR)), 0);
     assert!(rig.ground_items().iter().all(|s| s.item != Item::Block(block::OAK_DOOR)));
+}
+
+#[test]
+fn a_joiner_sows_the_last_berry_and_both_inventories_agree() {
+    let mut rig = Rig::dedicated("berry-sow");
+    rig.set(FLOOR, block::TILLED_SOIL);
+    rig.give(0, mat(MaterialId::Berries), 1);
+    rig.use_at(UseKind::Sow, ABOVE, block::BERRY_BUSH_0, 0);
+    rig.assert_mirrored("berry", ABOVE, block::BERRY_BUSH_0);
+    assert!(rig.c.inv.slot(0).is_none());
 }

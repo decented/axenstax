@@ -87,6 +87,8 @@ pub enum ToolType {
     /// and works as a bare hand. It never wears ([`Tool::use_tool`]).
     /// APPEND ONLY: saves store the variant index (wire tool byte 14).
     GrapplingHook,
+    /// Append only. Wooden and iron harvesters share wire and save index 15.
+    Scythe,
 }
 
 /// Off-hand release (slice 5) — Shield durability. 336 uses, Minecraft's
@@ -312,6 +314,9 @@ impl Tool {
             // pt1124 (0.2.43) — the Spyglass, single-tier.
             (_, ToolType::Spyglass) => "Spyglass",
             // Tier 3 S8g — the Grappling Hook, single-tier.
+            (ToolMaterial::Wood, ToolType::Scythe) => "Wooden Scythe",
+            (ToolMaterial::Iron, ToolType::Scythe) => "Iron Scythe",
+            (_, ToolType::Scythe) => "Scythe",
             (_, ToolType::GrapplingHook) => "Grappling Hook",
         }
     }
@@ -538,6 +543,17 @@ pub fn can_harvest(block_id: BlockId, tool: Option<&Tool>) -> bool {
 
 /// Calculate break time in ticks.
 pub fn break_time_ticks(block_id: BlockId, tool: Option<&Tool>) -> u32 {
+    // Keep the crop's work value and yields. Only shorten the held break on
+    // the final growth stage, in both the local and joined input paths.
+    if let Some(Tool { tool_type: ToolType::Scythe, material, .. }) = tool
+        && crate::growth::is_crop(block_id) && crate::growth::next_stage(block_id).is_none()
+    {
+        match material {
+            ToolMaterial::Wood => return 12,
+            ToolMaterial::Iron => return 6,
+            _ => {}
+        }
+    }
     let hardness = block_hardness(block_id);
     let speed = match tool {
         Some(t) if best_tool_for(block_id) == Some(t.tool_type) => t.mining_speed(),
@@ -1098,6 +1114,9 @@ pub fn match_recipe(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
         // alone, so a mixed row of birch, spruce and birch planks is still
         // rejected rather than read as six oak slabs. Likewise a cobblestone
         // output never comes from cobbled deepslate.
+        if matches!(&got.item, Item::Tool(t) if t.tool_type == ToolType::Scythe) {
+            return None;
+        }
         (!species_dependent_output(&got.item) && !cobblestone_output(&got.item)).then_some(got)
     })
 }
@@ -1468,6 +1487,11 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
         }
         // F1 Wave 2 — Iron Bars: III / III (6 iron ingots) → 16 bars (Minecraft).
         let iron_i_2x3 = CraftSlot::Material(MaterialId::IronIngot);
+        if r0 == [iron_i_2x3, CraftSlot::Empty, iron_i_2x3]
+            && r1 == [CraftSlot::Empty, iron_i_2x3, CraftSlot::Empty]
+        {
+            return Some(ItemStack::new_material(MaterialId::Bucket, 1));
+        }
         if r0 == [iron_i_2x3, iron_i_2x3, iron_i_2x3]
             && r1 == [iron_i_2x3, iron_i_2x3, iron_i_2x3]
         {
@@ -1540,6 +1564,20 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
         let tr = grid[min_r][min_c + 1];
         let bl = grid[min_r + 1][min_c];
         let br = grid[min_r + 1][min_c + 1];
+        // A short L in either hand. Match plank species before normalisation.
+        let stick = CraftSlot::Material(MaterialId::Stick);
+        if tl == tr && ((bl == stick && br == CraftSlot::Empty)
+            || (br == stick && bl == CraftSlot::Empty))
+        {
+            let material = match tl {
+                CraftSlot::Block(id) if block::is_any_planks(id) => Some(ToolMaterial::Wood),
+                CraftSlot::Material(MaterialId::IronIngot) => Some(ToolMaterial::Iron),
+                _ => None,
+            };
+            if let Some(mat) = material {
+                return Some(ItemStack::new_tool(Tool::new(ToolType::Scythe, mat)));
+            }
+        }
         // 4 Planks → Crafting Table
         if tl == CraftSlot::Block(block::OAK_PLANKS)
             && tr == CraftSlot::Block(block::OAK_PLANKS)
@@ -3290,6 +3328,20 @@ mod tests {
             _ => panic!("expected bonemeal material"),
         }
         assert_eq!(out.count, 3);
+    }
+
+    #[test]
+    fn three_iron_ingots_in_a_v_make_one_bucket_on_either_pair_of_rows() {
+        for row in 0..=1 {
+            let mut g = empty_grid();
+            let iron = CraftSlot::Material(MaterialId::IronIngot);
+            g[row][0] = iron;
+            g[row][2] = iron;
+            g[row + 1][1] = iron;
+            assert_eq!(match_recipe(&g), Some(ItemStack::new_material(MaterialId::Bucket, 1)));
+            g[row][0] = CraftSlot::Material(MaterialId::CopperIngot);
+            assert_ne!(match_recipe(&g), Some(ItemStack::new_material(MaterialId::Bucket, 1)));
+        }
     }
 
     #[test]
@@ -6756,3 +6808,6 @@ mod tests {
         assert_eq!(CraftSlot::from_item(&Item::Book(Box::new(written))), CraftSlot::Empty);
     }
 }
+
+#[cfg(test)]
+mod scythe_tests;

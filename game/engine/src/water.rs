@@ -1,11 +1,10 @@
 //! Water flow system — simple spread model.
 //!
 //! Source blocks spread to adjacent air (4 cardinal + down), up to 7 blocks
-//! horizontally. All water renders full-height. Removing a source retracts
+//! horizontally per drop. Removing a source weakens or retracts
 //! dependent water.
 
 use std::collections::VecDeque;
-use ahash::AHashSet;
 use crate::block;
 use crate::world::World;
 
@@ -83,6 +82,10 @@ impl WaterSystem {
         self.sources.contains((x, y, z))
     }
 
+    pub(crate) fn mirror_cell(&mut self, bc: &crate::protocol::BlockChange) {
+        self.sources.mirror_cell(bc, block::WATER);
+    }
+
     /// Called when a non-water block is broken adjacent to water.
     /// Queues spread from neighbouring water into the newly-open position.
     pub fn notify_block_removed(&mut self, x: i32, y: i32, z: i32, world: &World) {
@@ -91,7 +94,7 @@ impl WaterSystem {
             let ny = y + dy;
             let nz = z + dz;
             if world.get_block(nx, ny, nz) == block::WATER {
-                let dist = if self.is_source(nx, ny, nz) { 0 } else { MAX_SPREAD_DIST - 1 };
+                let dist = level_at(world, nx, ny, nz);
                 self.spread_queue.push_back((nx, ny, nz, dist));
             }
         }
@@ -124,7 +127,7 @@ impl WaterSystem {
         let mut processed = 0;
 
         while processed < SPREAD_BUDGET {
-            let Some((x, y, z, dist)) = self.spread_queue.pop_front() else {
+            let Some((x, y, z, _)) = self.spread_queue.pop_front() else {
                 break;
             };
             processed += 1;
@@ -137,8 +140,18 @@ impl WaterSystem {
                 continue;
             }
 
+            let dist = level_at(world, x, y, z);
+            // A bucket wakes neighbours immediately, before the first
+            // retract tick. An unsupported front must not pour back into
+            // that hole or start a fresh waterfall while it is draining.
+            if !self.retract_queue.is_empty()
+                && Self::level_change(world, x, y, z).is_some_and(|next| next > level_at(world, x, y, z))
+            {
+                continue;
+            }
+
             let below = world.get_block(x, y - 1, z);
-            if below == block::AIR {
+            if y > 0 && below == block::AIR {
                 world.set_block(x, y - 1, z, block::WATER);
                 // Falling water is full-depth (level 0), marked falling so a
                 // load never reads it as a source (`fluids::is_source_meta`).
@@ -157,7 +170,16 @@ impl WaterSystem {
                     let nz = z + dz;
                     // Never into a column that is not present: `set_block`
                     // would conjure a chunk its generation then skips.
-                    if world.is_column_present_at(nx, nz) && world.get_block(nx, y, nz) == block::AIR {
+                    if !world.is_column_present_at(nx, nz) {
+                        continue;
+                    }
+                    let neighbour = world.get_block(nx, y, nz);
+                    if neighbour == block::WATER && dist + 1 < level_at(world, nx, y, nz) {
+                        // A later pour can reach a rim laid by an older one.
+                        // Recompute from actual neighbours, never from an old
+                        // queue distance. This only adjusts existing flow.
+                        self.retract_queue.push_back((nx, y, nz));
+                    } else if neighbour == block::AIR {
                         world.set_block(nx, y, nz, block::WATER);
                         dirty.push((nx, y, nz));
                         Self::freeze_adjacent_lava(world, nx, y, nz, &mut dirty);
@@ -180,70 +202,72 @@ impl WaterSystem {
         dirty
     }
 
-    /// Run one tick of water retraction after a source is removed.
-    /// Returns dirty block positions.
+    /// A source never weakens. A flow is fed from above, or by a horizontal
+    /// neighbour at a strictly deeper level (smaller AUX). Read the saved
+    /// levels even across an evicted border: its water still feeds this side.
+    /// Return the new level required, or 8 when the cell must drain.
+    fn level_change(world: &World, x: i32, y: i32, z: i32) -> Option<u8> {
+        let meta = world.meta_at(x, y, z);
+        if crate::fluids::is_source_meta(meta) || world.get_block(x, y + 1, z) == block::WATER {
+            return None;
+        }
+        let level = crate::meta::aux(meta);
+        let mut next = MAX_SPREAD_DIST + 1;
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            if world.get_block(x + dx, y, z + dz) == block::WATER {
+                next = next.min(level_at(world, x + dx, y, z + dz) + 1);
+            }
+        }
+        // An adjacent drain may reach a restored edge before its lake
+        // column arrives. Apply the same guard on every queue path.
+        if level == 1 && next > level
+            && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dz)| {
+                !world.is_column_present_at(x + dx, z + dz) && !world.is_evicted_at(x + dx, z + dz)
+            })
+        {
+            return None;
+        }
+        (next != level).then_some(next)
+    }
+
+    /// Follow changes rather than counting steps from the bucket. Water can
+    /// fall any distance and spread another seven blocks at each landing.
+    /// A second feed can deepen an existing flow. This pass never creates
+    /// water or a source, and each sideways step costs one level, so even
+    /// an isolated ring eventually dries.
+    /// Check the centre too: it may have refilled since the removal, or be
+    /// the first unsupported cell found when restoring a saved column.
     pub fn tick_retract(&mut self, world: &mut World) -> Vec<(i32, i32, i32)> {
-        let mut dirty: Vec<(i32, i32, i32)> = Vec::new();
-
-        let mut to_check: Vec<(i32, i32, i32)> = Vec::new();
-        while let Some(pos) = self.retract_queue.pop_front() {
-            if to_check.len() >= RETRACT_BUDGET {
-                self.retract_queue.push_front(pos);
-                break;
-            }
-            to_check.push(pos);
-        }
-
-        for (sx, sy, sz) in to_check {
-            let mut visited: AHashSet<(i32, i32, i32)> = AHashSet::new();
-            let mut frontier: VecDeque<(i32, i32, i32, u8)> = VecDeque::new();
-            let mut orphans: Vec<(i32, i32, i32)> = Vec::new();
-
-            for &(dx, dy, dz) in &[(1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1)] {
-                let nx = sx + dx;
-                let ny = sy + dy;
-                let nz = sz + dz;
-                if world.get_block(nx, ny, nz) == block::WATER && !self.is_source(nx, ny, nz)
-                    && world.is_column_present_at(nx, nz)
-                    && visited.insert((nx, ny, nz)) {
-                        frontier.push_back((nx, ny, nz, 0));
-                    }
-            }
-
-            while let Some((x, y, z, dist)) = frontier.pop_front() {
-                if self.can_reach_source(x, y, z, world) {
+        let mut dirty = Vec::new();
+        for _ in 0..RETRACT_BUDGET {
+            let Some(centre @ (sx, sy, sz)) = self.retract_queue.pop_front() else { break };
+            for (dx, dy, dz) in [(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)] {
+                let (x, y, z) = (sx + dx, sy + dy, sz + dz);
+                if world.get_block(x, y, z) != block::WATER || !world.is_column_present_at(x, z) {
                     continue;
                 }
-
-                orphans.push((x, y, z));
-
-                if dist < MAX_SPREAD_DIST {
-                    for &(dx, dy, dz) in &[(1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1)] {
-                        let nx = x + dx;
-                        let ny = y + dy;
-                        let nz = z + dz;
-                        if world.get_block(nx, ny, nz) == block::WATER
-                            && !self.is_source(nx, ny, nz)
-                            && world.is_column_present_at(nx, nz)
-                            && visited.insert((nx, ny, nz))
-                        {
-                            frontier.push_back((nx, ny, nz, dist + 1));
-                        }
-                    }
-                }
-            }
-
-            for (ox, oy, oz) in orphans {
-                // Tier 3 S2 (review of B3) — a cell a place spares is left as it is.
-                if crate::places::protect::spares(world, (ox, oy, oz), None) {
+                let Some(next) = Self::level_change(world, x, y, z) else { continue };
+                if crate::places::protect::spares(world, (x, y, z), None) {
                     continue;
                 }
-                world.set_block(ox, oy, oz, block::AIR);
-                world.set_meta((ox, oy, oz), 0); // clear the depth level
-                dirty.push((ox, oy, oz));
+                if dirty.len() == RETRACT_BUDGET {
+                    // Finish this neighbourhood next tick, in the same order.
+                    self.retract_queue.push_front(centre);
+                    return dirty;
+                }
+                if next > MAX_SPREAD_DIST {
+                    world.set_block(x, y, z, block::AIR);
+                    world.set_meta((x, y, z), 0);
+                } else {
+                    world.set_meta((x, y, z), crate::fluids::flow_meta(next));
+                    // A surviving stream can refill the bucket hole or reach
+                    // beyond an old rim. Discard stale distances at dequeue.
+                    self.spread_queue.push_back((x, y, z, next));
+                }
+                dirty.push((x, y, z));
+                self.retract_queue.push_back((x, y, z));
             }
         }
-
         dirty
     }
 
@@ -257,37 +281,6 @@ impl WaterSystem {
             .count() as u32
     }
 
-    /// BFS from a water block to check if it can trace a path to any source
-    /// within MAX_SPREAD_DIST horizontal steps.
-    fn can_reach_source(&self, x: i32, y: i32, z: i32, world: &World) -> bool {
-        let mut visited: AHashSet<(i32, i32, i32)> = AHashSet::new();
-        let mut frontier: VecDeque<(i32, i32, i32, u8)> = VecDeque::new();
-        visited.insert((x, y, z));
-        frontier.push_back((x, y, z, 0));
-
-        while let Some((cx, cy, cz, dist)) = frontier.pop_front() {
-            // A water cell in a column that is not present (read through an
-            // evicted one) may be fed by a source this system forgot when the
-            // column streamed out: assume it is, so no flow is drained on the
-            // word of a column the sim cannot see.
-            if self.is_source(cx, cy, cz) || !world.is_column_present_at(cx, cz) {
-                return true;
-            }
-            if dist >= MAX_SPREAD_DIST {
-                continue;
-            }
-            for &(dx, dy, dz) in &[(1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1)] {
-                let nx = cx + dx;
-                let ny = cy + dy;
-                let nz = cz + dz;
-                if world.get_block(nx, ny, nz) == block::WATER && visited.insert((nx, ny, nz)) {
-                    frontier.push_back((nx, ny, nz, dist + 1));
-                }
-            }
-        }
-        false
-    }
-
     /// Register a column's water sources as it loads (world open, stream-in,
     /// a pushed or repaired column): every WATER cell whose meta reads as a
     /// source (`fluids::is_source_meta`). Worldgen water carries no meta, so
@@ -297,6 +290,17 @@ impl WaterSystem {
     /// (review 2026-11-09: every water cell used to register, so a poured
     /// sheet never drained after a reload and its edges re-spread 7).
     pub fn register_column_sources(&mut self, cx: i32, cz: i32, world: &World) {
+        self.scan_column(cx, cz, world, true);
+        self.recheck_resident_edges(cx, cz, world);
+    }
+
+    /// A joiner's missing neighbour can still be in flight. Only restore
+    /// the sources for bucket aim. The authority sends level changes.
+    pub(crate) fn register_joined_column_sources(&mut self, cx: i32, cz: i32, world: &World) {
+        self.scan_column(cx, cz, world, false);
+    }
+
+    fn scan_column(&mut self, cx: i32, cz: i32, world: &World, authority: bool) {
         let cs = crate::chunk::CHUNK_SIZE as i32;
         let base_x = cx * cs;
         let base_z = cz * cs;
@@ -309,10 +313,57 @@ impl WaterSystem {
                 let wx = base_x + lx;
                 let wz = base_z + lz;
                 for y in 0..max_y {
-                    if world.get_block(wx, y, wz) == block::WATER
-                        && crate::fluids::is_source_meta(world.meta_at(wx, y, wz))
-                    {
+                    if world.get_block(wx, y, wz) != block::WATER {
+                        continue;
+                    }
+                    if crate::fluids::is_source_meta(world.meta_at(wx, y, wz)) {
                         self.sources.insert((wx, y, wz));
+                    } else if authority {
+                        self.check_restored_flow(world, wx, y, wz);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ordinary saves keep the level but not the queue. A pristine lake
+    /// may still be awaiting generation next door. Only a level-one flow
+    /// could be its immediate downstream neighbour: any intervening flow
+    /// would itself have edited the column and survived the save.
+    fn check_restored_flow(&mut self, world: &World, x: i32, y: i32, z: i32) {
+        if Self::level_change(world, x, y, z).is_none() {
+            return;
+        }
+        self.retract_queue.push_back((x, y, z));
+    }
+
+    /// Revisit deferred cells once their neighbour arrives. Only inspect
+    /// the facing wall of edited resident sections. This needs no polling
+    /// and no extra state in authority checkpoints.
+    fn recheck_resident_edges(&mut self, cx: i32, cz: i32, world: &World) {
+        if world.block_meta.is_empty() {
+            return;
+        }
+        let cs = crate::chunk::CHUNK_SIZE as i32;
+        let (bx, bz) = (cx * cs, cz * cs);
+        for (sx, sz, dx, dz) in [
+            (bx - 1, bz, 0, 1), (bx + cs, bz, 0, 1),
+            (bx, bz - 1, 1, 0), (bx, bz + cs, 1, 0),
+        ] {
+            for cy in 0..=crate::world::MAX_CHUNK_Y {
+                let Some(chunk) = world.get_chunk(sx.div_euclid(cs), cy, sz.div_euclid(cs)) else { continue };
+                if !chunk.persist() {
+                    continue;
+                }
+                for i in 0..cs {
+                    let (x, z) = (sx + dx * i, sz + dz * i);
+                    for ly in 0..cs {
+                        if chunk.get(x.rem_euclid(cs) as usize, ly as usize, z.rem_euclid(cs) as usize) == block::WATER {
+                            let y = cy * cs + ly;
+                            if level_at(world, x, y, z) == 1 {
+                                self.check_restored_flow(world, x, y, z);
+                            }
+                        }
                     }
                 }
             }
@@ -387,6 +438,9 @@ pub fn flow_vector(world: &World, x: i32, y: i32, z: i32) -> Option<[f32; 3]> {
     }
     Some([vx / mag, vy / mag, vz / mag])
 }
+
+#[cfg(test)]
+mod retraction_tests;
 
 #[cfg(test)]
 mod tests {

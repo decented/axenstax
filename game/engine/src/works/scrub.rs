@@ -150,6 +150,8 @@ pub(crate) fn scrub_save(save: &mut WorldSave) -> u32 {
         sign_writers: _,
         // Field 71 names Plan bodies in the keep, no item stack.
         library_shelves: _,
+        // Field 72 holds only positions and growth timing.
+        crop_clocks: _,
     } = save;
 
     let mut n = inventory.iter_mut().map(scrub_saved).sum::<u32>();

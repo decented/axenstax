@@ -233,8 +233,18 @@ impl RemoteProjectiles {
 /// (unknown byte, zero durability) refuses the grant outright rather than
 /// silently falling back to the lossy pair, which for a tool would mint a
 /// fabricated full-durability item.
+#[cfg(test)]
 pub fn apply_inventory_grant(
     inv: &mut crate::inventory::Inventory,
+    grant: &crate::protocol::InventoryGrantPacket,
+    registry: &crate::block::BlockRegistry,
+) -> Option<u8> {
+    apply_grant_with_hand(inv, None, grant, registry)
+}
+
+pub(crate) fn apply_grant_with_hand(
+    inv: &mut crate::inventory::Inventory,
+    hand: Option<&mut crate::item::ItemStack>,
     grant: &crate::protocol::InventoryGrantPacket,
     registry: &crate::block::BlockRegistry,
 ) -> Option<u8> {
@@ -259,7 +269,7 @@ pub fn apply_inventory_grant(
         return None;
     }
     let stack = crate::item::ItemStack { item, count };
-    Some(inv.add_item(stack).map_or(0, |rest| rest.count))
+    Some(inv.add_pickup(stack, hand).map_or(0, |rest| rest.count))
 }
 
 #[cfg(test)]

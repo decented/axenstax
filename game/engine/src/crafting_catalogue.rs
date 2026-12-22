@@ -273,6 +273,40 @@ fn push_tool_cards(out: &mut Vec<RecipeCard>) {
             });
         }
     }
+
+    let iron = CraftSlot::Material(MaterialId::IronIngot);
+    let bucket = grid(&[(0, 0, iron), (0, 2, iron), (1, 1, iron)]);
+    out.push(RecipeCard {
+        name: "Bucket".into(),
+        output: ItemStack::new_material(MaterialId::Bucket, 1),
+        ingredients: vec![RecipeIngredient::fixed(Item::Material(MaterialId::IronIngot), 3)],
+        example_grid: bucket,
+        category: RecipeCategory::Tools,
+        station: station_for(&bucket),
+        usage: Some("Collect water or lava from a source. Use it again to pour."),
+    });
+
+    // Scythes use a 2×2 recipe and are made in wooden and iron tiers.
+    for mat in [ToolMaterial::Wood, ToolMaterial::Iron] {
+        let head = tool_mat_slot(mat);
+        let g = grid(&[(0, 0, head), (0, 1, head), (1, 1, STICK)]);
+        out.push(RecipeCard {
+            name: format!("{} Scythe", tool_mat_name(mat)),
+            output: ItemStack::new_tool(Tool::new(ToolType::Scythe, mat)),
+            ingredients: vec![
+                RecipeIngredient::fixed(tool_mat_item(mat), 2),
+                RecipeIngredient::fixed(Item::Material(MaterialId::Stick), 1),
+            ],
+            example_grid: g,
+            category: RecipeCategory::Tools,
+            station: station_for(&g),
+            usage: Some(if mat == ToolMaterial::Wood {
+                "Harvest ripe crops faster. Craft with two planks of the same wood species."
+            } else {
+                "Harvest ripe crops faster than a wooden scythe."
+            }),
+        });
+    }
 }
 
 /// Bows: one curve pattern, centre cell selects the tier (Empty = Wood).
@@ -1915,15 +1949,15 @@ mod tests {
     #[test]
     fn catalogue_is_non_trivial() {
         // Floor assertion (spec §4 known-gap mitigation): parametric families
-        // (25 tools + 5 bows + 17 armour + 80 dye = 127) + generated literals
+        // (27 tools + 5 bows + 17 armour + 80 dye = 129) + generated literals
         // (species/storage/food/dye-mix/wallpaper) + one-off literals now put
         // the catalogue well over 200. If this drops, a family stopped
-        // generating. The exact size is `the_catalogue_has_358_cards`.
+        // generating. The exact size is `the_catalogue_has_372_cards`.
         assert!(all_cards().len() > 200, "a family stopped generating: {}", all_cards().len());
     }
 
     #[test]
-    fn the_catalogue_has_367_cards() {
+    fn the_catalogue_has_372_cards() {
         // Exact count locks the catalogue size (295 as of 2026-09-07: 294 prior
         // + 1, the Windmill card, Wind/Copper/Electricity wave §2.2. The 294
         // was 293 + the Water Wheel card, Spec 48 Phase 4; the 293 was 292 +
@@ -1951,17 +1985,17 @@ mod tests {
         // 366 as of the Tier 3 S9 merge: + the Cornerstone (the Foundation Stone of a Great Work) and the Keystone.
         // 367 as of Tier 3 S8b: + the Blimp Envelope.
         // 369 as of Tier 3 books: + the Book and the Book and Quill.
-        assert_eq!(all_cards().len(), 369, "catalogue size changed to {}", all_cards().len());
+        // 372 for 0.11.0 with both scythes and the iron bucket.
+        assert_eq!(all_cards().len(), 372, "catalogue size changed to {}", all_cards().len());
     }
 
     /// UX polish sweep Task 3 — the non-obvious craftables (a kid can't
     /// guess what they DO from the name + ingredient grid alone) must carry
-    /// a `usage` line. Buckets aren't in this list: they have no catalogue
-    /// card (fill/pour is a right-click interaction, not a crafting recipe
-    /// — see `bucket.rs`), so there's nothing here to annotate.
+    /// a `usage` line.
     #[test]
     fn non_obvious_items_carry_a_usage_line() {
         for name in [
+            "Bucket",
             "Reach Claw",
             "Cat Treat",
             "Recall Whistle",
@@ -2120,6 +2154,7 @@ mod tests {
                 ("Wooden Sword", Some(ToolType::Sword)),
                 ("Wooden Shovel", Some(ToolType::Shovel)),
                 ("Wooden Hoe", Some(ToolType::Hoe)),
+                ("Wooden Scythe", Some(ToolType::Scythe)),
                 ("Chest", None),
                 ("Oak Door", None),
                 ("Crafting Table", None),
@@ -2150,6 +2185,22 @@ mod tests {
                 assert_eq!(match_recipe(&laid).map(|o| o.item), Some(card.output.item.clone()), "{s:?} {name}");
             }
         }
+    }
+
+    #[test]
+    fn wooden_scythe_card_needs_two_matching_planks() {
+        let card = card_named("Wooden Scythe");
+        assert!(matches!(card.station, CraftStation::PlayerGrid));
+        let mut bag = Inventory::new();
+        bag.set_slot(0, Some(ItemStack::new_block(block::BIRCH_PLANKS, 1)));
+        bag.set_slot(1, Some(ItemStack::new_block(block::SPRUCE_PLANKS, 1)));
+        bag.set_slot(2, Some(ItemStack::new_material(MaterialId::Stick, 1)));
+        assert!(!can_craft(&bag, card));
+        assert!(crate::crafting::affordable_grid(&bag, &card.example_grid).is_none());
+        bag.set_slot(1, Some(ItemStack::new_block(block::BIRCH_PLANKS, 1)));
+        assert!(can_craft(&bag, card));
+        let laid = crate::crafting::affordable_grid(&bag, &card.example_grid).unwrap();
+        assert_eq!(match_recipe(&laid).map(|o| o.item), Some(card.output.item.clone()));
     }
 
     #[test]

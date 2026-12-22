@@ -159,7 +159,7 @@ fn walk_books(save: &mut WorldSave, f: BookFn) -> u32 {
         rigs: _, exhibits: _, satoshi: _, rig_clips: _, local_personal: _,
         quest_world: _, worldgen_version: _, authority_clock: _, weather_clear_until: _,
         block_authors: _, region_use: _, plan_builds: _, plot_succession: _, site_boards: _,
-        places: _, plan_keep: _, plan_makers: _, plan_marks: _, gates: _, works: _, library_shelves: _,
+        places: _, plan_keep: _, plan_makers: _, plan_marks: _, gates: _, works: _, library_shelves: _, crop_clocks: _,
     } = save;
 
     let mut n = inventory.iter_mut().map(|s| wash_saved(f, s)).sum::<u32>();

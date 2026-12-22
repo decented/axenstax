@@ -256,7 +256,7 @@ pub(crate) fn melee(item: Option<&Item>, hit: bool) -> Cue {
     let (gain, rate) = match tool.tool_type {
         ToolType::Sword => (0.77, 1.23),
         ToolType::Axe | ToolType::Pickaxe => (0.83, 0.80),
-        ToolType::Shovel | ToolType::Hoe => (0.61, 0.95),
+        ToolType::Shovel | ToolType::Hoe | ToolType::Scythe => (0.61, 0.95),
         ToolType::Bow | ToolType::Slingshot | ToolType::FishingRod => (0.48, 1.17),
         ToolType::Shield => (0.83, 0.69),
         ToolType::FlintAndSteel

@@ -920,7 +920,11 @@ impl super::GameState {
         forced_checks: usize,
     ) {
         let mut forced_spent = 0;
+        let mut departed_fall: Option<crate::falling_blocks::view::Departed> = None;
         for step in self.chunk_intake.plan_deltas_held(chunks, changes, forced_checks, Some(&self.loaded_columns)) {
+            // Pair evidence lives only across consecutive applied changes in
+            // this intake pass. A chunk, receipt or skipped edit breaks it.
+            let previous_fall = departed_fall.take();
             match step {
                 crate::chunk_intake::Delta::RebaseFence(cut) => {
                     if let Some(remote) = &mut self.remote_client {
@@ -1040,7 +1044,11 @@ impl super::GameState {
                     if bc.new_block == crate::block::HEARTH && old_block != crate::block::HEARTH {
                         self.note_hearth_sent_back([bc.x, bc.y, bc.z]);
                     }
-                    if self.world.apply_remote_block_change(bc) {
+                    if apply_joined_change(&mut self.world, &mut self.water, &mut self.lava, old_block, bc) {
+                        if let Some(source) = previous_fall {
+                            source.arrive(&mut self.world, bc, old_block, self.tick_counter);
+                        }
+                        departed_fall = crate::falling_blocks::view::Departed::from_change(bc, old_block);
                         if old_block != bc.new_block && crate::canopy::species(bc.new_block) != 0 && self.joined() {
                             self.world.preserve_leaf_colour(bc.x, bc.y, bc.z);
                         }
@@ -1139,7 +1147,7 @@ impl super::GameState {
         for (cx, cz) in self.chunk_intake.take_relight(budget) {
             crate::lighting::run_initial_pass_for_column(&mut self.world, cx, cz, &self.registry);
             self.water.forget_column(cx, cz);
-            self.water.register_column_sources(cx, cz, &self.world);
+            self.water.register_joined_column_sources(cx, cz, &self.world);
             self.lava.forget_column(cx, cz);
             self.lava.register_column_sources(cx, cz, &self.world);
             self.fire.register_column_fires(cx, cz, &self.world, self.tick_counter);
@@ -1603,6 +1611,24 @@ impl ColumnSims<'_> {
         self.lava.forget_column(cx, cz);
         unload_column_blocks(self.world, cx, cz);
     }
+}
+
+/// Apply a joined client's live cell delta. Bucket aim uses the source sets,
+/// so a pour, a collection and even a change of depth alone must update them
+/// between column scans. Evicted columns get their scan on return.
+fn apply_joined_change(
+    world: &mut crate::world::World,
+    water: &mut crate::water::WaterSystem,
+    lava: &mut crate::lava::LavaSystem,
+    old: crate::block::BlockId,
+    bc: &crate::protocol::BlockChange,
+) -> bool {
+    let changed = world.apply_remote_block_change(bc);
+    if (crate::block::is_fluid(old) || crate::block::is_fluid(bc.new_block)) && !world.is_evicted_at(bc.x, bc.z) {
+        water.mirror_cell(bc);
+        lava.mirror_cell(bc);
+    }
+    changed
 }
 
 /// Phase B1 review — does a server block change for block `(x, z)` land in a
@@ -2427,6 +2453,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn live_deltas_update_the_joiners_bucket_ray_without_starting_a_second_spread() {
+        use crate::block::{AIR, LAVA, STONE, WATER};
+        use crate::fluids::{falling_meta, flow_meta};
+        use crate::protocol::BlockChange;
+
+        let mut fx = SimsFixture::new();
+        fx.world.set_block(5, 3, 5, STONE);
+        for (id, meta, target) in [
+            (WATER, 0, WATER),
+            (WATER, flow_meta(1), STONE),
+            (WATER, 0, WATER),
+            (LAVA, 0, LAVA),
+            (LAVA, falling_meta(), STONE),
+            (LAVA, 0, LAVA),
+            (AIR, 0, STONE),
+        ] {
+            let old = fx.world.get_block(5, 4, 5);
+            let bc = BlockChange::with_meta(5, 4, 5, id, meta);
+            assert!(apply_joined_change(&mut fx.world, &mut fx.water, &mut fx.lava, old, &bc));
+            assert_eq!(fx.water.is_source(5, 4, 5), target == WATER);
+            assert_eq!(fx.lava.is_source(5, 4, 5), target == LAVA);
+            let hit = crate::raycast::cast_aim_ray(
+                true, glam::Vec3::new(5.5, 7.5, 5.5), glam::Vec3::NEG_Y, 6.0, &fx.world, &fx.registry,
+                |b, [x, y, z]| if b == WATER { fx.water.is_source(x, y, z) } else { fx.lava.is_source(x, y, z) },
+            ).expect("the pond floor or a source");
+            assert_eq!(hit.block, target);
+        }
+        for (_, spread, retract) in [fx.water.digest_view(), fx.lava.digest_view()] {
+            assert!(spread.is_empty() && retract.is_empty());
+        }
+    }
+
     /// Phase B1 review (MED-HIGH) — a fluid on a loaded column's edge never
     /// flows into a column that was never loaded. `set_block` there conjured a
     /// chunk, `generate_column` skips a non-empty chunk, so when the column
@@ -2589,8 +2648,8 @@ mod tests {
     }
 
     /// Review 2026-11-09 — a poured water sheet is flow, not sources, after its
-    /// column streams out and in: an edge cell beside a dug block reaches one
-    /// cell further at most (as it does before the reload), and taking the
+    /// column streams out and in. Opening the seventh cell lets water in,
+    /// but a dig cannot extend the reach of the source. Taking the
     /// source drains the whole sheet. Registration used to make every water
     /// cell a source, so the sheet never drained and every edge re-spread 7.
     #[test]
@@ -2610,14 +2669,40 @@ mod tests {
         assert!(!fx.water.is_source(14, 90, 7), "the rim is flow");
         assert!(!fx.water.is_source(8, 90, 7), "the cell beside the source is flow");
 
-        dig(&mut fx, (15, 90, 7));
+        let sheet = fluid_cells(&fx.world, block::WATER);
+        for p in [(15, 90, 7), (14, 90, 6), (14, 90, 8), (14, 91, 7)] {
+            fx.world.place_player_block(p.0, p.1, p.2, block::STONE);
+            dig(&mut fx, p);
+            run_fluids(&mut fx, 64);
+            assert_eq!(fluid_cells(&fx.world, block::WATER), sheet, "dig at {p:?} extended the rim");
+        }
+        reload(&mut fx);
         run_fluids(&mut fx, 64);
-        assert_eq!(fx.world.get_block(15, 90, 7), block::WATER, "the rim flows into the dug cell");
-        assert_eq!(fx.world.get_block(15, 90, 6), block::AIR, "and no further: it is not a source");
+        assert_eq!(fluid_cells(&fx.world, block::WATER), sheet);
 
         dig(&mut fx, src);
         run_fluids(&mut fx, 64);
         assert_eq!(fluid_cells(&fx.world, block::WATER), Vec::new(), "the whole sheet drained");
+    }
+
+    #[test]
+    fn digging_opens_the_seventh_cell_after_reload_but_never_an_eighth() {
+        let mut fx = fluid_floor();
+        let src = (7, 90, 7);
+        fx.world.place_player_block(14, 90, 7, block::STONE);
+        fx.world.place_player_block(src.0, src.1, src.2, block::WATER);
+        fx.water.add_source(src.0, src.1, src.2);
+        run_fluids(&mut fx, 64);
+        assert_eq!(fluid_cells(&fx.world, block::WATER).len(), 112);
+        reload(&mut fx);
+        dig(&mut fx, (14, 90, 7));
+        run_fluids(&mut fx, 64);
+        assert_eq!(fx.world.get_block(14, 90, 7), block::WATER);
+        assert_eq!(crate::water::level_at(&fx.world, 14, 90, 7), 7);
+        assert_eq!(fx.world.get_block(15, 90, 7), block::AIR);
+        dig(&mut fx, src);
+        run_fluids(&mut fx, 64);
+        assert!(fluid_cells(&fx.world, block::WATER).is_empty());
     }
 
     /// A poured waterfall (a source on a ledge, falling three blocks and

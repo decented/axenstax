@@ -33,7 +33,11 @@ const EXEMPT: &[(&str, &str, &str)] = &[
     ("use_edits.rs", "at_or_past", "a judge reads the ladder"),
     ("world.rs", "place_trees", "world-gen trees are no growth"),
     ("works/garden.rs", "is_planting", "the garden's own rule"),
-    ("works/garden.rs", "later_stage", "the garden's own rule"),
+    ("growth.rs", "later_stage", "compares two stages without advancing either"),
+    ("growth.rs", "restore", "validates a saved clock against the existing stage"),
+    ("growth.rs", "quota", "counts the checks needed to finish this stage"),
+    ("growth.rs", "cell_written", "maintains the clock after a block write, without advancing a crop"),
+    ("crafting.rs", "break_time_ticks", "checks ripeness for the scythe bonus without growing a crop"),
     ("works/garden.rs", "is_ripe", "the garden's own rule"),
 ];
 

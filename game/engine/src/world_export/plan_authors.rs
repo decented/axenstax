@@ -146,6 +146,7 @@ pub(super) fn save_holds_a_plan_author(save: &WorldSave) -> bool {
         sign_writers: _,
         // Field 71 names bodies field 65 holds (read above) and is washed by the scrub; it holds no Plan.
         library_shelves: _,
+        crop_clocks: _,
     } = save;
 
     crate::plan_keep_save::keep_names_an_author(plan_keep, plan_names_an_author)

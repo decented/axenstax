@@ -28,7 +28,8 @@ fn game_harness_a_crop_grows_after_a_reload_at_a_tick_off_the_machine_beat() {
             game.state.world.set_block(cell.0, cell.1 - 1, cell.2, block::TILLED_SOIL);
             game.state.world.set_block(cell.0, cell.1, cell.2, block::WHEAT_STAGE_0);
             game.state.world.set_sky_light_at(cell.0, cell.1, cell.2, 15);
-            game.logical_ticks(2 * crate::growth::CROP_GROWTH_TICKS_PER_STAGE as u32 + 8);
+            crate::growth::prime_last_check(&mut game.state.world, cell);
+            game.logical_ticks(4 * crate::growth::FARM_SCAN_TICKS as u32 + 8);
             let now = game.state.world.get_block(cell.0, cell.1, cell.2);
             assert!(
                 now != block::WHEAT_STAGE_0,

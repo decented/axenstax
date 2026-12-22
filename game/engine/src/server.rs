@@ -396,6 +396,9 @@ pub struct ServerPlayer {
     /// tick, `HostedServer::sync_local_seats`): broadcast as
     /// `player_flags::SEATED`.
     pub local_seated: bool,
+    /// Selected item sampled from a lending seat. Local inventories live
+    /// on the client. This projection never authorises a payment or feed.
+    pub(crate) local_lure: Option<crate::protocol::ItemRef>,
     /// Tier 3 S8g-2 (plan §3.2) — the body's epoch: one more at every life and seat transition
     /// ([`Self::fence_body`]: a death, a respawn or hearth return, a seat taken or left). Sent to
     /// its client in `StateUpdatePacket.own_body`, which replays no input of an older epoch.
@@ -506,10 +509,10 @@ pub fn broadcast_held_ref(sp: &ServerPlayer) -> (u8, u16) {
     if sp.server_simulated {
         (sp.held_kind, sp.held_id)
     } else {
-        // An armour piece or a Plan is no `ItemRef` (the possession claim never
+        // Armour, Plans and books have no `ItemRef` (the possession claim never
         // names them): the avatar's kind for it comes from `HeldWire::of`.
         match sp.inventory.hotbar_slot(sp.hotbar_slot).map(|s| &s.item) {
-            Some(item) if matches!(item, crate::item::Item::Armour(_) | crate::item::Item::Plan(_)) => {
+            Some(item) if matches!(item, crate::item::Item::Armour(_) | crate::item::Item::Plan(_) | crate::item::Item::Book(_)) => {
                 let wire = crate::protocol::HeldWire::of(Some(item));
                 (wire.kind, wire.id)
             }
@@ -782,6 +785,7 @@ impl ServerPlayer {
             ride: Default::default(),
             seat_input: Default::default(),
             local_seated: false,
+            local_lure: None,
             body_epoch: 0,
             epoch_from: 0,
             death_fenced: false,
@@ -2573,6 +2577,9 @@ impl GameServer {
                     &player_positions,
                     MAX_CHUNK_Y,
                 );
+                if self.lent {
+                    crate::falling_blocks::view::record_batch(&mut self.world, &falling_changes, self.tick_counter);
+                }
                 self.pending_block_changes.extend(falling_changes);
                 #[cfg(test)]
                 crate::tick_laps::lap("falling blocks");
@@ -2891,6 +2898,7 @@ impl GameServer {
             crate::sim_mobs::species(
                 &mut self.ecs,
                 &mut self.world,
+                &self.registry,
                 &bodies,
                 self.tick_counter,
                 self.world_time,
@@ -3028,19 +3036,20 @@ impl GameServer {
             // a SCRATCH copy of each window with its waiting events applied
             // (`window_events::effective_inventory`) and changes no window.
             let now = self.tick_counter;
-            let mut scratch: Vec<(usize, Vec3, Inventory)> = Vec::new();
+            let mut scratch = Vec::new();
             let mut whole: Vec<usize> = Vec::new();
             for (idx, sp) in self.players.iter().enumerate() {
                 if !sp.server_simulated || !sp.is_in_world() || sp.combat.dead {
                     continue;
                 }
-                scratch.push((idx, sp.player.pos, crate::window_events::effective_inventory(sp)));
+                scratch.push((idx, sp.player.pos, crate::window_events::effective_window(sp)));
                 if sp.window_events.grants_whole(now) {
                     whole.push(idx);
                 }
             }
-            let mut eligible_players: Vec<(usize, Vec3, &mut Inventory)> =
-                scratch.iter_mut().map(|(idx, pos, inv)| (*idx, *pos, inv)).collect();
+            let (mut eligible_players, mut hands): (Vec<_>, Vec<_>) = scratch.iter_mut()
+                .map(|(idx, pos, window)| ((*idx, *pos, &mut window.inv), window.offhand.as_mut()))
+                .unzip();
             // Death-drops phase 3 (v61) — everything the wire can express is
             // eligible. Blocks/materials ride the lossless `(kind, id)` pair;
             // tools and armour ride `WireItem` on the grant packet. Only
@@ -3053,9 +3062,10 @@ impl GameServer {
             // `GrantUnfit` hold lasts — its client is full, and what it just
             // gave back would be vacuumed straight up again; then only what
             // fits its window is taken.
-            let (grants, _overflow) = crate::entity::tick_item_pickups_for(
+            let (grants, _overflow) = crate::entity::tick_pickups_with_hands(
                 &mut self.ecs,
                 &mut eligible_players,
+                &mut hands,
                 // Tier 3 books: a book stays on the floor for a joiner too (its pages never cross the wire).
                 |item| !matches!(item, crate::item::Item::Plan(_) | crate::item::Item::Book(_)),
                 |idx| whole.contains(&idx),
@@ -3638,6 +3648,19 @@ impl GameServer {
                 bodies.rope_cells.push(rope.cell);
             }
             bodies.yaws.push(sp.yaw);
+            // Use the same live held-item projection as the avatar. Following
+            // changes only movement; feeding still goes through the existing
+            // interaction/consumption path.
+            bodies.lure_items.push(if here && !sp.combat.dead {
+                if !sp.server_simulated && let Some(selected) = sp.local_lure {
+                    selected
+                } else {
+                    let (kind, id) = broadcast_held_ref(sp);
+                    crate::protocol::ItemRef::from_wire(kind, id)
+                }
+            } else {
+                crate::protocol::ItemRef::Empty
+            });
             bodies.spawn_protected.push(
                 (sp.server_simulated && crate::spawn_protection::shielded(sp))
                     || crate::places::boons::protects_body(&self.world.places, self.world.pace, sp.player.pos, self.tick_counter, sp.struck_hostile_tick),
@@ -4565,6 +4588,12 @@ impl GameServer {
                 .iter()
                 .map(|(&(x, y, z), &m)| (x, y, z, m))
                 .collect(),
+            crop_clocks: self
+                .world
+                .crop_clocks
+                .iter()
+                .map(|(&(x, y, z), &clock)| (x, y, z, clock.byte()))
+                .collect(),
             power_devices: self
                 .world
                 .iter_power_devices()
@@ -4708,6 +4737,25 @@ pub fn use_seed_from(key: &[u8; 32], salt: u64, tick: u64, slot: u64) -> u64 {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn lending_seats_lure_with_their_own_selection_without_copying_inventory() {
+        use crate::{item::{Item, MaterialId}, protocol::ItemRef};
+        let mut server = GameServer::new(2, "lures".to_string(), 42);
+        let wheat = crate::inventory::item_to_ref(&Item::Material(MaterialId::Wheat));
+        let potato = crate::inventory::item_to_ref(&Item::Material(MaterialId::Potato));
+        for (seat, selected) in server.players.iter_mut().zip([wheat, potato]) {
+            seat.connected = true;
+            seat.server_simulated = false;
+            seat.local_lure = Some(selected);
+        }
+        assert_eq!(server.mob_bodies().lure_items, [wheat, potato]);
+        server.players[0].local_lure = Some(ItemRef::Empty);
+        server.players[1].local_lure = Some(wheat);
+        assert_eq!(server.mob_bodies().lure_items, [ItemRef::Empty, wheat]);
+        server.players[1].connected = false;
+        assert_eq!(server.mob_bodies().lure_items, [ItemRef::Empty; 2]);
+    }
 
     /// S8b review fix 1 — a lending host's own seat keeps its rope in `trusted_rope`
     /// (its body's `player.rope` stays empty on the server), so the bodies the blimp

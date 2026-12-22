@@ -31,7 +31,6 @@ impl GameState {
             locals.chests[slot] = player.open_chest;
         }
         let rules = MachineRules {
-            raining: self.tick_counter < self.weather_rain_until,
             seed: self.biome_gen.seed,
             can_detonate: crate::explosion::detonation_permitted(
                 self.explosives_enabled,

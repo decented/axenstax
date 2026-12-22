@@ -405,7 +405,7 @@ fn non_mob_use(item: &Item, target: &UseTarget) -> bool {
             ToolType::Shield | ToolType::Spyglass => false,
             // Tier 3 S8g — the grappling hook has no click use in either hand: it fires on
             // G from the off-hand only (`grapple.rs`), and in the main hand it is a bare hand.
-            ToolType::GrapplingHook => false,
+            ToolType::GrapplingHook | ToolType::Scythe => false,
         },
         Item::Material(m) => {
             if item.is_food() {

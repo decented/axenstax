@@ -311,14 +311,16 @@ mod tests {
         let types: Vec<ToolType> = all_tool_types().into_iter().filter(|t| *t != ToolType::Shield).collect();
         // 13 as of pt1124 (0.2.43): + the Spyglass.
         // 14 as of Tier 3 S8g: + the Grappling Hook.
-        assert_eq!(types.len(), 14, "the fourteen non-shield tools");
+        // 15 as of 0.11.0 with the scythe.
+        assert_eq!(types.len(), 15, "the fifteen non-shield tools");
         for (i, a) in types.iter().enumerate() {
             assert!(shape(*a).len() >= 3, "{a:?} is more than a bar");
             for b in &types[i + 1..] {
                 assert_ne!(shape(*a), shape(*b), "{a:?} and {b:?} have the same icon shape");
             }
         }
-        // The five tiered types change colour with the material, and keep their shape.
+        assert_ne!(sig(ToolType::Scythe, ToolMaterial::Wood), sig(ToolType::Scythe, ToolMaterial::Iron));
+        // The remaining tiered types change colour with the material, and keep their shape.
         let mats = [ToolMaterial::Wood, ToolMaterial::Stone, ToolMaterial::Iron, ToolMaterial::Diamond, ToolMaterial::Satori];
         for t in [ToolType::Pickaxe, ToolType::Axe, ToolType::Sword, ToolType::Shovel, ToolType::Hoe] {
             for (i, a) in mats.iter().enumerate() {

@@ -169,7 +169,8 @@ impl<'a> WorldReads<'a> {
     /// The crop counts and the kitchen and Feast marks of a loaded column (§5.1): every cell of
     /// every section, at any height. Each crop kind's count is saturated at 16.
     fn crops_and_marks(&self, cx: i32, cz: i32) -> ([u8; 10], u8) {
-        let mut crops = [0u32; blight::CropKind::COUNT];
+        // The saved Places census covers the original ten crops only.
+        let mut crops = [0u32; 10];
         let mut heat: Vec<(i32, i32, i32)> = Vec::new();
         let mut marks = 0u8;
         let (ox, oz) = (cx * CHUNK_SIZE as i32, cz * CHUNK_SIZE as i32);
@@ -188,8 +189,9 @@ impl<'a> WorldReads<'a> {
                         }
                         let (x, y, z) = (ox + lx as i32, oy + ly as i32, oz + lz as i32);
                         if let Some(k) = blight::crop_kind(self.world, x, y, z, b) {
-                            let c = &mut crops[usize::from(k.index())];
-                            *c = c.saturating_add(1);
+                            if let Some(c) = crops.get_mut(usize::from(k.index())) {
+                                *c = c.saturating_add(1);
+                            }
                         } else if is_heat_source(b) {
                             heat.push((x, y, z));
                         }

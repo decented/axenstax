@@ -525,7 +525,12 @@ static TOOL_KINDS: &[(&[&str], ToolType)] = &[
     (&["sword"], ToolType::Sword),
     (&["shovel"], ToolType::Shovel),
     (&["hoe"], ToolType::Hoe),
+    (&["scythe"], ToolType::Scythe),
 ];
+
+fn tiered_tool_supported(kind: ToolType, material: ToolMaterial) -> bool {
+    kind != ToolType::Scythe || matches!(material, ToolMaterial::Wood | ToolMaterial::Iron)
+}
 
 pub(super) fn tool_by_name(key: &str) -> Option<(ToolType, ToolMaterial)> {
     // Split from the right so multi-word materials like "orange_gem_pickaxe"
@@ -534,7 +539,7 @@ pub(super) fn tool_by_name(key: &str) -> Option<(ToolType, ToolMaterial)> {
     let (mat, tool) = key.rsplit_once('_')?;
     let material = lookup(TOOL_MATERIALS, mat)?;
     let tool_type = lookup(TOOL_KINDS, tool)?;
-    Some((tool_type, material))
+    tiered_tool_supported(tool_type, material).then_some((tool_type, material))
 }
 
 /// Single-tier tools (`/give bow`, Wave 23, and the rest): not tier-based like
@@ -719,6 +724,9 @@ fn build_catalogue() -> Vec<(String, Item)> {
     }
     for (material_names, material) in TOOL_MATERIALS {
         for (kind_names, kind) in TOOL_KINDS {
+            if !tiered_tool_supported(*kind, *material) {
+                continue;
+            }
             let name = format!("{}_{}", material_names[0], kind_names[0]);
             offer(&[name.as_str()], Item::Tool(Tool::new(*kind, *material)));
         }

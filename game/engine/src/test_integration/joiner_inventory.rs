@@ -266,6 +266,30 @@ fn an_emptying_edit_the_joiner_did_not_mine_yields_nothing() {
 }
 
 #[test]
+fn survival_fluid_breaks_are_corrected_but_creative_can_clear_lava() {
+    let mut rig = Rig::dedicated("mine-fluid");
+    let (x, y, z) = ABOVE;
+    for fluid in [block::WATER, block::LAVA] {
+        rig.world().set_block(x, y, z, fluid);
+        for tool in [None, Some(pick(ToolMaterial::Iron))] {
+            rig.changes.clear();
+            rig.mine(ABOVE, block::AIR, tool);
+            assert_eq!(rig.world().get_block(x, y, z), fluid);
+            assert!(rig.changes.iter().any(|b| (b.x, b.y, b.z) == ABOVE && b.new_block == fluid));
+        }
+        rig.send(None, &[(ABOVE, block::AIR)], &[]);
+        rig.tick();
+        assert_eq!(rig.world().get_block(x, y, z), fluid, "an untagged edit cannot clear it either");
+    }
+    assert_eq!(rig.tally().breaks, 0);
+    assert!(rig.grants.is_empty());
+    rig.hs.server.set_play_mode(crate::play_mode::PlayMode::Creative);
+    rig.send(None, &[(ABOVE, block::AIR)], &[]);
+    rig.tick();
+    assert_eq!(rig.world().get_block(x, y, z), block::AIR);
+}
+
+#[test]
 fn below_the_tool_tier_the_block_breaks_and_nothing_drops() {
     let mut rig = Rig::dedicated("tier");
     rig.world().set_block(FLOOR.0, FLOOR.1, FLOOR.2, block::IRON_ORE);
@@ -529,7 +553,7 @@ fn each_mined_tag_yields_exactly_once_and_never_for_another_edit_of_its_cell() {
     );
     rig.tick();
     assert_eq!(rig.granted(&cobble), 4, "two tags, two breaks");
-    // Lava dug up by hand (its tag yields nothing — lava is no item) and the
+    // A refused attempt to mine lava by hand (its tag is still spent) and the
     // stone poured over it mined with a pickaxe, in one input: each edit
     // takes its own tag, so the mine has the pickaxe and yields.
     rig.world().set_block(FLOOR.0, FLOOR.1, FLOOR.2, block::LAVA);
@@ -1175,5 +1199,45 @@ fn in_creative_a_joiner_breaks_placed_bedrock_but_never_the_worlds() {
         rig.send(None, &[(placed, id)], &[]);
         rig.tick();
         assert_eq!(rig.world().get_block(placed.0, placed.1, placed.2), block::AIR, "a joiner cannot place {id}");
+    }
+}
+
+#[test]
+fn harvesting_berries_keeps_the_planted_root_until_uprooted() {
+    let mut rig = Rig::dedicated("berry-harvest");
+    let (x, y, z) = ABOVE;
+    rig.world().set_block(x, y - 1, z, block::TILLED_SOIL);
+    rig.world().set_block(x, y, z, block::BERRY_BUSH_3);
+    rig.world().set_placed(x, y, z, true);
+    rig.mine(ABOVE, block::BERRY_BUSH_2, None);
+    assert_eq!(rig.world().get_block(x, y, z), block::BERRY_BUSH_2);
+    assert!(rig.world().is_placed(x, y, z));
+    let berries = Item::Material(crate::item::MaterialId::Berries);
+    assert!((2..=3).contains(&rig.granted(&berries)));
+    rig.mine(ABOVE, block::AIR, None);
+    assert_eq!(rig.world().get_block(x, y, z), block::AIR);
+    assert!(!rig.world().is_placed(x, y, z));
+    assert_eq!(rig.world().get_block(x, y - 1, z), block::TILLED_SOIL);
+}
+
+#[test]
+fn a_joined_scythe_harvest_wears_once_and_pays_the_same_corn_and_seed() {
+    for tier in [ToolMaterial::Wood, ToolMaterial::Iron] {
+        for mut rig in [Rig::dedicated("scythe-corn"), Rig::lent("scythe-corn")] {
+            let tool = Tool::new(ToolType::Scythe, tier);
+            rig.hs.server.players[rig.slot].inventory.set_slot(0, Some(ItemStack::new_tool(tool)));
+            let (x, y, z) = ABOVE;
+            rig.world().set_block(x, y - 1, z, block::TILLED_SOIL);
+            rig.world().set_block(x, y, z, block::CORN_STAGE_3);
+            let seed = crate::break_drops::drop_seed(rig.clock(), x, y, z);
+            let expected = crate::growth::crop_break(block::CORN_STAGE_3, seed).unwrap();
+            rig.mine(ABOVE, block::AIR, Some(tool));
+            assert_eq!(rig.tally().wear_mismatch, 0);
+            assert_eq!(shadow_pick(&rig).unwrap().durability, tool.durability - 1);
+            for stack in expected.drops {
+                assert_eq!(rig.granted(&stack.item), u32::from(stack.count));
+            }
+            assert_eq!(rig.world().get_block(x, y, z), block::AIR);
+        }
     }
 }

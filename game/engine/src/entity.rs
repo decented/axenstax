@@ -134,9 +134,68 @@ const BUOYANCY: f32 = 0.04;
 /// Cap the rise speed so the float-up is a gentle bob, not a launch.
 const MAX_RISE: f32 = 0.12;
 
+/// Volume of a swimmer's box outside water, and the part of that volume
+/// intersecting solid cells. Measuring overlap (including the leading edges)
+/// also allows a legacy, partly beached swimmer to move back towards water.
+fn swim_obstruction(world: &World, registry: &BlockRegistry, pos: Vec3, hitbox: &Hitbox) -> (f32, f32) {
+    let half = hitbox.width * 0.5;
+    let min = pos - Vec3::new(half, 0.0, half);
+    let max = pos + Vec3::new(half, hitbox.height, half);
+    let mut dry = 0.0;
+    let mut solid = 0.0;
+    for x in min.x.floor() as i32..max.x.ceil() as i32 {
+        for y in min.y.floor() as i32..max.y.ceil() as i32 {
+            for z in min.z.floor() as i32..max.z.ceil() as i32 {
+                if world.is_water(x, y, z) {
+                    continue;
+                }
+                let cell = Vec3::new(x as f32, y as f32, z as f32);
+                let overlap = max.min(cell + Vec3::ONE) - min.max(cell);
+                let volume = overlap.x * overlap.y * overlap.z;
+                dry += volume;
+                if world.mob_solid(x, y, z, registry) || world.pen_boundary(x, y, z) {
+                    solid += volume;
+                }
+            }
+        }
+    }
+    (dry, solid)
+}
+
+/// Resolve a swim as three axis steps, without the land movement's ground
+/// snap or ledge step-up. A covered swimmer stays covered; a partially
+/// exposed one can dive or move into water without increasing its overlap
+/// with air or solids. The centre of its feet must also stay in water.
+fn submerged_step(world: &World, registry: &BlockRegistry, pos: Vec3, hitbox: &Hitbox, velocity: &mut Vec3) -> Vec3 {
+    const TOLERANCE: f32 = 1e-6;
+    let mut at = pos;
+    let mut obstruction = swim_obstruction(world, registry, at, hitbox);
+    if obstruction.0 > TOLERANCE {
+        velocity.y = velocity.y.min(-0.05);
+    }
+    for axis in [1, 0, 2] {
+        if velocity[axis] == 0.0 {
+            continue;
+        }
+        let mut next = at;
+        next[axis] += velocity[axis];
+        let proposed = swim_obstruction(world, registry, next, hitbox);
+        if world.is_water(next.x.floor() as i32, next.y.floor() as i32, next.z.floor() as i32)
+            && proposed.0 <= obstruction.0 + TOLERANCE
+            && proposed.1 <= obstruction.1 + TOLERANCE
+        {
+            at = next;
+            obstruction = proposed;
+        } else {
+            velocity[axis] = 0.0;
+        }
+    }
+    at
+}
+
 /// Run one physics tick for all entities. Call at 20 TPS.
 pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegistry) {
-    for (_id, (pos, vel, hitbox, on_ground, flying, health, blimp)) in ecs
+    for (_id, (pos, vel, hitbox, on_ground, flying, health, blimp, kind)) in ecs
         .query_mut::<(
             &mut Position,
             &mut Velocity,
@@ -145,6 +204,7 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
             Option<&Flying>,
             Option<&crate::combat::Health>,
             Option<&crate::blimp::BlimpData>,
+            Option<&MobKind>,
         )>()
     {
         if health.is_some_and(|h| h.is_dead()) { continue; }
@@ -158,12 +218,18 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
         }
         // Flyers (bees) are gravity-exempt — their species dispatcher owns the
         // full velocity vector (incl. the vertical hover-bob). Block collision
-        // below still applies, so they don't pass through walls. Everything
-        // else falls + floats normally.
+        // below still applies, so they don't pass through walls.
         let is_flying = flying.is_some();
+        let in_water = world.is_water(
+            pos.0.x.floor() as i32,
+            pos.0.y.floor() as i32,
+            pos.0.z.floor() as i32,
+        );
+        let swimming = in_water && kind.is_some_and(|kind| crate::mob_ai::is_aquatic(kind.0));
 
-        // Gravity
-        if !is_flying {
+        // Aquatic species own their depth in water; on dry land gravity
+        // still applies. Flyers keep their existing exemption.
+        if !is_flying && !swimming {
             vel.0.y -= GRAVITY;
         }
 
@@ -173,20 +239,11 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
             vel.0 *= DRAG;
         }
 
-        // Buoyancy: a submerged entity floats up to the surface instead of
-        // sinking. Cancel the gravity we just applied and add a little net
-        // lift, capped so it's a gentle rise. Lets a mob dragged into water
-        // swim out (2026-05-30 playtest). Checked against the foot cell.
-        if !is_flying
-            && world.is_water(
-                pos.0.x.floor() as i32,
-                pos.0.y.floor() as i32,
-                pos.0.z.floor() as i32,
-            )
-        {
-            vel.0.y += GRAVITY + BUOYANCY;
-            if vel.0.y > MAX_RISE {
-                vel.0.y = MAX_RISE;
+        // Non-aquatic entities keep the ordinary flotation that lets a
+        // land animal dragged in swim to the surface or a dropped item float.
+        if !is_flying && in_water {
+            if !swimming {
+                vel.0.y = (vel.0.y + GRAVITY + BUOYANCY).min(MAX_RISE);
             }
             // Flowing water carries entities downstream (items ride streams,
             // mobs get swept) — the same current the player push and the
@@ -200,6 +257,12 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
                 vel.0.x += f[0] * crate::water::FLOW_PUSH;
                 vel.0.z += f[2] * crate::water::FLOW_PUSH;
             }
+        }
+
+        if swimming {
+            pos.0 = submerged_step(world, registry, pos.0, hitbox, &mut vel.0);
+            on_ground.0 = false;
+            continue;
         }
 
         // Check the leading face before the ground resolver can lift a walking animal
@@ -381,7 +444,9 @@ pub fn push_player_from_entities(
 ) {
     let player_hw = 0.3; // Player half-width
 
-    for (id, (pos, hitbox)) in ecs.query::<(&Position, &Hitbox)>().iter() {
+    // Loot needs its hitbox for terrain, but even a full pack of magnetised
+    // items must never move the player.
+    for (id, (pos, hitbox)) in ecs.query::<(&Position, &Hitbox)>().without::<&ItemEntity>().iter() {
         if crate::combat::entity_is_dead(ecs, id) || crate::companion::is_perched(ecs, id) { continue; }
         let mob_hw = hitbox.width / 2.0;
         let combined_hw = player_hw + mob_hw;
@@ -486,9 +551,9 @@ pub fn spawn_mob(ecs: &mut hecs::World, kind: MobType, position: Vec3) -> hecs::
         // Horse + Donkey + Mule all herd-wander via HorseData (and ride the gallop).
         let _ = ecs.insert_one(id, crate::horse_ai::HorseData::new());
     }
-    // Aquatic drifters (Squid + the new Fish + Glow Squid) share the squid
-    // drift/suffocate AI via SquidData.
-    if matches!(kind, MobType::Squid | MobType::Fish | MobType::GlowSquid) {
+    // Aquatic drifters share SquidData. The shark uses it for its idle swim
+    // between hunts.
+    if crate::mob_ai::is_aquatic(kind) {
         let _ = ecs.insert_one(id, crate::squid_ai::SquidData::new());
     }
     // Companions wave — Cat / Parrot / Fox carry generic tameable CompanionData
@@ -627,12 +692,10 @@ pub fn real_surface_y(world: &World, wx: i32, wz: i32) -> i32 {
     sy
 }
 
-/// Spec 28d scatter fix (2026-05-23) — reads from
-/// `mob::biome_passive_spawn_weights` instead of the hardcoded
-/// Cow/Sheep/Pig/Chicken table. Brings Horse / Rabbit / Goat / Bee /
-/// Squid / Nostrich into the live spawn path; Hyena (HP-2) gets its
-/// family pack-spawn here too. Squid spawns inside the water column
-/// when the surface biome is Ocean.
+mod habitat;
+pub(crate) use habitat::wild_spawn_position;
+
+/// Choose a species from the biome, then validate the actual spawn cells.
 pub fn scatter_mobs_in_column(
     ecs: &mut hecs::World,
     cx: i32,
@@ -640,9 +703,6 @@ pub fn scatter_mobs_in_column(
     world: &World,
     biome_gen: &crate::biome::BiomeGenerator,
 ) {
-    use crate::biome::Biome;
-    use crate::block;
-
     // Blank-canvas worlds with mobs disabled produce no spawns at all (v1:
     // gates the whole function, including passive mobs; a future pass can
     // split hostile vs passive if required). The Workshop is likewise mob-free
@@ -661,7 +721,8 @@ pub fn scatter_mobs_in_column(
     // Global passive-mob backstop — despawn-on-unload bounds the count to the
     // loaded area, but refuse to add more past the ceiling regardless (engine
     // audit 2026-06-04, B: unbounded passive-mob growth).
-    if scattered_mob_count(ecs) >= MAX_SCATTERED_MOBS {
+    let existing = scattered_mob_count(ecs);
+    if existing >= MAX_SCATTERED_MOBS {
         return;
     }
 
@@ -676,90 +737,46 @@ pub fn scatter_mobs_in_column(
     if weights.is_empty() {
         return;
     }
-    let is_aquatic_biome = matches!(biome, Biome::Ocean | Biome::DeepOcean | Biome::River);
-
-    // #129 — pick the spawn surface. Land animals use the REAL column top
-    // (`real_surface_y` scans down from the ceiling) so they stand on
-    // authored / flat floors instead of sinking into them; the generator's
-    // `terrain_height` is sea-level noise, NOT the actual top, so trusting it
-    // buried animals in any world whose floor differs (the 600 Billion world's
-    // y64 floor, flat worlds' y79). Ocean keeps `terrain_height` (the seabed)
-    // so Squid still spawns inside the water column at surface + 1.
-    let surface = if is_aquatic_biome {
-        biome_gen.terrain_height(wx, wz)
-    } else {
-        real_surface_y(world, wx, wz)
-    };
-
-    // Surface-block gating. Ocean biomes can spawn in WATER (for Squid);
-    // every other biome rejects WATER + AIR surface cells.
-    let surface_block = world.get_block(wx, surface, wz);
-    if surface_block == block::AIR {
-        return;
-    }
-    if surface_block == block::WATER && !is_aquatic_biome {
-        return;
-    }
-    // Lake-basin guard (#10a): in a non-ocean biome whose terrain dips below
-    // sea level, `surface` is the submerged seabed and `surface_block` is the
-    // GRASS/DIRT *under* the water — so the WATER check above passes and the
-    // mob would spawn at surface+1, inside the water column (animals bobbing on
-    // ponds). Reject any below-sea-level surface, and defensively any column
-    // with water directly above the surface block.
-    if !is_aquatic_biome
-        && (surface < crate::biome::SEA_LEVEL
-            || world.get_block(wx, surface + 1, wz) == block::WATER)
-    {
-        return;
-    }
-
     let kind = pick_mob_from_biome_weights(&weights, h >> 20);
+    let position = |x, z| {
+        let pos = wild_spawn_position(world, kind, x, z)?;
+        // Preserve the lake-basin guard for terrestrial scatter.
+        if pos.y <= crate::biome::SEA_LEVEL as f32
+            && !matches!(kind, MobType::Fish | MobType::Shark | MobType::Squid | MobType::GlowSquid | MobType::Crab)
+        {
+            return None;
+        }
+        Some(pos)
+    };
+    let Some(centre) = position(wx, wz) else { return };
+    spawn_scattered_mob(ecs, kind, centre);
 
-    // Pets wave Task 13 — per-species surface gate. The surface/surface_block
-    // picked above satisfies the generic biome-level checks, but a species
-    // (currently only Crab) can additionally require a specific surface
-    // block within a Y band (a shoreline, not the open Ocean seabed the rest
-    // of this biome's roster is happy to spawn on). Reject the whole
-    // attempt this tick rather than falling back to a different species —
-    // matches the existing "this cell either spawns or doesn't" cadence.
-    if !crate::mob::spawn_surface_ok(kind, surface_block, surface) {
-        return;
-    }
-
-    // Squid lives in water — spawn at surface + 1 which sits inside the
-    // water column for Ocean biomes (terrain_height returns the seabed;
-    // sea-level water sits above). Other mobs stand on the surface.
-    let spawn_y = surface as f32 + 1.0;
-    let spawn_pos = Vec3::new(wx as f32 + 0.5, spawn_y, wz as f32 + 0.5);
-
-    // Pack / family handling for grouped species. Hyena (HP-2): 2-4
-    // hyenas in a tight cluster. Nostrich (28d.nostrich): family
-    // groups of 2-3. Both reuse the deterministic spawn hash so
-    // groups stay stable across replays.
+    // A neighbour can be a tree, pond or drop even when the lead animal is
+    // on grass. Keep the group on its own terrain and within one step.
+    let mut remaining = MAX_SCATTERED_MOBS - existing - 1;
+    let mut companion = |dx: i32, dz: i32| {
+        if remaining > 0
+            && (wx + dx).div_euclid(cs) == cx && (wz + dz).div_euclid(cs) == cz
+            && biome_gen.biome_at(wx + dx, wz + dz) == biome
+            && let Some(p) = position(wx + dx, wz + dz)
+            && (p.y - centre.y).abs() <= 1.0
+        {
+            spawn_scattered_mob(ecs, kind, p);
+            remaining -= 1;
+        }
+    };
     match kind {
         MobType::Hyena => {
             let pack = crate::hyena_ai::pack_size_for_seed(h);
-            for (dx, dz) in crate::hyena_ai::pack_offsets(pack) {
-                let p = Vec3::new(
-                    spawn_pos.x + dx as f32,
-                    spawn_pos.y,
-                    spawn_pos.z + dz as f32,
-                );
-                spawn_scattered_mob(ecs, MobType::Hyena, p);
+            for (dx, dz) in crate::hyena_ai::pack_offsets(pack).into_iter().skip(1) {
+                companion(dx, dz);
             }
         }
         MobType::Nostrich => {
-            // Family group of 2 or 3 — pick from the hash to vary by cell.
-            let family = 2 + ((h >> 24) % 2) as i32;
-            for i in 0..family {
-                let dx = (i - family / 2) as f32 * 0.6;
-                let p = Vec3::new(spawn_pos.x + dx, spawn_pos.y, spawn_pos.z);
-                spawn_scattered_mob(ecs, MobType::Nostrich, p);
-            }
+            companion(-1, 0);
+            if (h >> 24) % 2 == 1 { companion(1, 0); }
         }
-        _ => {
-            spawn_scattered_mob(ecs, kind, spawn_pos);
-        }
+        _ => {}
     }
 }
 
@@ -1122,6 +1139,7 @@ pub fn tick_item_lifetimes(ecs: &mut hecs::World) -> u32 {
 /// grant): the client sim passes `|_| true`; the server passes "survives the
 /// `ItemRef` wire encoding" so a tool drop is never granted remotely as a
 /// wrong-kind/full-durability fabrication.
+#[cfg(test)]
 pub fn tick_item_pickups(
     ecs: &mut hecs::World,
     players: &mut [(usize, Vec3, &mut crate::inventory::Inventory)],
@@ -1138,6 +1156,7 @@ pub fn tick_item_pickups(
 /// tally. The server passes it for a joiner, whose inventory is only a SHADOW
 /// of the client's and fills by drift, so a "full" shadow must not leave the
 /// joiner's own items on the floor.
+#[cfg(test)]
 pub fn tick_item_pickups_with(
     ecs: &mut hecs::World,
     players: &mut [(usize, Vec3, &mut crate::inventory::Inventory)],
@@ -1155,12 +1174,25 @@ pub fn tick_item_pickups_with(
 // C3d makes the server inventory the truth (then only what fits is taken).
 // What the CLIENT can't hold comes back as a real item (`GrantUnfit`), so
 // nothing vanishes from the shared world meanwhile.
+#[cfg(test)]
 pub fn tick_item_pickups_for(
     ecs: &mut hecs::World,
     players: &mut [(usize, Vec3, &mut crate::inventory::Inventory)],
     eligible: impl Fn(&crate::item::Item) -> bool,
     grant_unfit: impl Fn(usize) -> bool,
 ) -> (Vec<(usize, crate::item::ItemStack)>, Vec<(usize, u8)>) {
+    tick_pickups_with_hands(ecs, players, &mut [], eligible, grant_unfit)
+}
+
+/// Hands follow the active player slice, including when dead seats are skipped.
+pub(crate) fn tick_pickups_with_hands(
+    ecs: &mut hecs::World,
+    players: &mut [(usize, Vec3, &mut crate::inventory::Inventory)],
+    hands: &mut [Option<&mut crate::item::ItemStack>],
+    eligible: impl Fn(&crate::item::Item) -> bool,
+    grant_unfit: impl Fn(usize) -> bool,
+) -> (Vec<(usize, crate::item::ItemStack)>, Vec<(usize, u8)>) {
+    debug_assert!(hands.is_empty() || hands.len() == players.len());
     if players.is_empty() {
         return (Vec::new(), Vec::new());
     }
@@ -1222,7 +1254,7 @@ pub fn tick_item_pickups_for(
             Action::TryPickup(id, slot, stack) => {
                 let real_idx = players[slot].0;
                 let offered = stack.clone();
-                match players[slot].2.add_item(stack) {
+                match players[slot].2.add_pickup(stack, hands.get_mut(slot).and_then(Option::as_deref_mut)) {
                     None => {
                         // Whole stack fit — pick it up.
                         grants.push((real_idx, offered));
@@ -1740,6 +1772,74 @@ mod tests {
         let kinds = sweep_scatter_kinds(&world, &bg, 5);
         assert!(kinds.is_empty(),
             "AIR-surface columns must spawn no mobs; got {:?}", kinds);
+    }
+
+    #[test]
+    fn sheep_scatter_uses_the_actual_exposed_grass_support_on_each_stream_in() {
+        use crate::biome::{BiomeGenerator, Generator, SEA_LEVEL};
+        use crate::block;
+
+        let bg = BiomeGenerator::new(42, Generator::V2);
+        let cs = crate::chunk::CHUNK_SIZE as i32;
+        let (cx, cz, wx, wz) = (-32..=32)
+            .flat_map(|cx| (-32..=32).map(move |cz| (cx, cz)))
+            .filter_map(|(cx, cz)| {
+                let h = mob_spawn_hash(cx, cz);
+                if !h.is_multiple_of(4) {
+                    return None;
+                }
+                let wx = cx * cs + ((h >> 4) % cs as u32) as i32;
+                let wz = cz * cs + ((h >> 12) % cs as u32) as i32;
+                let weights = crate::mob::biome_passive_spawn_weights(bg.biome_at(wx, wz));
+                (!weights.is_empty()
+                    && pick_mob_from_biome_weights(&weights, h >> 20) == MobType::Sheep
+                    && bg.terrain_height(wx, wz) >= SEA_LEVEL)
+                    .then_some((cx, cz, wx, wz))
+            })
+            .next()
+            .expect("a land column whose deterministic scatter selects a sheep");
+
+        // Initial world generation passes these actual blocks to scatter.
+        let mut generated = World::new();
+        generated.generate_column(cx, cz, &bg);
+        let mut ecs = hecs::World::new();
+        scatter_mobs_in_column(&mut ecs, cx, cz, &generated, &bg);
+        let generated_surface = real_surface_y(&generated, wx, wz);
+        let generated_support = generated.get_block(wx, generated_surface, wz);
+        assert_eq!(scattered_mob_count(&ecs), usize::from(generated_support == block::GRASS && generated_surface >= SEA_LEVEL));
+
+        // A disposable authored floor replaces the generated terrain. The
+        // old noise height must never act as the sheep's support on this map.
+        let mut world = World::new();
+        let y = SEA_LEVEL + 8;
+        world.set_block(wx, y, wz, block::GRASS);
+        ecs = hecs::World::new();
+        scatter_mobs_in_column(&mut ecs, cx, cz, &world, &bg);
+        assert_eq!(scattered_mob_count(&ecs), 1);
+        let (kind, pos) = ecs.query::<(&MobKind, &Position)>().iter().next().map(|(_, (kind, pos))| (kind.0, pos.0)).unwrap();
+        assert_eq!(kind, MobType::Sheep);
+        assert_eq!(pos, Vec3::new(wx as f32 + 0.5, y as f32 + 1.0, wz as f32 + 0.5));
+        assert_eq!(world.get_block(wx, pos.y as i32 - 1, wz), block::GRASS);
+        assert_eq!(despawn_mobs_in_column(&mut ecs, cx, cz), 1);
+
+        // The same scatter now runs when the column streams back in. The
+        // grass below a tree is still present, but the sheep would land on
+        // the canopy or trunk. Do not relocate it into the covered column.
+        for obstruction in [block::OAK_LEAVES, block::OAK_LOG, block::STONE, block::TALL_GRASS, block::WATER] {
+            world.set_block(wx, y + 1, wz, obstruction);
+            scatter_mobs_in_column(&mut ecs, cx, cz, &world, &bg);
+            assert_eq!(scattered_mob_count(&ecs), 0, "regrew a sheep on {obstruction}");
+        }
+        world.set_block(wx, y + 1, wz, block::AIR);
+        for ground in [block::DIRT, block::SAND, block::SNOW, block::STONE] {
+            world.set_block(wx, y, wz, ground);
+            scatter_mobs_in_column(&mut ecs, cx, cz, &world, &bg);
+            assert_eq!(scattered_mob_count(&ecs), 0, "regrew a sheep on {ground}");
+        }
+
+        world.set_block(wx, y, wz, block::GRASS);
+        scatter_mobs_in_column(&mut ecs, cx, cz, &world, &bg);
+        assert_eq!(scattered_mob_count(&ecs), 1, "sheep can return to exposed grass");
     }
 
     /// #10a lake-basin guard: a non-aquatic column with WATER directly above its
@@ -2287,6 +2387,35 @@ mod tests {
         tick_item_pickups(&mut ecs, &mut players, |_| true);
         let vel_x = ecs.query::<&Velocity>().iter().next().map(|(_, v)| v.0.x).unwrap();
         assert!(vel_x < 0.0, "magnet should pull item toward player on -X (got {vel_x})");
+    }
+
+    #[test]
+    fn full_pack_tops_up_the_matching_offhand_and_leftovers_do_not_push() {
+        let mut ecs = hecs::World::new();
+        let torches = |n| ItemStack::new_block(crate::block::TORCH, n);
+        let mut inv = Inventory::new();
+        for i in 0..36 {
+            inv.set_slot(i, Some(ItemStack::new_block(crate::block::STONE, 64)));
+        }
+        let at = Vec3::new(0., 64., 0.);
+        spawn_item(&mut ecs, at + Vec3::X * 0.1, torches(5), 1);
+        for _ in 0..ITEM_PICKUP_DELAY_TICKS {
+            tick_item_lifetimes(&mut ecs);
+        }
+        let mut hand = torches(62);
+        let mut players = [(2, at, &mut inv)];
+        let mut take = |ecs: &mut hecs::World, held: Option<&mut ItemStack>| {
+            tick_pickups_with_hands(ecs, &mut players, &mut [held], |_| true, |_| false).0
+        };
+        assert!(take(&mut ecs, None).is_empty());
+        assert!(take(&mut ecs, Some(&mut one_bone_stack())).is_empty());
+        assert_eq!(take(&mut ecs, Some(&mut hand)), vec![(2, torches(2))]);
+        assert_eq!(hand, torches(64));
+        assert!(take(&mut ecs, Some(&mut hand)).is_empty());
+        assert_eq!(ecs.query::<&ItemEntity>().iter().next().unwrap().1.stack, torches(3));
+        let (mut pos, mut vel) = (at, Vec3::X);
+        push_player_from_entities(&ecs, &World::new(), &BlockRegistry::new(), &mut pos, &mut vel);
+        assert_eq!((pos, vel), (at, Vec3::X));
     }
 
     /// The fix for the chase shove (playtest 2026-11-24) is in the chase, not

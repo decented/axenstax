@@ -252,7 +252,19 @@ pub fn decoded() -> Vec<crate::texture_registry::DecodedTexture> {
         .iter()
         .filter_map(|&(key, png)| match image::load_from_memory(png) {
             Ok(img) => {
-                let img = img.to_rgba8();
+                let mut img = img.to_rgba8();
+                if key == "blocks/birch_log_side" {
+                    // Cool only the pale bark. Preserve the dark lenticels,
+                    // the pixel pattern, end grain and user-supplied packs.
+                    for pixel in img.pixels_mut() {
+                        if pixel[1] >= 135 {
+                            let white = pixel[0].saturating_add(12);
+                            pixel[0] = white;
+                            pixel[1] = white;
+                            pixel[2] = white.saturating_sub(3);
+                        }
+                    }
+                }
                 let (width, height) = img.dimensions();
                 Some(crate::texture_registry::DecodedTexture { key: key.to_string(), rgba: img.into_raw(), width, height })
             }

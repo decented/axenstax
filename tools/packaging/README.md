@@ -16,6 +16,14 @@ to check a linked engine. Launch both final packages on the baseline system
 before publication as bundled libraries can have their own requirements.
 The download workflow still reads the artefact named `axenstax-ubuntu-latest`.
 
+For Debian packages install `dpkg-dev` on the build host. The local packaging
+script checks the finished package's Depends field against the engine with
+`dpkg-shlibdeps`. On Ubuntu 24.04 run
+`bash tools/packaging/test-deb.sh path/to/file.deb` to repeat the CI check.
+It simulates an upgrade with each library at its minimum version, then lowers
+one version at a time and requires APT to refuse each incompatible upgrade.
+It uses temporary package records and never installs anything.
+
 | OS | Format | Notes |
 |----|--------|-------|
 | Linux | **AppImage** + `.deb` | No signing gate — `chmod +x` and run. Built **and launch-verified locally**. |

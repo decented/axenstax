@@ -133,6 +133,10 @@ impl LavaSystem {
         self.sources.contains((x, y, z))
     }
 
+    pub(crate) fn mirror_cell(&mut self, bc: &crate::protocol::BlockChange) {
+        self.sources.mirror_cell(bc, LAVA);
+    }
+
     /// A non-lava block was broken next to lava — re-wake the neighbouring lava
     /// so it can flow into the newly-opened space.
     pub fn notify_block_removed(&mut self, x: i32, y: i32, z: i32, world: &World) {

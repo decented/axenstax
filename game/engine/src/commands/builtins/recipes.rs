@@ -44,6 +44,7 @@ const RECIPES: &[RecipeEntry] = &[
     RecipeEntry { name: "Sword", pattern: "M/M/S → 1 Sword" },
     RecipeEntry { name: "Shovel", pattern: "M/S/S → 1 Shovel" },
     RecipeEntry { name: "Hoe", pattern: "MM/_S/_S (or mirrored) → 1 Hoe" },
+    RecipeEntry { name: "Scythe", pattern: "Two matching planks or two iron ingots horizontally, with one stick below either end → 1 Scythe" },
     RecipeEntry { name: "Bow", pattern: "Sticks + String diagonal → 1 Bow" },
     RecipeEntry { name: "Fishing Rod", pattern: "Sticks diagonal + 2 String right column → 1 Fishing Rod" },
     RecipeEntry { name: "Bread", pattern: "3 wheat horizontal → 1 bread" },

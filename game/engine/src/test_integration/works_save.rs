@@ -141,7 +141,7 @@ fn as_footer_84(name: &str) {
 #[test]
 fn a_genuine_footer_84_world_opens_and_writes_back_86() {
     let _g = WorldsRootGuard::new("works-save-footer-84");
-    assert_eq!(SAVE_FORMAT_VERSION, 91, "71 fields + layout revision 20");
+    assert_eq!(SAVE_FORMAT_VERSION, 92, "72 fields + layout revision 20");
     let mut h = fresh("w");
     h.server.world.set_block(3, Y, 3, block::COBBLESTONE);
     h.server.try_save().unwrap();
@@ -152,7 +152,7 @@ fn a_genuine_footer_84_world_opens_and_writes_back_86() {
     assert!(back.server.world.works.is_empty(), "no Work");
     assert_eq!(back.server.world.get_block(3, Y, 3), block::COBBLESTONE, "and the rest of the world");
     back.server.try_save().unwrap();
-    assert_eq!(split_save_footer(&world_dat("w")).1, Some(91), "written back at 91");
+    assert_eq!(split_save_footer(&world_dat("w")).1, Some(92), "written back at 92");
     assert_eq!(saved("w").works, None);
 }
 
@@ -165,7 +165,7 @@ fn footer_86_fixture_opens_in_the_fork_reader_and_the_checkpoint_reader() {
     s.works = blob_of(vec![testing::raised(PLACE, STONE_AT)]);
     wsave::neutralise(&mut s.works);
     let bytes = encode_world_save(&s).unwrap();
-    assert_eq!(split_save_footer(&bytes).1, Some(91));
+    assert_eq!(split_save_footer(&bytes).1, Some(92));
     let (fork_read, damaged) = save::read_world_save_reporting(&bytes).expect("the fork's reader opens it");
     assert!(!damaged);
     assert_eq!(fork_read.works, s.works);
@@ -175,7 +175,7 @@ fn footer_86_fixture_opens_in_the_fork_reader_and_the_checkpoint_reader() {
 
 /// Equal field counts do not let an old signed member bypass the exact handover schema.
 #[test]
-fn footer_89_upgrades_losslessly_but_only_91_is_a_current_handover() {
+fn footer_89_upgrades_losslessly_but_only_92_is_a_current_handover() {
     let mut s = save::minimal_world_save_for_tests(1);
     s.player_y = 0.0;
     s.works = blob_of(vec![testing::raised(PLACE, STONE_AT)]);
@@ -190,7 +190,7 @@ fn footer_89_upgrades_losslessly_but_only_91_is_a_current_handover() {
     let (local, damaged) = save::read_world_save_reporting(&old).expect("old local world");
     assert!(!damaged);
     let current = encode_world_save(&local).unwrap();
-    assert_eq!(split_save_footer(&current), (body.as_slice(), Some(91)));
+    assert_eq!(split_save_footer(&current), (body.as_slice(), Some(92)));
     let received = crate::handover::checkpoint::decode_world_for_tests(&current).expect("current checkpoint");
     assert_eq!(field_rows(&received), field_rows(&s));
 }
@@ -716,7 +716,7 @@ fn a_fork_has_no_byte_copy_path() {
     save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
     let fork = save::fork_world("w", "W").unwrap();
     for bytes in forked_files(&fork) {
-        assert_eq!(split_save_footer(&bytes).1, Some(91), "re-encoded, never copied");
+        assert_eq!(split_save_footer(&bytes).1, Some(92), "re-encoded, never copied");
     }
 }
 

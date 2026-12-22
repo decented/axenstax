@@ -27,6 +27,9 @@ const DOOR_AUX: u8 = 0b0010_0000;
 /// What a Plan keeps of meta byte `m` on block `id`: its built state, with the running state cleared. 0 for a
 /// block whose byte is no part of how it was built.
 pub fn kept(id: BlockId, m: u8) -> u8 {
+    if block::is_any_log_block(id) {
+        return meta::LogAxis::from_meta(m).meta();
+    }
     if id == block::TORCH || id == block::LADDER {
         // The recorded wall (`support::torch_meta`), whole, or nothing.
         return if crate::support::torch_support_dir(m).is_some() { m } else { 0 };
@@ -104,6 +107,15 @@ fn door_swing(f: Facing, hinge_right: bool) -> Facing {
 /// a world axis, so it flips on some turns). Anything with no facing is unchanged.
 pub fn rotate(id: BlockId, m: u8, n: u8) -> u8 {
     let n = n % 4;
+    if block::is_any_log_block(id) {
+        use meta::LogAxis;
+        // Opposite ends are equivalent. Only odd turns swap the two axes.
+        return match (LogAxis::from_meta(m), n % 2) {
+            (LogAxis::X, 1) => LogAxis::Z.meta(),
+            (LogAxis::Z, 1) => LogAxis::X.meta(),
+            (axis, _) => axis.meta(),
+        };
+    }
     let f = meta::facing(m);
     if n == 0 || m == 0 || !has_facing(id) || matches!(f, Facing::Up | Facing::Down) {
         return m;

@@ -312,8 +312,9 @@ thread_local! {
     static BITTEN_MESHES: std::cell::RefCell<std::collections::HashMap<(u32, usize), Vec<Vertex>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     /// The whole food's vertical extent in the fist (the grip is measured on the
-    /// whole item), by icon layer and hand.
-    static GRIP_BOUNDS: std::cell::RefCell<std::collections::HashMap<(u32, i8), (f32, f32)>> =
+    /// whole item), by material and hand. Different foods can share a legacy
+    /// texture layer while their 32-pixel silhouettes have different bounds.
+    static GRIP_BOUNDS: std::cell::RefCell<std::collections::HashMap<(u16, i8), (f32, f32)>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     /// Test hook: how many bitten meshes were actually built on this thread.
     #[cfg(test)]
@@ -344,9 +345,10 @@ pub fn grip_bounds(held: HeldItem, registry: &BlockRegistry, side: HandSide) -> 
             .iter()
             .fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.position[1]), a.1.max(v.position[1])))
     };
-    match icon_layer(held.item) {
-        Some(layer) => GRIP_BOUNDS.with(|cache| *cache.borrow_mut().entry((layer, side.sign() as i8)).or_insert_with(measure)),
-        None => measure(),
+    match held.item {
+        ItemRef::Material(id) if crate::item::MaterialId::try_from(id).is_ok() =>
+            GRIP_BOUNDS.with(|cache| *cache.borrow_mut().entry((id, side.sign() as i8)).or_insert_with(measure)),
+        _ => measure(),
     }
 }
 

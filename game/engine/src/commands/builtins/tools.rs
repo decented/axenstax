@@ -13,7 +13,7 @@ const TIERS: &[ToolMaterial] = &[
 
 const TYPES: &[ToolType] = &[
     ToolType::Pickaxe, ToolType::Axe, ToolType::Sword, ToolType::Shovel,
-    ToolType::Hoe, ToolType::Bow, ToolType::Shears,
+    ToolType::Hoe, ToolType::Scythe, ToolType::Bow, ToolType::Shears,
     ToolType::FishingRod, ToolType::FlintAndSteel,
 ];
 
@@ -33,6 +33,9 @@ impl Command for ToolsCommand {
                 if matches!(t, ToolType::Shears | ToolType::FishingRod | ToolType::FlintAndSteel)
                     && *m != ToolMaterial::Iron
                 {
+                    continue;
+                }
+                if *t == ToolType::Scythe && !matches!(*m, ToolMaterial::Wood | ToolMaterial::Iron) {
                     continue;
                 }
                 let tool = Tool::new(*t, *m);
@@ -95,5 +98,14 @@ mod tests {
         for name in ["Stone Bow", "Iron Bow", "Diamond Bow", "Satori Bow"] {
             assert!(texts.iter().any(|t| t.contains(name)), "missing {name}");
         }
+    }
+
+    #[test]
+    fn lists_only_wood_and_iron_scythes() {
+        let (_, texts) = run();
+        let scythes: Vec<_> = texts.iter().filter(|t| t.contains("Scythe")).collect();
+        assert_eq!(scythes.len(), 2);
+        assert!(scythes.iter().any(|t| t.contains("Wooden Scythe")));
+        assert!(scythes.iter().any(|t| t.contains("Iron Scythe")));
     }
 }

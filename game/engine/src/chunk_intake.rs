@@ -886,6 +886,12 @@ fn clear_side_data(world: &mut World, coord: ChunkCoord) {
     for c in racks {
         world.drying_racks.remove(&c);
     }
+    // A predicted planting may have started a local clock. The host
+    // supplies each visible stage and keeps the authoritative timer.
+    let crops: Vec<_> = cells_in(&world.crop_clocks, coord).into_iter().map(|(_, c, _)| c).collect();
+    for c in crops {
+        world.crop_clocks.remove(&c);
+    }
     let meta: Vec<_> = cells_in(&world.block_meta, coord).into_iter().map(|(_, c, _)| c).collect();
     for c in meta {
         world.block_meta.remove(&c);
@@ -1234,7 +1240,12 @@ mod tests {
 
     #[test]
     fn a_push_replaces_the_joiners_own_chunk_and_its_side_data() {
-        let (host, mut joiner) = host_and_joiner();
+        let (mut host, mut joiner) = host_and_joiner();
+        host.set_block(9, 23, 7, block::JUNGLE_LOG);
+        host.set_meta((9, 23, 7), crate::meta::LogAxis::X.meta());
+        host.set_block(7, 23, 7, crate::block::WHEAT_STAGE_1);
+        joiner.set_block(7, 23, 7, crate::block::WHEAT_STAGE_0);
+        assert!(joiner.crop_clocks.contains_key(&(7, 23, 7)));
         let mut loaded = ahash::AHashSet::new();
         let mut intake = ChunkIntake::default();
         assert!(intake.apply(&mut joiner, &mut loaded, &reg(), &packet_of(&host, (0, 1, 0))));
@@ -1247,6 +1258,9 @@ mod tests {
         }
         assert_eq!(joiner.meta_at(3, 20, 3), 9);
         assert_eq!(joiner.meta_at(5, 21, 5), 0, "stale meta cleared");
+        assert!(!joiner.crop_clocks.contains_key(&(7, 23, 7)), "prediction cleared");
+        assert_eq!(joiner.meta_at(7, 23, 7), 0, "the private clock never travels");
+        assert_eq!(joiner.meta_at(9, 23, 7), crate::meta::LogAxis::X.meta(), "a beam arrives with its axis");
         assert!(!joiner.block_entities.contains_key(&(6, 22, 6)), "stale entity cleared");
         assert_eq!(joiner.sign_at((4, 20, 4)).map(|s| s.text.as_str()), Some("hello joiner"));
         assert!(!loaded.contains(&(0, 0)), "one chunk of six: not loaded yet");

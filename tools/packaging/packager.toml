@@ -18,7 +18,7 @@
 # config file with no sibling manifest.
 name = "axenstax"
 productName = "AxeNStax"
-version = "0.10.0"                       # keep in step with game/engine/Cargo.toml
+version = "0.11.0"                       # keep in step with game/engine/Cargo.toml
 identifier = "com.axenstax.engine"      # reverse-DNS; alphanumeric/-/. only
 # Copy rule: sovereignty-first, never "earn"/"Bitcoin" on a public surface
 # (UK FCA promotion perimeter + permanent word guards — see CLAUDE.md red lines).
@@ -40,3 +40,13 @@ icons = ["icons/icon-512.png", "icons/icon.ico"]
 # tools/packaging/ (gitignored — it's a build artefact, not committed) with
 # `cargo about` before invoking cargo-packager. See tools/packaging/about.toml.
 resources = ["THIRD-PARTY-NOTICES.txt"]
+
+# Derived with dpkg-shlibdeps on the Ubuntu 24.04 baseline. Check the
+# finished package against its own engine before uploading it.
+[deb]
+depends = [
+    "libasound2t64 (>= 1.0.29)",
+    "libc6 (>= 2.39)",
+    "libgcc-s1 (>= 4.2)",
+    "libudev1 (>= 183)",
+]

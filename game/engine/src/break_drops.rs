@@ -239,19 +239,24 @@ pub struct Taken {
 /// (`remote_entities::apply_inventory_grant`): nothing is lost, and the
 /// pickup pass takes it back when space frees up (FU2, 2026-10-07; it used to
 /// be lost silently, a crop harvest excepted).
-pub fn take_yield(inv: &mut crate::inventory::Inventory, y: &BreakYield, joined: bool) -> Taken {
+pub fn take_yield(
+    inv: &mut crate::inventory::Inventory,
+    mut hand: Option<&mut ItemStack>,
+    y: &BreakYield,
+    joined: bool,
+) -> Taken {
     let mut taken = Taken::default();
     if joined {
         return taken;
     }
     for stack in &y.drops {
-        if let Some(leftover) = inv.add_item(stack.clone()) {
+        if let Some(leftover) = inv.add_pickup(stack.clone(), hand.as_deref_mut()) {
             taken.crop_overflowed |= y.crop;
             taken.spilled.push(leftover);
         }
     }
     if let Some(gem) = &y.gem {
-        if let Some(leftover) = inv.add_item(gem.clone()) {
+        if let Some(leftover) = inv.add_pickup(gem.clone(), hand) {
             taken.spilled.push(leftover);
         }
         taken.gem = match gem.item {
@@ -403,11 +408,11 @@ mod tests {
             harvestable: true,
         };
         let mut web = crate::inventory::Inventory::new();
-        let taken = take_yield(&mut web, &y, edits_reach_server(true, true));
+        let taken = take_without_hand(&mut web, &y, edits_reach_server(true, true));
         assert_eq!(taken, Taken::default());
         assert_eq!(web.slot(0).map(|s| s.item.clone()), Some(Item::Block(block::COBBLESTONE)));
         let mut native = crate::inventory::Inventory::new();
-        take_yield(&mut native, &y, edits_reach_server(true, false));
+        take_without_hand(&mut native, &y, edits_reach_server(true, false));
         assert!(native.slots_iter().all(|s| s.is_none()));
     }
 
@@ -421,9 +426,9 @@ mod tests {
             harvestable: true,
         };
         let mut inv = crate::inventory::Inventory::new();
-        assert_eq!(take_yield(&mut inv, &y, true), Taken::default());
+        assert_eq!(take_without_hand(&mut inv, &y, true), Taken::default());
         assert!(inv.slots_iter().all(|s| s.is_none()), "the server grants a joiner's yield");
-        let taken = take_yield(&mut inv, &y, false);
+        let taken = take_without_hand(&mut inv, &y, false);
         assert_eq!(taken.gem, Some(MaterialId::Satori));
         assert_eq!(inv.slot(0).map(|s| s.item.clone()), Some(Item::Block(block::COBBLESTONE)));
         assert_eq!(inv.slot(1).map(|s| s.item.clone()), Some(Item::Material(MaterialId::Satori)));
@@ -436,6 +441,28 @@ mod tests {
             inv.set_slot(i, Some(ItemStack::new_block(block::GLASS, 64)));
         }
         inv
+    }
+
+    fn take_without_hand(inv: &mut crate::inventory::Inventory, y: &BreakYield, joined: bool) -> Taken {
+        take_yield(inv, None, y, joined)
+    }
+
+    #[test]
+    fn a_crop_tops_up_the_offhand_before_reporting_overflow() {
+        let mut inv = full_inventory();
+        let mut hand = ItemStack::new_material(MaterialId::Berries, 62);
+        let y = BreakYield {
+            replacement: block::BERRY_BUSH_2,
+            drops: vec![ItemStack::new_material(MaterialId::Berries, 2)],
+            gem: None,
+            crop: true,
+            harvestable: true,
+        };
+        assert_eq!(take_yield(&mut inv, Some(&mut hand), &y, true), Taken::default());
+        assert_eq!(hand.count, 62);
+        let taken = take_yield(&mut inv, Some(&mut hand), &y, false);
+        assert_eq!(hand.count, 64);
+        assert!(!taken.crop_overflowed && taken.spilled.is_empty());
     }
 
     fn ground_items(ecs: &hecs::World) -> Vec<ItemStack> {
@@ -453,7 +480,7 @@ mod tests {
             harvestable: true,
         };
         let mut inv = full_inventory();
-        let taken = take_yield(&mut inv, &y, false);
+        let taken = take_without_hand(&mut inv, &y, false);
         assert_eq!(
             taken.spilled,
             vec![ItemStack::new_block(block::COBBLESTONE, 3), ItemStack::new_material(MaterialId::Satori, 1)],
@@ -484,15 +511,15 @@ mod tests {
             crop: true,
             harvestable: true,
         };
-        let taken = take_yield(&mut inv, &y, false);
+        let taken = take_without_hand(&mut inv, &y, false);
         assert_eq!(inv.slot(7).map(|s| s.count), Some(64), "topped up first");
         assert_eq!(taken.spilled, vec![ItemStack::new_block(block::COBBLESTONE, 3)], "only the remainder");
         assert!(taken.crop_overflowed, "a crop harvest says the inventory was full");
         // Nothing to spill when it all fits.
         let mut roomy = crate::inventory::Inventory::new();
-        assert!(take_yield(&mut roomy, &y, false).spilled.is_empty());
+        assert!(take_without_hand(&mut roomy, &y, false).spilled.is_empty());
         // And a joined client's break spills nothing: the server's grant spills at its end.
-        assert_eq!(take_yield(&mut full_inventory(), &y, true), Taken::default());
+        assert_eq!(take_without_hand(&mut full_inventory(), &y, true), Taken::default());
     }
 
     #[test]

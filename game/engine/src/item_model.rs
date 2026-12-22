@@ -1,38 +1,8 @@
-//! One item model for the item frame, the hand and the ground (Spec 03 §5.10).
-//!
-//! An item looks like the block it places, by the chunk mesher's own rule
-//! ([`crate::mesh::render_class`]), so a block can't look one way in the world
-//! and another as an item:
-//! - a block the mesher draws as a full cube, a shaped block (stairs, buttons,
-//!   plates, ...) and the campfire smoke keep the small cube they have always
-//!   had ([`ItemLook::Cube`]);
-//! - a block it draws as a cross billboard (crops, flowers, saplings, tall
-//!   grass, ...), a flat rail or cable, or the torch pole is a flat extruded
-//!   sprite of its inventory icon, the block's `tex_top` layer
-//!   ([`ItemLook::Sprite`], Minecraft's item look): the front and back show
-//!   the icon, the thickness is 1/16 of the width, and the edges are the
-//!   1-texel border strips of the icon's opaque texels, merged into runs.
-//!   Every sprite vertex carries [`crate::mesh::CUTOUT_FLAG`], and every
-//!   sprite is drawn by a pipeline whose fragment entry is `fs_main_cutout`
-//!   (the entity pipeline), which drops the icon's transparent texels. Every
-//!   sprite icon has a transparent background;
-//! - except the few cross-billboard blocks whose texture is a full tile of
-//!   material with no background to cut away ([`FULL_TILE_BLOCKS`]): a sprite
-//!   of them would be a square card, so they keep the small cube.
-//!
-//! A Plan keeps its parchment cube. Armour is its own small model
-//! ([`crate::armour_model`]: held, and dropped on the ground), so a piece looks the
-//! same in the hand, on the floor and worn. A dropped or framed material keeps its
-//! cube; a material in the hand is a flat cut-out sprite of its icon when the
-//! icon has a transparent background. A tool is a thin slab when
-//! its type is unknown, and its own box model otherwise (`held_tool_model`, in
-//! the hand only; a dropped tool is still its tier's cube).
-//!
-//! Users: the item frame (`mesh`, a sprite lies flat on the plate), the held
-//! item (the first-person `viewmodel` and the third-person avatar hand in
-//! `entity_model`) and the dropped item (`entity_model`, local and remote).
-//! Each builder returns local-space geometry centred at the origin; the caller
-//! places it.
+//! Block appearance in a frame and the base geometry for hand and drop models
+//! (Spec 03 §5.10). `held_art::mesh` adds the 32-texel artwork and fittings.
+//! `entity_model::drops` centres that appearance over each pickup. A block's
+//! base look follows its world render class, with transparent icons extruded
+//! into thin sprites and full tiles kept as solid faces.
 
 use std::sync::OnceLock;
 
@@ -62,8 +32,10 @@ pub struct HeldItem {
     /// possession claim, which has never named armour), so the hand says it here and
     /// the avatar wire says it as `item_kind::ARMOUR` (`HeldWire::armour`).
     pub armour: Option<(ArmourSlot, ArmourMaterial)>,
-    /// A Plan is held (`item_kind::PLAN`): drawn as its parchment cube.
+    /// A Plan is held (`item_kind::PLAN`).
     pub plan: bool,
+    /// Book cover only, with a seal on the signed variant. No pages or writer.
+    pub book_signed: Option<bool>,
     /// The local print exposure. The avatar wire only identifies a carried Plan.
     pub plan_stage: u8,
     /// A Fishing Rod with its line cast out: drawn bare, the cast draws the
@@ -74,7 +46,7 @@ pub struct HeldItem {
 
 impl HeldItem {
     /// An empty hand.
-    pub const EMPTY: HeldItem = HeldItem { item: ItemRef::Empty, tool: None, armour: None, plan: false, plan_stage: 4, line_out: false };
+    pub const EMPTY: HeldItem = HeldItem { item: ItemRef::Empty, tool: None, armour: None, plan: false, book_signed: None, plan_stage: 4, line_out: false };
 
     /// A hand that holds `item`: the local player's, which knows the real type.
     pub fn of(item: &Item) -> Self {
@@ -89,6 +61,7 @@ impl HeldItem {
                 _ => None,
             },
             plan: matches!(item, Item::Plan(_)),
+            book_signed: match item { Item::Book(b) => Some(b.is_signed()), _ => None },
             plan_stage: match item { Item::Plan(p) => crate::inventory_art::plan_stage(p.develop_state), _ => 4 },
             line_out: false,
         }
@@ -102,22 +75,29 @@ impl HeldItem {
     /// A hand as a peer's avatar wire says it. `tool` is `None` for anything
     /// but a tool, and for a tool byte this build doesn't know (a newer peer).
     pub fn from_wire(w: HeldWire) -> Self {
-        HeldItem { item: ItemRef::from_wire(w.kind, w.id), tool: w.tool_type(), armour: w.armour(), plan: w.is_plan(), plan_stage: 4, line_out: false }
+        HeldItem {
+            item: ItemRef::from_wire(w.kind, w.id),
+            tool: w.tool_type(),
+            armour: w.armour(),
+            plan: w.is_plan(),
+            book_signed: (w.kind == crate::protocol::item_kind::BOOK && w.id <= 1).then_some(w.id == 1),
+            ..Self::EMPTY
+        }
     }
 
     pub fn is_empty(self) -> bool {
-        matches!(self.item, ItemRef::Empty) && self.armour.is_none() && !self.plan
+        matches!(self.item, ItemRef::Empty) && self.armour.is_none() && !self.plan && self.book_signed.is_none()
     }
 }
 
 /// A bare `ItemRef` is a hand without a known tool type.
 impl From<ItemRef> for HeldItem {
     fn from(item: ItemRef) -> Self {
-        HeldItem { item, tool: None, armour: None, plan: false, plan_stage: 4, line_out: false }
+        HeldItem { item, ..Self::EMPTY }
     }
 }
 
-/// How an item is drawn in a frame, in the hand and on the ground.
+/// A framed block or the base model of a block in the hand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemLook {
     /// A small cube: the `top` layer on +Y, `bottom` on -Y, `side` on the four
@@ -128,29 +108,14 @@ pub enum ItemLook {
     /// The hand lantern's small model (`lantern::held_mesh`, and `drop_mesh` on
     /// the ground): the same shell the placed block is drawn with.
     Lantern,
-    /// An armour piece's small model ([`crate::armour_model::drop_mesh`] on the
-    /// ground, `held_mesh` in the hand): boxes in flat colours of the material.
-    Armour { slot: ArmourSlot, material: ArmourMaterial },
-    /// pt1124 (0.2.43) — the Spyglass's small model (`held_tool_model`), lying on
-    /// its side on the ground; the hand draws the same model upright.
-    Spyglass,
 }
 
-/// A Plan as an item: a small parchment scroll cube, the Blueprint Paper top for
-/// the parchment faces and the plaque side for the wood-rolled edges. On the
-/// ground and in the hand.
+/// Fallback when the Plan's print artwork is unavailable.
 const PLAN_LOOK: ItemLook = ItemLook::Cube {
     top: crate::block::TEX_BLUEPRINT_PAPER_TOP,
     side: crate::block::TEX_ARCHITECT_PLAQUE_SIDE,
     bottom: crate::block::TEX_BLUEPRINT_PAPER_TOP,
 };
-
-impl ItemLook {
-    /// One texture on every face of the cube.
-    pub const fn cube(tex: u32) -> ItemLook {
-        ItemLook::Cube { top: tex, side: tex, bottom: tex }
-    }
-}
 
 /// A sprite's thickness as a fraction of its width: one texel of its 16-texel
 /// icon.
@@ -160,7 +125,7 @@ pub const HELD_SPRITE_WIDTH: f32 = 0.6;
 /// Width of a material held in the hand as a sprite (a bread icon fills its whole
 /// tile, so at the torch's 0.6 it would be a plate in front of the screen).
 pub const HELD_MATERIAL_WIDTH: f32 = 0.45;
-/// Width of a dropped sprite (a dropped block is a 0.2 cube).
+/// Maximum dimension of a dropped silhouette (a full block is a 0.2 cube).
 pub const DROP_SPRITE_WIDTH: f32 = 0.4;
 /// Width of a framed sprite: the half-cell square a framed block fills.
 pub const FRAME_SPRITE_WIDTH: f32 = 0.5;
@@ -196,58 +161,14 @@ pub fn block_look(id: BlockId, registry: &BlockRegistry) -> ItemLook {
         return cube;
     }
     // The Wind Turbine's side layer is the whole turbine front on, mast, foot and
-    // rotor (`turbine_art::item_sprite`): dropped and framed it is that sprite; in
-    // the hand and the inventory, the same design as an icon (`held_art`).
+    // rotor (`turbine_art::item_sprite`). The frame uses that sprite. Drops,
+    // hands and inventory use the same design as an icon (`held_art`).
     if crate::block_shape::shape_of(id) == crate::block_shape::BlockShape::Turbine {
         return ItemLook::Sprite { layer: def.tex_side };
     }
     match crate::mesh::render_class(id, registry) {
         RenderClass::Cross | RenderClass::Flat | RenderClass::Torch => ItemLook::Sprite { layer: def.tex_top },
         RenderClass::None | RenderClass::Cube | RenderClass::Shaped | RenderClass::Smoke => cube,
-    }
-}
-
-/// The look of an inventory `Item`: a dropped one (local `ItemEntity`s and a
-/// server-broadcast item with a full payload) and a framed block.
-pub fn item_look(item: &Item, registry: &BlockRegistry) -> ItemLook {
-    match item {
-        Item::Block(id) => block_look(*id, registry),
-        Item::Material(mid) => ItemLook::cube(material_texture(*mid)),
-        // pt1124 (0.2.43) — a dropped spyglass is its own model, not a tier cube.
-        Item::Tool(t) if t.tool_type == crate::crafting::ToolType::Spyglass => ItemLook::Spyglass,
-        Item::Tool(t) => ItemLook::cube(tool_texture(t.material)),
-        // Spec 24 — a ground-dropped Plan: a small parchment scroll cube, the
-        // Blueprint Paper top for the parchment faces and the plaque side for
-        // the wood-rolled edges.
-        Item::Plan(_) => PLAN_LOOK,
-        // Spec 28e — ground-dropped armour: its own small model (`armour_model`),
-        // the one the hand holds and the avatar wears.
-        Item::Armour(a) => ItemLook::Armour { slot: a.slot, material: a.material },
-        // Tier 3 books — a dropped book is the plain Book's cube.
-        Item::Book(_) => ItemLook::cube(material_texture(crate::item::MaterialId::Book)),
-    }
-}
-
-/// The look of a wire `ItemRef` (a server-broadcast drop without a full
-/// payload). `None` = nothing sound to draw: an unknown or hostile block id
-/// (the registry's AIR fallback would draw a ghost cube), an unknown material
-/// or tool tier, `Empty`.
-pub fn item_ref_look(item: ItemRef, registry: &BlockRegistry) -> Option<ItemLook> {
-    match item {
-        ItemRef::Block(id) if registry.is_known(id) => Some(block_look(id, registry)),
-        ItemRef::Material(id) => MaterialId::try_from(id).ok().map(|m| ItemLook::cube(material_texture(m))),
-        ItemRef::Tool(tier) => {
-            let mat = match tier {
-                0 => ToolMaterial::Wood,
-                1 => ToolMaterial::Stone,
-                2 => ToolMaterial::Iron,
-                3 => ToolMaterial::Diamond,
-                4 => ToolMaterial::Satori,
-                _ => return None,
-            };
-            Some(ItemLook::cube(tool_texture(mat)))
-        }
-        _ => None,
     }
 }
 
@@ -287,15 +208,6 @@ pub fn held_item_mesh(held: HeldItem, registry: &BlockRegistry, side: HandSide) 
         ItemRef::Block(id) => match block_look(id, registry) {
             // The hand lantern is drawn as its own small model, not a sprite.
             ItemLook::Lantern => crate::lantern::held_mesh(registry),
-            // `block_look` never says armour (a block is never a piece); drawn anyway.
-            ItemLook::Armour { slot, material } => crate::armour_model::held_mesh(slot, material),
-            // `block_look` never says a spyglass (it is a tool); drawn anyway.
-            ItemLook::Spyglass => crate::held_tool_model::tool_model_with(
-                crate::crafting::ToolType::Spyglass,
-                crate::crafting::ToolMaterial::Wood,
-                side,
-                false,
-            ),
             // Centred on the origin: how it sits in the hand is `hold_pose`'s
             // (`HoldPose::Sprite` in third person, `viewmodel` in first).
             ItemLook::Sprite { layer } => sprite_triangles(layer, HELD_SPRITE_WIDTH),
@@ -306,9 +218,7 @@ pub fn held_item_mesh(held: HeldItem, registry: &BlockRegistry, side: HandSide) 
             }
         },
         ItemRef::Tool(tier) => {
-            // Map the wire tier back to a ToolMaterial, then defer to the
-            // authoritative texture lookup so a held tool always matches its
-            // dropped-item icon (e.g. Satori has its own texture, not diamond).
+            // Recover the actual tier, including Satori.
             let mat = tier_material(tier);
             if let Some(tool) = held.tool {
                 return crate::held_tool_model::tool_model_with(tool, mat, side, held.line_out);
@@ -721,9 +631,6 @@ mod tests {
 
     #[test]
     fn tool_tier_uses_authoritative_texture() {
-        // The in-hand tool texture must match the dropped-item lookup, so a
-        // Satori tool (tier 4) is NOT the diamond layer. This guards against
-        // the in-hand vs on-ground mismatch the review caught.
         assert_eq!(tool_texture(ToolMaterial::Satori), crate::block::TEX_ITEM_SATORI);
         assert_ne!(tool_texture(ToolMaterial::Satori), tool_texture(ToolMaterial::Diamond));
     }
@@ -834,16 +741,6 @@ mod tests {
         for item in [ItemRef::Block(block::STONE), ItemRef::Tool(2), ItemRef::Material(0)] {
             assert!(!held_item_mesh(item.into(), &reg, HandSide::Right).iter().any(cut), "{item:?} carries no cutout bit");
         }
-        // Dropped.
-        let mut ecs = hecs::World::new();
-        crate::entity::spawn_item(&mut ecs, Vec3::new(0.0, 65.0, 0.0), crate::item::ItemStack::new_block(block::TORCH, 1), 0);
-        let torch_drop = crate::entity_model::build_item_entity_vertices(&ecs, &reg, 0, Vec3::new(9.0, 70.0, 9.0), |_| (1.0, 0.0));
-        assert!(!torch_drop.is_empty() && torch_drop.iter().all(cut), "a dropped torch is a cut-out sprite");
-        let mut ecs = hecs::World::new();
-        crate::entity::spawn_item(&mut ecs, Vec3::new(0.0, 65.0, 0.0), crate::item::ItemStack::new_block(block::STONE, 1), 0);
-        let stone_drop = crate::entity_model::build_item_entity_vertices(&ecs, &reg, 0, Vec3::new(9.0, 70.0, 9.0), |_| (1.0, 0.0));
-        assert_eq!(stone_drop.len(), 36, "a dropped stone block is still the drop cube");
-        assert!(!stone_drop.iter().any(cut));
         // In the world: placed blocks never carry it, a framed stone neither;
         // a framed torch's sprite does.
         let mut w = World::new();
@@ -925,15 +822,14 @@ mod tests {
         }
     }
 
-    /// A dropped or framed Wind Turbine is the whole machine, not just its
+    /// A framed Wind Turbine is the whole machine, not just its
     /// rotor: its sprite has the mast and foot under the blades.
     #[test]
-    fn a_dropped_or_framed_turbine_is_the_whole_turbine() {
+    fn a_framed_turbine_is_the_whole_turbine() {
         let reg = test_registry();
         let layers = crate::texture_gen::generate_textures();
         for id in [block::WINDMILL, block::WINDMILL_TURNING] {
             let ItemLook::Sprite { layer } = block_look(id, &reg) else { panic!("block {id} is a sprite") };
-            assert_eq!(item_look(&crate::item::Item::Block(id), &reg), ItemLook::Sprite { layer });
             let p = &layers[layer as usize];
             let opaque = |x: usize, y: usize| p[(y * 16 + x) * 4 + 3] == 255;
             assert!((5..11).all(|x| opaque(x, 15)), "block {id}: the foot");
@@ -947,8 +843,6 @@ mod tests {
     fn the_hand_lantern_is_its_model_everywhere_and_no_other_block_is() {
         let reg = test_registry();
         assert_eq!(block_look(block::LANTERN, &reg), ItemLook::Lantern);
-        assert_eq!(item_look(&Item::Block(block::LANTERN), &reg), ItemLook::Lantern);
-        assert_eq!(item_ref_look(ItemRef::Block(block::LANTERN), &reg), Some(ItemLook::Lantern));
         assert!(!FULL_TILE_BLOCKS.contains(&block::LANTERN));
         for id in 0..reg.len() as BlockId {
             if id != block::LANTERN {
@@ -1056,8 +950,8 @@ mod tests {
         use crate::protocol::item_kind;
         let reg = test_registry();
         let slab = pos_set(&held_item_mesh(ItemRef::Tool(2).into(), &reg, HandSide::Right));
-        // 13 is the Spyglass since pt1124 (0.2.43); 14 the Grappling Hook since Tier 3 S8g.
-        for byte in [15u8, 99, 200, 254] {
+        // 13 is the Spyglass since pt1124 (0.2.43); 14 the Grappling Hook since Tier 3 S8g, 15 the Scythe.
+        for byte in [16u8, 99, 200, 254] {
             let held = HeldItem::from_wire(HeldWire { kind: item_kind::TOOL, id: 2, tool: byte });
             assert_eq!(held.tool, None, "byte {byte}");
             assert_eq!(pos_set(&held_item_mesh(held, &reg, HandSide::Right)), slab, "byte {byte} is the slab");
@@ -1084,7 +978,7 @@ mod tests {
     fn the_local_players_tool_knows_its_type() {
         let sword = Item::Tool(crate::crafting::Tool::new(ToolType::Sword, ToolMaterial::Iron));
         let held = HeldItem::of(&sword);
-        assert_eq!(held, HeldItem { item: ItemRef::Tool(2), tool: Some(ToolType::Sword), armour: None, plan: false, plan_stage: 4, line_out: false });
+        assert_eq!(held, HeldItem { item: ItemRef::Tool(2), tool: Some(ToolType::Sword), ..HeldItem::EMPTY });
         let wire = HeldWire::of(Some(&sword));
         assert_eq!(HeldItem::from_wire(wire), held, "the local item and its wire form draw the same");
     }
@@ -1155,44 +1049,14 @@ mod armour_held_tests {
         let (_, third_person) = crate::entity_model::build_player_avatar_vertices(
             &ps, 0.0, 0, 0, 1.0, &reg, crate::skin_uv::ArmModel::Classic,
         );
-        assert_eq!(
-            third_person.len(),
-            crate::armour_model::held_mesh(ArmourSlot::Chestplate, ArmourMaterial::Diamond).len(),
-            "the avatar's hand carries the piece's model"
-        );
+        assert!(first_person.len() > crate::armour_model::held_mesh(ArmourSlot::Chestplate, ArmourMaterial::Diamond).len(),
+            "the carried breastplate includes its straps and fastenings");
+        assert_eq!(third_person.len(), first_person.len(), "both hands carry the detailed model");
         let bare = avatar_holding(HeldWire::EMPTY);
         let (_, nothing) = crate::entity_model::build_player_avatar_vertices(
             &bare, 0.0, 0, 0, 1.0, &reg, crate::skin_uv::ArmModel::Classic,
         );
         assert!(nothing.is_empty());
-    }
-
-    #[test]
-    fn dropped_armour_is_its_own_model_not_an_iron_ingot_cube() {
-        let reg = BlockRegistry::new();
-        for (slot, material) in all_armour_combos() {
-            assert_eq!(item_look(&armour(slot, material), &reg), ItemLook::Armour { slot, material });
-        }
-        // Not the legacy pair either: that is the possession claim, which names no armour.
-        assert_eq!(crate::inventory::item_to_ref(&armour(ArmourSlot::Boots, ArmourMaterial::Iron)), ItemRef::Empty);
-    }
-
-    /// pt1124 (0.2.43) — a dropped spyglass is its own model; any other tool keeps its cube.
-    #[test]
-    fn a_dropped_spyglass_is_its_own_model_not_a_tier_cube() {
-        let reg = BlockRegistry::new();
-        let spy = Item::Tool(crate::crafting::Tool::new(crate::crafting::ToolType::Spyglass, ToolMaterial::Wood));
-        assert_eq!(item_look(&spy, &reg), ItemLook::Spyglass);
-        let pick = Item::Tool(crate::crafting::Tool::new(crate::crafting::ToolType::Pickaxe, ToolMaterial::Wood));
-        assert!(matches!(item_look(&pick, &reg), ItemLook::Cube { .. }));
-        // The ground model is the hand's model, laid down.
-        let mut ecs = hecs::World::new();
-        crate::entity::spawn_item(&mut ecs, glam::Vec3::new(5.0, 10.0, 5.0), crate::item::ItemStack::new_tool(crate::crafting::Tool::new(crate::crafting::ToolType::Spyglass, ToolMaterial::Wood)), 0);
-        let v = crate::entity_model::build_item_entity_vertices(&ecs, &reg, 0, glam::Vec3::new(50.0, 10.0, 50.0), |_| (1.0, 0.0));
-        let hand = crate::held_tool_model::tool_model_with(crate::crafting::ToolType::Spyglass, ToolMaterial::Wood, crate::viewmodel::HandSide::Right, false);
-        assert_eq!(v.len(), hand.len());
-        let (lo, hi) = v.iter().fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.position[1]), a.1.max(v.position[1])));
-        assert!(lo > 10.0 && hi - lo < 0.2, "it lies on its side above the ground ({lo}..{hi})");
     }
 
     #[test]
@@ -1203,7 +1067,6 @@ mod armour_held_tests {
         assert!(!held.is_empty());
         assert_eq!(held_item_mesh(held, &reg, HandSide::Right).len(), 36);
         assert_eq!(HeldItem::from_wire(HeldWire::of(Some(&plan))), held);
-        assert_eq!(item_look(&plan, &reg), PLAN_LOOK);
     }
 
     #[test]

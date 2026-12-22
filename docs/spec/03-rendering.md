@@ -181,7 +181,7 @@ wgpu surface built on it becomes invalid. Desktop and web never revoke a window.
 
 Wooden fence posts draw a quarter-block upright in their own plank texture, with two rails per connected side. Adjacent fence posts and gates connect across wood species. The open space between rails leaves neighbouring faces visible. The local animal Lead uses lit rope segments from the handler or post to the animal.
 
-**Grappling rope (Tier 3 S8g-1).** Every local seat with a rope out draws one in every local viewport's entity pass (`fishing_view::grapple_vertices`): twelve rope-textured segments (`TEX_ITEM_ROPE`, 0.05 thick) from the off-hand point (`eye - right * 0.32 + forward * 0.43 - 0.42 Y`, the Lead's hand point on the left) to the anchor, with a small iron box for the hook at the end, lit at the anchor. Taut it is straight; slack it sags by half the spare rope (at most 3). For the 4 ticks after a fire (`grapple::FLIGHT_TICKS`, `PlayerSlot::grapple_flight`) the rope reaches only part way, interpolated by the tick fraction: presentation only, the rope exists on the firing step. Peers' ropes are not drawn yet (S8g-2). The held hook (`held_tool_model`, `ToolType::GrapplingHook`) is a brass reel and trim with a rope coil, a steel shank and prongs; a dropped hook draws as the tier cube.
+**Grappling rope (Tier 3 S8g-1).** Every local seat with a rope out draws one in every local viewport's entity pass (`fishing_view::grapple_vertices`): twelve rope-textured segments (`TEX_ITEM_ROPE`, 0.05 thick) from the off-hand point (`eye - right * 0.32 + forward * 0.43 - 0.42 Y`, the Lead's hand point on the left) to the anchor, with a small iron box for the hook at the end, lit at the anchor. Taut it is straight; slack it sags by half the spare rope (at most 3). For the 4 ticks after a fire (`grapple::FLIGHT_TICKS`, `PlayerSlot::grapple_flight`) the rope reaches only part way, interpolated by the tick fraction: presentation only, the rope exists on the firing step. Peers' ropes are not drawn yet (S8g-2). The held hook (`held_tool_model`, `ToolType::GrapplingHook`) is a brass reel and trim with a rope coil, a steel shank and prongs. Its drop uses the same model.
 
 
 ### 2.1 Mesh Scope
@@ -743,9 +743,9 @@ unchanged.
 The block's side layer (509 still, 510 turning, `blocks/windmill*`) is the whole
 turbine front on, 16 x 16: rotor, two-pixel mast and dark steel foot
 (`turbine_art::item_sprite`; turning, its blades a turn on and leaning). It is
-the dropped and framed item (`item_model::block_look`) and the Trials cards'
+the framed item (`item_model::block_look`) and the Trials cards'
 picture (`trials_diorama::Shape::Turbine` draws it standing on its cell). The
-inventory and the hand show the same design as an icon (`icons-src/blocks.py`,
+inventory, hand and ground item show the same design as an icon (`icons-src/blocks.py`,
 patched with `generate.py --patch 318 319`). The procedural tiles and the
 built-in look's `blocks/windmill*.png` are the same pictures (a test holds the
 PNGs to the painter). While anyone plays and Reduce motion is off, the four
@@ -2136,12 +2136,15 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
   - Feel knobs (the constants above, `BOB_AMP`, `SWING_PEAK`) were set from
     CPU projections and GPU shots (`game_harness_viewmodel_shots`, 1280x720 and
     720x1280); not yet played by the owner.
-- **Dropped items** (on the ground): a small 3D block or a flat sprite, by the
-  item model (§7.5a). They slowly rotate (y-axis spin) and bob vertically.
+- **Dropped items** use miniature models (§7.5a). They spin about the vertical
+  axis and bob gently above the ground.
 
 ### 7.5a The item model, the cutout bit and the grey blight (as built, 2026-11-12)
 
-`item_model::block_look` classifies blocks for frames and drops using the chunk mesher's render class. Cross billboards, flat rails and torches use the stock cutout. Full tiles and solid blocks use their world faces. The hand uses the same item identity with its own geometry and textures.
+`item_model::block_look` classifies framed blocks and base geometry using the chunk mesher's render class. Cross billboards, flat rails and torches use the stock cutout in a frame. Full tiles and solid blocks use their world faces.
+
+- **Floor pickups.** `entity_model::drops::append` draws local and server drops together. Tools keep both type and material. The old tier texture made every tool of a given tier look like a pickaxe. The drop now uses the complete unbitten, uncast right-hand model from `held_art::mesh`, including the torch's shaft, bindings and flame, shaped blocks, furniture, tools and the 32-texel relief of each material. Lanterns and armour retain their dedicated miniature models. A local Plan shows the print stage and a local written book shows its cover and seal. Neither is identified in the shared ground-item stream. A legacy tool tier alone gives a plain marker in that material. Invalid full payloads and unknown ids draw nothing.
+- **Placement and cost.** Centre the model horizontally and lift its lowest point by `0.08 + 0.06 sin(2t)` blocks above the entity position, with `t` in seconds. Rotate positions and normals about Y by `−0.9t` radians. Ordinary cubes stay 0.2 blocks across and a detailed silhouette spans at most 0.4 blocks. Each viewport culls against its render camera before building vertices, samples both world light channels and appends directly to the entity buffer. A per-thread cache retains up to 64 drop models alongside the dedicated armour cache. Beyond 24 blocks, materials with a baked icon use one camera-facing cut-out quad of that same tile. Icons on the extra HUD page keep their models.
 
 - **Carried items.** The first-person viewmodel and third-person avatars draw through `held_art::mesh`. The shader reads a separate 2D sheet at one texel per pixel-art step, with 32 × 32 texels per tile. Shaped blocks use their render cuboids centred in the palm. Panels show their broad faces, panes span two adjoining edges, and fittings shed their placed wall or floor offset. Short shoots sit above the knuckles. Full block faces take their colouring from the active resource pack, with finer grain and softened material boundaries at the stock resolution. The Hearth, Sawmill, Stone Mill, Bloomery, Gate Arch and Signal Lamp have individual miniature models. Materials, foliage and prints extrude the contour of their 32-texel artwork, including inner holes. A local Plan shows its development stage. The avatar wire identifies the Plan and uses the developed design.
 - **Working tools.** The axe, pickaxe, hoe, sword and shovel have bevelled cutting profiles, timber shafts and wrapped grips. The axe and hoe rotate 67 degrees around the shaft. The pickaxe turns 72 degrees, with a longer tapered point towards the target and a shorter heel towards the player. In either hand the working end leads along local −Z. The shovel turns 23 degrees to show the scoop. In third person the forearm lifts 0.42 radians and the shaft crosses the palm, clearing the arm during a swing. Utility equipment, armour and shield boards use UV-mapped hand surfaces for wood, grain, binding, leather, glass or metal. Both camera views locate each tool by its handle. The bow rests on its central wrap with the string towards the player, the shears sit at the finger loops, and the drafting stamp hangs by its knob with its die down. A carried Plan uses the upright paper grip. The fishing line follows the transformed rod tip through the swing. The sighted spyglass and raised shield retain their dedicated poses. A remote tool without a type retains its tier-marker shape.
@@ -2192,9 +2195,8 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
   chest and copper cable tiles for the brass and the trim, the leather tile too for the band,
   the glass tile for the lens). The one model draws everywhere:
   - **In the hand**, the telescope uses the shared brass, trim, band and glass hand surfaces. Its slot uses the separate studio artwork in §5.10.
-  - **On the ground**: `ItemLook::Spyglass` (`item_model::item_look`, local and full-payload
-    server drops alike), the model at half size laid on its side, bobbing and spinning like
-    the drop cube (`entity_model::push_item_drop_spyglass`).
+  - **On the ground** the hand model lies on its side at half size and moves like other pickups
+    (`entity_model::drops`, local and full-payload server drops alike).
   - **Raised (third person)**: with the avatar's `SIGHTING` flag (`player_flags` 0x20) and a
     spyglass in a hand (the main hand's first), that arm comes up under the eye (1.85 rad
     forward, 0.40 rad in, the eating raise's shape: `spyglass::AVATAR_ARM_ANGLE`,
@@ -2227,9 +2229,7 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
   half-cell footprint. In a hand (`item_model::held_item_mesh`, routed before `block_look`) it is the
   standing shell baked once, scaled 0.55 and centred on itself (about 0.45 tall), in the entity
   pass with no cut-out bit: a small model, not a sprite. A dropped one is the same model, smaller (`ItemLook::Lantern`, `lantern::DROP_SCALE` 0.45, about
-  0.37 tall; `entity_model::push_item_drop_lantern`: it bobs and spins like the drop cube, its foot as high as the
-  cube's), no longer a cube of its full-tile layers (it is out of `FULL_TILE_BLOCKS`); the local and the
-  server-broadcast drop share it. A framed one is still the small cube of its yellow side layer (BRIDGE: the frame has
+  0.37 tall). It bobs and spins at the same height as the drop cube. Local and server drops share it. A framed one is still the small cube of its yellow side layer (BRIDGE: the frame has
   no model path yet). It adds no layer (a test pins `texture_count()`, 640 since §3.3a's full inventory).
 - **The hand lantern's slot icon (pt1115).** A slot, the hotbar and the off-hand box draw a block's `tex_top` layer
   as its icon, and the lantern's top face is the opaque wallpaper-black lid fill, so its icon was a black square. One
@@ -2290,7 +2290,7 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
   hand-sized model of the piece (`armour_model::held_mesh`, about 0.4 across, its open side toward the viewer) in
   first person, on the third-person hand of the own body and of every peer, through the ordinary hand placement
   (`HeldItem.armour`; a Plan is drawn as its extruded scroll, `HeldItem.plan`). **Dropped:** the same model
-  at 0.7 scale (`ItemLook::Armour`, `armour_model::drop_mesh`, built once per slot and material and kept:
+  at 0.7 scale (`armour_model::drop_mesh`, built once per slot and material and kept:
   `armour_model::with_drop_mesh`, whose vertices are appended turned and lifted straight into the viewport's
   buffer), bobbing and spinning like the drop cube; the old
   iron-ingot cube is gone. **Split-screen:** a seat's body is fitted to the same arm width in every viewport (`local_seats::seat_arm_model`: seat 0 wears its wardrobe's arms, the others are Classic), so a Slim player's plates are Slim in its own F5 view and in the other seat's. **Known gap (BRIDGE):** a REMOTE peer's worn armour is not drawn: it is not on the avatar
@@ -2301,15 +2301,14 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
   swing-about-the-pivot, yaw and translate; the left arm does not swing (a remote
   peer's off-hand use is not on the wire). The own F5 avatar and every remote
   avatar share the builder, so both show both hands.
-- **The dropped or framed sprite** is the block's world texture
+- **The framed sprite** is the block's world texture
   (`tex_top`) as a flat picture 1/16 of its width thick (`SPRITE_DEPTH`). The
   front and back show the whole icon. Each edge is one quad per run of opaque
   texels whose neighbour across that edge is transparent, and it samples that
   1-texel strip, so the sides read as thin solid edges, not a squashed
   picture. The opaque texels come from the stock textures (`texture_gen`,
   alpha >= 128, worked out once). A layer past the stock set is a plain card.
-  The torch is 12 quads. Widths: held 0.6, dropped 0.4 (standing up, spinning
-  and bobbing like the cube, its foot as high), framed 0.5. A held sprite's mesh is centred on
+  The framed torch is 12 quads and 0.5 blocks across. A held sprite's mesh is centred on
   the hand; the pose (`HoldPose::Sprite`, §5.10) grips it by the foot in the fist so a torch's art clears the
   forearm instead of hiding its flame in it; a held cube stays centred on the hand.
 - **Eating (as built, pt1124; Spec 05 §6.4.2).** A food being eaten is drawn from its icon's texels minus the bitten
@@ -2387,7 +2386,9 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
   linear light), so the classic look is the same picture, except that the blight
   is now greyed before the light, so torchlight warms it a little. The crop
   keeps its stunted size (0.5 wide, 0.45 high).
-- **Tests.** `item_model` (every block id's look against what the mesher
+- **Tests.** `entity_model::drops` compares local and joined geometry across the inventory
+  and checks the wire limits, lighting, culling and distant material artwork.
+  `item_model` (every block id's look against what the mesher
   really emits, sprite depth, the cutout bit only on sprites, edge strips only
   on opaque texels, winding, every sprite icon at least an eighth transparent
   with a clear texel on its border,
@@ -2397,7 +2398,7 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
   drift guard on the shader's flag constants), `texture_gen` (the torch's alpha
   and the five new transparent backgrounds), `renderer::shader_tests` (above)
   and the GPU harness `game_harness_item_looks` (its log holds the numbers; it
-  also shoots a dropped and a placed tall grass).
+  also shoots dropped and placed tall grass and a row of six dropped iron tools).
 - **Known.** The busiest sprite is papyrus stage 2 at 170 quads. A pack that redraws a stock icon keeps the
   stock outline's edge geometry (the cutout drops whatever the new art leaves
   transparent). In first person (from 2026-11-13) the held item stands upright
@@ -4239,3 +4240,25 @@ baseline alone). Reduce motion still stops all sway: `BloomPresent::sway_clock` 
 at one phase. (Until 2026-12-15 the amplitude was 0 at 0.3 and below and the sway ran only with a grid bound, so a new world
 was still.) CPU twins of `grade`,
 `sample_level` and `sway_amplitude` live in `bloom/present.rs` with tests. Visual check: `--screenshot out.png --bloom <level>`.
+
+### 0.11.0 · Tools, Fire and Craftsmanship
+
+First-person and avatar hands use the inventory silhouette as their reference. Materials use a 32-pixel grid with stepped edges and depth suited to the object. Tool handles pass through the grip. Long blades and broad digging heads must remain recognisable at rest and during a swing.
+
+A campfire draws each occupied slot in its own fixed quadrant, within 24 blocks of the camera. The eight recipes share held food geometry. The tile changes at 60, 140 and 200 machine steps (12, 28 and 40 seconds of cooking). Fuel running out pauses the appearance. Collection removes only the corresponding model. Drawing reads the simulation or joined block view without advancing it.
+
+Logs are full opaque cubes. The greedy merge key includes their axis so a row
+of beams can share a quad while a crossing beam keeps its own grain. The stock
+and Workshop faces turn together, a quarter turn about −Z for an X beam or
+about +X for a Z beam. The two cut ends face along the axis. Bark V runs from
+the positive end to the negative end with one tile per block, including on
+top and underneath a horizontal beam. The world normals, winding and corner
+lights stay on their original faces. Rubber and tapped rubber share the pale
+birch end grain and keep their own bark.
+
+A hand-placed furnace faces its placer on the dominant horizontal axis. A centred overhead placement uses the opposite of the look direction. The front opening alone changes to burning artwork. Wall torches have a metal bracket, socket and backplate attached to their existing support face. Floor torches and lanterns keep their ordinary models.
+
+
+### 0.11.0 playtest details
+
+The ten stock damage overlays extend the same cracks as the break progresses. Sample the full-resolution crack mask at oblique angles. Both stock torch designs animate the flame on the game clock, retaining the handle, bracket and steady lighting. Reduced motion restores the static image. Custom torch art and animation schedules take precedence. The birch bark keeps its markings on a whiter background. A low visor and inward brows distinguish the marauder from civilians.

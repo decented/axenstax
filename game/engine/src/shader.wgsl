@@ -1116,7 +1116,8 @@ fn fs_avatar(in: VertexOutput) -> @location(0) vec4<f32> {
 // cracks read identically in caves and daylight.
 @fragment
 fn fs_crack(in: VertexOutput) -> @location(0) vec4<f32> {
-    return textureSample(block_textures, block_sampler, in.uv, i32(in.tex_layer));
+    // Grazing views must not average a hairline into a transparent mip.
+    return textureSampleLevel(block_textures, block_sampler, in.uv, i32(in.tex_layer), 0.0);
 }
 
 // Owner-inbox #1/2/3 — wallpaper face-overlay decal. Samples the wallpaper
