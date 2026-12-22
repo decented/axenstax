@@ -200,6 +200,12 @@ If laggy, where, and F3 numbers (FPS, Frame, Tick, Draws) …
 Best moment …
 ```
 
+## Co-host only · earlier Library episode
+
+The picnic is entirely solo. If asked about the older Library episode, this was the dedicated server command for the adult host, with the world folder name substituted. Leave it out of recording and skip it for all three picnic adventures.
+
+`axenstax-engine --server --world <folder name> --public-host localhost --standing-deeds 1`
+
 ## Links
 
 - This mission text covers build 0.11.0.
