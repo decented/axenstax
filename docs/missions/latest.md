@@ -206,6 +206,8 @@ The picnic is entirely solo. If asked about the older Library episode, this was 
 
 `axenstax-engine --server --world <folder name> --public-host localhost --standing-deeds 1`
 
+For that earlier episode only, the signed-in player on the same computer would type `ws://localhost:6767` in the **Room code** box under **Join a game**. The picnic needs no server or sign-in.
+
 ## Links
 
 - This mission text covers build 0.11.0.
